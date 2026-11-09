@@ -190,7 +190,7 @@ const EN = "The Nernst equation gives the equilibrium potential of a single ion 
 const DE = "Die Nernst-Gleichung liefert das Gleichgewichtspotential einer einzelnen Ionensorte, das erreicht wird, wenn sich der diffusive Fluss und die elektrische Drift an der Membran gegenseitig aufheben. Es hängt vom Verhältnis der Konzentrationen außerhalb und innerhalb der Zelle sowie von der Temperatur ab.";
 const FR = "L'équation de Nernst donne le potentiel d'équilibre d'une seule espèce d'ions, qui est atteint lorsque le flux de diffusion et la dérive électrique s'annulent de part et d'autre de la membrane. Il dépend du rapport des concentrations à l'extérieur et à l'intérieur de la cellule.";
 
-describe("language of the slides", () => {
+describe("language of the outline", () => {
 	it("detects English, German and French prose", () => {
 		assert.equal(detectLanguage(EN), "English");
 		assert.equal(detectLanguage(DE), "German");
@@ -204,20 +204,20 @@ describe("language of the slides", () => {
 		assert.equal(detectLanguage(""), null);
 	});
 
-	it("a submit in another language than the pages is rejected with the language named", () => {
+	it("a submit in any language but English is rejected with the language named", () => {
 		const topic = (title: string, summary: string) => [{ title, summary, pageStart: 1, pageEnd: 1 }];
 		const window = { start: 1, end: 1 };
 		const content = new Set([1]);
 		const german = topic("Nernst-Gleichung", "Die Gleichung liefert das Gleichgewichtspotential einer einzelnen Ionensorte und hängt vom Verhältnis der Konzentrationen ab, wenn der Fluss null ist.");
+		const french = topic("Équation de Nernst", "L'équation donne le potentiel d'équilibre d'une seule espèce d'ions et dépend du rapport des concentrations lorsque le flux est nul dans la membrane.");
 		const english = topic("Nernst equation", "The equation gives the equilibrium potential of a single ion species and depends on the ratio of the concentrations when the flux is zero.");
-		assert.match(windowProblem(german, window, content, "English") ?? "", /must be written in English.*this submit is in German/);
-		assert.equal(windowProblem(english, window, content, "English"), null);
-		assert.equal(windowProblem(german, window, content, "German"), null);
-		assert.equal(windowProblem(german, window, content, null), null, "no detected language, no enforcement");
-		assert.equal(windowProblem(topic("Nernst", "Nernst equation"), window, content, "English"), null, "too short to judge is accepted");
+		assert.match(windowProblem(german, window, content) ?? "", /must be written in English.*this submit is in German/);
+		assert.match(windowProblem(french, window, content) ?? "", /must be written in English.*this submit is in French/);
+		assert.equal(windowProblem(english, window, content), null);
+		assert.equal(windowProblem(topic("Nernst", "Nernst equation"), window, content), null, "too short to judge is accepted");
 	});
 
-	it("tells the model the detected language and makes it rewrite a submit in the wrong one", async () => {
+	it("tells the model to write English and makes it rewrite a submit in another language", async () => {
 		const pdf = writePdf("english.pdf", textPdf([EN, EN.replace("Nernst", "Goldman")]));
 		const prompts: string[] = [];
 		const record = (context: unknown) => prompts.push(JSON.stringify(context));
@@ -228,25 +228,34 @@ describe("language of the slides", () => {
 			]),
 		});
 		assert.equal(outline.topics[0]!.title, "Nernst equation", "the German submit was rejected and rewritten");
-		assert.match(prompts[0]!, /Language of the lecture: English\. Write every title and summary in English\./);
+		assert.match(prompts[0]!, /Write every title and summary in English\./);
+		assert.doesNotMatch(prompts[0]!, /Language of the lecture:/, "an English lecture needs no translation hint");
 		assert.match(prompts[1]!, /must be written in English/, "the model saw why it was rejected");
 	});
 
-	it("enforces German for a German lecture, and leaves an unclear language alone", async () => {
+	it("asks for a translation when the lecture is in another language, and rejects a submit left in it", async () => {
 		const german = writePdf("german.pdf", textPdf([DE, DE.replace("Nernst", "Goldman")]));
 		const prompts: string[] = [];
-		await buildLectureOutline(german, {
-			engine: fauxEngine([submit([{ title: "Nernst-Gleichung", summary: "Die Gleichung liefert das Gleichgewichtspotential einer Ionensorte und hängt vom Verhältnis der Konzentrationen ab.", pageStart: 1, pageEnd: 2 }], (c) => prompts.push(JSON.stringify(c)))]),
+		const record = (context: unknown) => prompts.push(JSON.stringify(context));
+		const outline = await buildLectureOutline(german, {
+			engine: fauxEngine([
+				submit([{ title: "Nernst-Gleichung", summary: "Die Gleichung liefert das Gleichgewichtspotential einer Ionensorte und hängt vom Verhältnis der Konzentrationen ab, wenn der Fluss null ist.", pageStart: 1, pageEnd: 2 }], record),
+				submit([{ title: "Nernst equation", summary: "The equation gives the equilibrium potential of a single ion species and depends on the ratio of the concentrations when the flux is zero.", pageStart: 1, pageEnd: 2 }], record),
+			]),
 		});
-		assert.match(prompts[0]!, /Language of the lecture: German\./);
+		assert.match(prompts[0]!, /Language of the lecture: German\. Write every title and summary in English: translate them/);
+		assert.match(prompts[1]!, /must be written in English.*this submit is in German/);
+		assert.equal(outline.topics[0]!.title, "Nernst equation", "the title the German lecture carries was translated, not kept");
+	});
 
+	it("still says English when the lecture's language is unclear, and leaves an unclear submit alone", async () => {
 		const unclear = writePdf("unclear.pdf", textPdf([words(40, "q"), words(40, "r")]));
 		const seen: string[] = [];
 		const outline = await buildLectureOutline(unclear, {
 			engine: fauxEngine([submit([{ title: "Anything", summary: "A summary in whatever language it likes, which is fine here because the slides have no detectable language at all.", pageStart: 1, pageEnd: 2 }], (c) => seen.push(JSON.stringify(c)))]),
 		});
 		assert.equal(outline.topics.length, 1);
-		assert.match(seen[0]!, /in the language of the pages below/);
+		assert.match(seen[0]!, /Write every title and summary in English\./);
 		assert.doesNotMatch(seen[0]!, /Language of the lecture:/);
 	});
 });

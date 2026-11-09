@@ -1,3 +1,4 @@
+import { withEnglishRule } from "../english-rule.ts";
 import { randomUUID } from "node:crypto";
 import type { AssistantMessage, Message, Tool, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
@@ -163,7 +164,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			// loop owns tool execution and the image-in-the-loop injection).
 			const result = await streamOnce(
 				engine,
-				INSTRUCTIONS,
+				withEnglishRule(INSTRUCTIONS),
 				messages,
 				toolDeclarations,
 				sessionId,

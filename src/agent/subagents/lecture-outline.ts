@@ -48,7 +48,7 @@ For each topic give:
 - pageStart / pageEnd: the pages it spans (1-based, inclusive, inside the pages you were shown).
 
 Rules:
-- Write titles and summaries in the language of the lecture pages, whatever language the learner or the rest of the application uses. Do not translate: keep the lecture's own terms, symbols and notation. A submit in another language is rejected.
+- Write titles and summaries in English, whatever language the lecture pages or the learner use. If the pages are in another language, translate the titles and summaries into English, but keep the lecture's own technical terms, symbols and notation (standard medical and Latin terminology stays as the lecture has it). A submit in another language is rejected.
 - Use only what the pages say. Do not add content from your own knowledge, and do not invent
   topics for pages you were not shown.
 - Skip title pages, agendas, reference lists, thank-you and question slides.
@@ -79,16 +79,14 @@ interface SubmittedTopic {
 	continuesPrevious?: boolean;
 }
 
-// ─── Language of the slides ─────────────────────────────────────────────────
+// ─── Language of the outline ────────────────────────────────────────────────
 //
-// The outline must be written in the language of the pages: the learner meets
-// these titles next to the slides, and a German title over English slides
-// misleads every later lookup. A prompt rule alone is not enough (the model
-// followed the learner's language instead), so the pipeline checks it: the
-// pages' language is detected from function words, handed to the model by name,
-// and a submit detectably in another language is rejected like any other
-// broken law. Detection refuses to guess — too little text, or two languages
-// close together, gives null, and a null on either side enforces nothing.
+// The outline is always written in English (Learnbox 2.0, 2026-11: the whole application writes in English, whatever
+// language the lecture or the learner uses). A prompt rule alone is not enough (the model followed the language of the
+// slides or of the learner instead), so the pipeline checks it: the language of the submitted text is detected from
+// function words, and a submit detectably in another language is rejected like any other broken law. The lecture's own
+// language is detected too, only to tell the model to translate. Detection refuses to guess — too little text, or two
+// languages close together, gives null, and a null enforces nothing.
 
 const FUNCTION_WORDS = {
 	English: "the and of is are that with for which this from by as be at it was were has have not or can its their these when than into between",
@@ -157,11 +155,10 @@ export function windowProblem(
 	topics: SubmittedTopic[],
 	window: { start: number; end: number },
 	contentPages: Set<number>,
-	language: SlideLanguage | null = null,
 ): string | null {
-	const written = language ? detectLanguage(topics.map((t) => `${t.title}. ${t.summary}`).join(" ")) : null;
-	if (language && written && written !== language) {
-		return `Titles and summaries must be written in ${language}, the language of the lecture pages, but this submit is in ${written}. Rewrite them in ${language}; do not translate the lecture's terms.`;
+	const written = detectLanguage(topics.map((t) => `${t.title}. ${t.summary}`).join(" "));
+	if (written && written !== "English") {
+		return `Titles and summaries must be written in English, but this submit is in ${written}. Rewrite them in English; keep the lecture's technical terms, symbols and notation.`;
 	}
 	const covered = new Set<number>();
 	let lastEnd = window.start - 1;
@@ -204,7 +201,7 @@ export async function buildLectureOutline(pdfPath: string, opts: LectureOutlineO
 		);
 	}
 
-	// The lecture's language, from all of its text (null when unclear).
+	// The lecture's language, from all of its text (null when unclear): it only decides what the model is told.
 	const language = detectLanguage([...texts.values()].join(" ").slice(0, 60_000));
 	const windows = windowPages(texts, info.page_count);
 	const topics: LectureTopic[] = [];
@@ -221,9 +218,9 @@ export async function buildLectureOutline(pdfPath: string, opts: LectureOutlineO
 			.join("\n");
 		const prompt = [
 			`Lecture file: ${info.page_count} pages in total. You are shown pages ${window.start}-${window.end}.`,
-			language
-				? `Language of the lecture: ${language}. Write every title and summary in ${language}.`
-				: "Write every title and summary in the language of the pages below.",
+			language && language !== "English"
+				? `Language of the lecture: ${language}. Write every title and summary in English: translate them, and keep the lecture's technical terms, symbols and notation.`
+				: "Write every title and summary in English.",
 			"",
 			"Topics so far:",
 			digest || "(none yet)",
@@ -245,7 +242,7 @@ export async function buildLectureOutline(pdfPath: string, opts: LectureOutlineO
 			chatId: opts.chatId,
 			neverSubmitted: `The outliner never submitted topics for pages ${window.start}-${window.end}.`,
 			onStep: (usage) => opts.onUsage?.(usage),
-			validate: (value) => windowProblem(value.topics, window, contentPages, language),
+			validate: (value) => windowProblem(value.topics, window, contentPages),
 		}).then((value) => {
 			submitted = value.topics;
 		});

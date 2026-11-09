@@ -1,3 +1,4 @@
+import { withEnglishRule } from "../english-rule.ts";
 import { randomUUID } from "node:crypto";
 import type { AssistantMessage, Message, ToolResultMessage, Usage, Tool } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
@@ -207,7 +208,7 @@ export async function runPdfReaderAgent(
 		for (let iteration = 0; iteration < maxIterations; iteration++) {
 			const result = await streamOnce(
 				engine,
-				INSTRUCTIONS,
+				withEnglishRule(INSTRUCTIONS),
 				messages,
 				toolDeclarations,
 				sessionId,
