@@ -108,6 +108,14 @@ const nextConfig: NextConfig = {
 		"@napi-rs/canvas", // native binding — bundling breaks the .node require
 		"@resvg/resvg-js", // native binding — same
 	],
+	// Uploads (2026-11-09): every /api request passes through proxy.ts, and Next
+	// buffers its body for that — by default only the first 10 MB. A bigger
+	// multipart upload (a lecture PDF over 10 MB) was cut off, request.formData()
+	// failed, and the route answered "no files". The library alone takes PDFs up
+	// to MAX_LECTURE_BYTES (60 MB), and the upload dialog sends all chosen files
+	// in ONE request, so the ceiling sits well above that: an oversized file now
+	// fails alone with its own "too large" message instead of the whole request.
+	experimental: { proxyClientMaxBodySize: "512mb" },
 };
 
 export default nextConfig;
