@@ -45,7 +45,7 @@ export interface ChatStore {
 	/** Create a session record; kind "practice" marks a practice session
 	 *  (absent = teach, the default). `link` stamps the study course and the
 	 *  flashcards the lesson starts from (Learnbox 2.0, Slice 9). */
-	createChat(title: string, kind?: "practice", link?: { courseId?: string; cardIds?: string[] }): ChatRecord;
+	createChat(title: string, kind?: "practice", link?: { courseId?: string; cardIds?: string[]; subdeck?: string }): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */

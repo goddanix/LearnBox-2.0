@@ -25,6 +25,7 @@ import { daysUntil } from "./deadline.ts";
 import { replay } from "./fsrs.ts";
 import { newMessageId, type LhMarkerMessage } from "./native-messages.ts";
 import { courseFsrsOptions } from "./study-queue.ts";
+import { isDeactivated } from "./subdecks.ts";
 
 // ─── a card as plain text ────────────────────────────────────────────────────
 
@@ -119,7 +120,8 @@ export function weakSpots(
 	const fsrs = courseFsrsOptions(course, today);
 	const rows: Array<{ card: StudyCard; lapses: number; difficulty: number }> = [];
 	for (const card of cards) {
-		if (card.courseId !== course.id || card.suspended) continue;
+		// a switched-off subdeck is not part of the learner's weak spots (the lesson would teach what they put aside)
+		if (card.courseId !== course.id || card.suspended || isDeactivated(course, card)) continue;
 		const reviews = reviewsByCard.get(card.id);
 		if (!reviews || reviews.length === 0) continue;
 		const state = replay(card.id, reviews, fsrs);

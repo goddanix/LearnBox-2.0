@@ -30,6 +30,8 @@ import type {
 	TopicsFromFile,
 } from "../core/contracts/create-cards.ts";
 import { courseGroup, courseTags, type JobDrafts, qualifyDrafts, splitRef } from "../core/course-cards.ts";
+import { groupReviews } from "../core/study-queue.ts";
+import { courseSubdecks } from "../core/subdecks.ts";
 import { ASSIGN_BATCH, assignCardText, cleanProposal, mergeTopics, parseAssignments, parseMatches, topicsFromText } from "../core/course-topics.ts";
 import { pageNumbers } from "../core/create.ts";
 import { clearCards, pageIsFree, pagesToClear, semanticStepOver } from "./create-cards-edit.ts";
@@ -88,14 +90,18 @@ function viewOf(course: StudyCourse, jobs: readonly CardsJob[]): CreateCourse {
 	};
 }
 
+/** The list of subjects: each with its subdecks (card counts and switches), which a single subject's view leaves out. */
 export function listCourseViews(deps: CreateDeps = defaultCreateDeps()): CreateCourse[] {
 	const jobs = deps.create.list().filter((j): j is CardsJob => j.kind === "cards");
-	return deps.study.readCourses().map((c) =>
-		viewOf(
+	const cards = deps.study.readCards();
+	const reviews = groupReviews(deps.study.readReviews());
+	return deps.study.readCourses().map((c) => ({
+		...viewOf(
 			c,
 			jobs.filter((j) => j.courseId === c.id),
 		),
-	);
+		subdecks: courseSubdecks(c, cards, reviews),
+	}));
 }
 
 export function getCourseView(id: string, deps: CreateDeps = defaultCreateDeps()): CreateCourse {

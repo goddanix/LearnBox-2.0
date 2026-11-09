@@ -11,6 +11,7 @@ import { studyApi as api, postJson } from "@/components/study/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { CardFrame } from "@/components/study/card-frame";
+import { SubdeckList } from "@/components/study/subdeck-list";
 import { LESSON_CARDS_MAX, mcqCorrect, mcqSuggestedGrade } from "@/src/core";
 import type {
 	ChatListItem,
@@ -109,7 +110,7 @@ export function StudyView({ initialCourseId, initialCardId }: { initialCourseId?
 					}}
 				/>
 			) : (
-				<CoursePicker courses={courses} lessons={lessons} weak={weak} error={error} onPick={setActive} />
+				<CoursePicker courses={courses} lessons={lessons} weak={weak} error={error} onPick={setActive} onChanged={() => void loadCourses()} />
 			)}
 		</div>
 	);
@@ -203,6 +204,7 @@ function CourseCard({
 	allLessons,
 	weak,
 	onPick,
+	onChanged,
 }: {
 	course: StudyCourseSummary;
 	lessons: ChatListItem[];
@@ -210,6 +212,8 @@ function CourseCard({
 	allLessons: ChatListItem[];
 	weak: StudyLinkCard[];
 	onPick: (c: StudyCourseSummary) => void;
+	/** A subdeck was switched on or off: the list (counts, quota) is read again. */
+	onChanged: () => void;
 }) {
 	const [all, setAll] = useState(false);
 	const shown = all ? lessons : lessons.slice(0, LESSONS_SHOWN);
@@ -257,6 +261,7 @@ function CourseCard({
 					New lesson
 				</Link>
 			</div>
+			<SubdeckList courseId={c.id} subdecks={c.subdecks ?? []} onChanged={onChanged} />
 			<WeakSpots course={c} cards={weak} lessons={allLessons} />
 		</div>
 	);
@@ -268,6 +273,7 @@ function CoursePicker({
 	weak,
 	error,
 	onPick,
+	onChanged,
 }: {
 	courses: StudyCourseSummary[] | null;
 	/** The teaching sessions tied to a course or to cards (from the sessions list). */
@@ -276,6 +282,7 @@ function CoursePicker({
 	weak: Record<string, StudyLinkCard[]>;
 	error: string | null;
 	onPick: (c: StudyCourseSummary) => void;
+	onChanged: () => void;
 }) {
 	const { open: openSettings } = useSettingsDialog();
 	return (
@@ -310,6 +317,7 @@ function CoursePicker({
 						allLessons={lessons}
 						weak={weak[c.id] ?? []}
 						onPick={onPick}
+						onChanged={onChanged}
 					/>
 				))}
 				<p className="text-xs text-muted-foreground/70">

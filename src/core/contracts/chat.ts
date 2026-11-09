@@ -39,6 +39,9 @@ export interface ChatRecord {
 	 *  birth (the draft's Course field, or a card) and changeable later; the teacher hears about the
 	 *  course only through the study-context marker at birth, a later change only regroups. */
 	courseId?: string;
+	/** The subdeck of the course the lesson is about (Learnbox 2.0, 2026-11): chosen when the lesson starts, an existing one or a new one.
+	 *  The cards made from the lesson go into it. Absent = none chosen. */
+	subdeck?: string;
 	/** The flashcards the lesson started from (ids; the marker carries their text). */
 	cardIds?: string[];
 	/** The flashcards made from this lesson's statements (Create → lesson cards, Slice 9c): the way back from a card to its lesson. */

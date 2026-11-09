@@ -61,6 +61,7 @@ export function studyCourses(now: Date, deps: StudyEngineDeps): StudyCourseSumma
 		total: o.total,
 		counts: o.counts,
 		newQuota: o.newQuota,
+		subdecks: o.subdecks,
 	}));
 }
 

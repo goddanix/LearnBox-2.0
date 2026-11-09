@@ -6,7 +6,7 @@
 
 import { PHONE_DECK_SCHEMA } from "./contracts/mobile.ts";
 import type { PhoneCatalog, PhoneCatalogEntry, PhoneCatalogTopic, PhoneDeck, PhoneMediaEntry, PhoneTopicChoice } from "./contracts/mobile.ts";
-import type { StudyCard, StudyReview } from "./contracts/study.ts";
+import type { StudyCard, StudyCourse, StudyReview } from "./contracts/study.ts";
 import type { StudyStore } from "./ports.ts";
 import { mediaNamesOf } from "./study-render.ts";
 
@@ -44,6 +44,12 @@ export function readCourseIds(param: string | null): string[] | undefined | null
 
 /** The subdeck name of a card: its topic, or the empty name for a card that has none. */
 export const topicNameOf = (card: Pick<StudyCard, "topic">): string => card.topic ?? "";
+
+/** A course as the phone gets it: without the Mac-only subdeck switches, which would otherwise hide cards on the phone. */
+export function forPhone(course: StudyCourse): StudyCourse {
+	const { inactiveTopics: _off, subdecks: _declared, ...rest } = course;
+	return rest;
+}
 
 /** Limits on a subdeck choice (a phone has a few dozen subdecks; the caps only bound the address and the storage). */
 const MAX_CHOICE_COURSES = 200;
@@ -156,7 +162,8 @@ export function buildPhoneDeck(
 	return {
 		v: PHONE_DECK_SCHEMA,
 		at: now.toISOString(),
-		courses: store.readCourses().filter((c) => !chosen || chosen.has(c.id)),
+		// the Mac's subdeck switches stay on the Mac: the phone keeps its own choice (Slice 10h)
+		courses: store.readCourses().filter((c) => !chosen || chosen.has(c.id)).map(forPhone),
 		cards,
 		reviewsFrom: from,
 		reviews: chosen || topicChoice ? all.slice(from).filter((r) => ids.has(r.cardId)) : all.slice(from),

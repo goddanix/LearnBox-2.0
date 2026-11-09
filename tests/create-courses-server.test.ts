@@ -126,9 +126,35 @@ describe("subjects as the Create area sees them", () => {
 		addJob("Lecture 2", "cardio", { 1: [card("p001-c01", 1, "e", "f")] });
 		addJob("Other", undefined, { 1: [card("p001-c01", 1, "g", "h")] });
 		const views = listCourseViews(deps);
-		assert.deepEqual(views.find((v) => v.id === "cardio"), { id: "cardio", name: "Cardiology", topics: ["Heart failure"], strict: true, deadline: "2026-12-01", jobs: 2, drafts: 3 });
-		assert.deepEqual(views.find((v) => v.id === "renal"), { id: "renal", name: "Renal", topics: [], strict: false, jobs: 0, drafts: 0 });
+		assert.deepEqual(views.find((v) => v.id === "cardio"), { id: "cardio", name: "Cardiology", topics: ["Heart failure"], strict: true, deadline: "2026-12-01", jobs: 2, drafts: 3, subdecks: [] });
+		assert.deepEqual(views.find((v) => v.id === "renal"), { id: "renal", name: "Renal", topics: [], strict: false, jobs: 0, drafts: 0, subdecks: [] });
 		assert.throws(() => getCourseView("nope", deps), (e) => e instanceof CreateInputError && e.status === 404);
+	});
+
+	it("carries each subject's subdecks with their card counts and switches (the list only)", () => {
+		const { deps, study } = setup();
+		study.upsertCourse({ id: "cardio", name: "Cardiology", bufferDays: 5, createdAt: NOW.toISOString(), inactiveTopics: ["Valves"], subdecks: ["Later"] });
+		const stored = (id: string, topic: string | undefined, suspended = false) => ({
+			id,
+			courseId: "cardio",
+			...(topic ? { topic } : {}),
+			kind: "basic" as const,
+			fields: { Front: id, Back: id },
+			tags: [],
+			core: false,
+			origin: { kind: "manual" as const },
+			createdAt: NOW.toISOString(),
+			...(suspended ? { suspended: true } : {}),
+		});
+		study.upsertCards([stored("a", "Heart failure"), stored("b", "Heart failure"), stored("c", "Valves"), stored("d", undefined), stored("e", "Valves", true)]);
+		study.appendReview({ cardId: "a", at: NOW.toISOString(), grade: 3 });
+		const cardio = listCourseViews(deps).find((v) => v.id === "cardio")!;
+		assert.deepEqual(cardio.subdecks, [
+			{ name: "Heart failure", total: 2, unseen: 1, active: true },
+			{ name: "Valves", total: 1, unseen: 1, active: false },
+			{ name: "Later", total: 0, unseen: 0, active: true },
+		]);
+		assert.equal("subdecks" in getCourseView("cardio", deps), false, "a single subject's view leaves them out");
 	});
 
 	it("stores topics and the 'only these' switch on the course; the switch needs topics", () => {

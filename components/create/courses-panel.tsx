@@ -5,14 +5,28 @@ import { PlusIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { studyApi as api, postJson } from "@/components/study/api";
+import { SubdeckList } from "@/components/study/subdeck-list";
 import type { CreateCourse } from "@/src/core";
 
 /**
  * The courses (MedAnki's Fächer) of the Create area: each has a list of topics that the PDFs made for it favour, and
  * collects the drafts of all its PDFs. Open one to set its topics, sort its drafts into them, and look for
  * duplicates across its PDFs; add a new one here (it is the same course the Study area learns).
+ *
+ * Under each course its subdecks are listed (Learnbox 2.0, 2026-11) with the same switches the Study area has: a subdeck
+ * that is off is left out of what is learned on this Mac. `onChanged` (default: `onAdded`) re-reads the courses.
  */
-export function CoursesPanel({ courses, onOpen, onAdded }: { courses: CreateCourse[] | null; onOpen: (id: string) => void; onAdded: () => void }) {
+export function CoursesPanel({
+	courses,
+	onOpen,
+	onAdded,
+	onChanged = onAdded,
+}: {
+	courses: CreateCourse[] | null;
+	onOpen: (id: string) => void;
+	onAdded: () => void;
+	onChanged?: () => void;
+}) {
 	const [name, setName] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -61,19 +75,21 @@ export function CoursesPanel({ courses, onOpen, onAdded }: { courses: CreateCour
 				</p>
 			)}
 			{courses?.map((c) => (
-				<button
-					key={c.id}
-					type="button"
-					data-testid="course-row"
-					onClick={() => onOpen(c.id)}
-					className="flex flex-col gap-1 rounded-lg border bg-card px-4 py-3 text-left transition-colors hover:bg-accent"
-				>
-					<span className="truncate text-base">{c.name}</span>
-					<span className="text-xs text-muted-foreground">
-						{c.topics.length === 0 ? "No topics yet" : `${c.topics.length} topic${c.topics.length === 1 ? "" : "s"}${c.strict ? " (only these)" : ""}`} · {c.jobs} PDF{c.jobs === 1 ? "" : "s"} · {c.drafts} draft{c.drafts === 1 ? "" : "s"}
-						{c.deadline && ` · exam ${c.deadline}`}
-					</span>
-				</button>
+				<div key={c.id} data-testid="course-card" className="overflow-hidden rounded-lg border bg-card">
+					<button
+						type="button"
+						data-testid="course-row"
+						onClick={() => onOpen(c.id)}
+						className="flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-accent"
+					>
+						<span className="truncate text-base">{c.name}</span>
+						<span className="text-xs text-muted-foreground">
+							{c.topics.length === 0 ? "No topics yet" : `${c.topics.length} topic${c.topics.length === 1 ? "" : "s"}${c.strict ? " (only these)" : ""}`} · {c.jobs} PDF{c.jobs === 1 ? "" : "s"} · {c.drafts} draft{c.drafts === 1 ? "" : "s"}
+							{c.deadline && ` · exam ${c.deadline}`}
+						</span>
+					</button>
+					<SubdeckList courseId={c.id} subdecks={c.subdecks ?? []} onChanged={onChanged} defaultOpen />
+				</div>
 			))}
 		</section>
 	);

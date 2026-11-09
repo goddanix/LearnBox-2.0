@@ -35,7 +35,25 @@ export interface StudyCourse {
 	strictTopics?: boolean;
 	/** The prefix of the `medanki_id` of this course's notes in the Obsidian vault (default: the course id). A course carried over from MedAnki keeps its old id here, so its notes in the vault are updated, not written twice. */
 	vaultKey?: string;
+	/** Subdecks (card topics) the learner switched off on the Mac: their cards are left out of the queue, the new-cards plan, the
+	 *  weak spots and the widget (Learnbox 2.0, 2026-11). The cards and their history stay. Never sent to a phone: the phone
+	 *  keeps its own choice of subdecks (Slice 10h). Absent = every subdeck is on. */
+	inactiveTopics?: string[];
+	/** Subdecks created ahead of their first card (a lesson started for something new). The list a learner sees is these plus
+	 *  every topic a card of the course carries. Not sent to a phone either. */
+	subdecks?: string[];
 	createdAt: string;
+}
+
+/** One subdeck of a course, as the Study and Courses screens list it. Cards without a topic belong to no subdeck. */
+export interface StudySubdeck {
+	name: string;
+	/** Live (unsuspended) cards of the subdeck, switched on or not. */
+	total: number;
+	/** Of those, the cards never answered. */
+	unseen: number;
+	/** False = switched off. */
+	active: boolean;
 }
 
 /** Where a card came from — the cross-feature links (PDF, graph, Anki). A PDF card made from a
@@ -119,9 +137,12 @@ export interface StudyCourseSummary {
 	deadline?: string;
 	/** Days to the deadline while it is active (buffer included), else null. */
 	daysLeft: number | null;
+	/** Live cards of the subdecks that are switched on (and of cards without a subdeck). */
 	total: number;
 	counts: StudyQueueCounts;
 	newQuota: number;
+	/** The course's subdecks with their card counts, switched off ones included (the Mac engine always sends it). */
+	subdecks?: StudySubdeck[];
 }
 
 /** The card on screen: both sides pre-rendered (script-free HTML, media inlined as data: URIs). */

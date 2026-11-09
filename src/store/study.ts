@@ -82,6 +82,8 @@ const isCourse = (v: unknown): v is StudyCourse =>
 	(v.newPerDay === undefined || isNumber(v.newPerDay)) &&
 	(v.topics === undefined || (Array.isArray(v.topics) && v.topics.every(isString))) &&
 	(v.strictTopics === undefined || typeof v.strictTopics === "boolean") &&
+	(v.inactiveTopics === undefined || (Array.isArray(v.inactiveTopics) && v.inactiveTopics.every(isString))) &&
+	(v.subdecks === undefined || (Array.isArray(v.subdecks) && v.subdecks.every(isString))) &&
 	(v.vaultKey === undefined || isString(v.vaultKey));
 
 const CARD_KINDS = new Set(["basic", "cloze", "occlusion", "mcq"]);

@@ -103,11 +103,11 @@ export interface LessonSourceInput {
 const idList = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && x.length > 0))] : []);
 
 /** The plain statements of a source, with the title and course of the lesson. */
-function sourceStatements(input: LessonSourceInput, deps: LessonDeps): { chatId?: string; title: string; courseId?: string; statements: LessonStatement[] } {
+function sourceStatements(input: LessonSourceInput, deps: LessonDeps): { chatId?: string; title: string; courseId?: string; subdeck?: string; statements: LessonStatement[] } {
 	if (input.chatId) {
 		const chat = deps.chats.getChat(input.chatId);
 		if (!chat) throw new CreateInputError("Unknown lesson", 404);
-		return { chatId: chat.id, title: chat.title, ...(chat.courseId ? { courseId: chat.courseId } : {}), statements: lessonStatements(deps.graph(), chat.id) };
+		return { chatId: chat.id, title: chat.title, ...(chat.courseId ? { courseId: chat.courseId } : {}), ...(chat.courseId && chat.subdeck ? { subdeck: chat.subdeck } : {}), statements: lessonStatements(deps.graph(), chat.id) };
 	}
 	const nodeIds = idList(input.nodeIds);
 	if (nodeIds.length === 0) throw new CreateInputError("Name a lesson or some statements", 400);
@@ -123,6 +123,7 @@ export function lessonSource(input: LessonSourceInput, deps: LessonDeps = defaul
 		...(found.chatId ? { chatId: found.chatId } : {}),
 		title: found.title,
 		...(found.courseId ? { courseId: found.courseId } : {}),
+		...(found.subdeck ? { subdeck: found.subdeck } : {}),
 		statements: withCardCounts(found.statements, deps.study.readCards()),
 	};
 }
@@ -160,6 +161,8 @@ export function createLessonJob(input: CreateLessonJobInput, deps: LessonDeps = 
 		settings: cleanLessonSettings(input.settings),
 		courseId: course.id,
 		...(found.chatId ? { chatId: found.chatId } : {}),
+		// the lesson's subdeck counts only for cards of the lesson's own course
+		...(found.subdeck && found.courseId === course.id ? { subdeck: found.subdeck } : {}),
 		statements,
 		courseNote: courseHint(course),
 		state: "queued",
@@ -411,7 +414,7 @@ export function adoptLessonCards(id: string, input: { courseId: string; cardIds?
 				skipped++;
 				continue;
 			}
-			const made = lessonStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: course.id, statement, at });
+			const made = lessonStudyCards(draft, { jobId: job.id, jobName: job.name, ...(job.subdeck && course.id === job.courseId ? { topic: job.subdeck } : {}), courseId: course.id, statement, at });
 			if (made.length === 0) {
 				skipped++;
 				continue;

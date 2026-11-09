@@ -13,3 +13,9 @@ export const postJson = (body: unknown): RequestInit => ({
 	headers: { "Content-Type": "application/json" },
 	body: JSON.stringify(body),
 });
+
+export const patchJson = (body: unknown): RequestInit => ({
+	method: "PATCH",
+	headers: { "Content-Type": "application/json" },
+	body: JSON.stringify(body),
+});

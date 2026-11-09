@@ -157,6 +157,8 @@ export function applyLessonEdit(c: LessonDraft, body: Record<string, unknown>): 
 export interface LessonAdoptContext {
 	jobId: string;
 	jobName: string;
+	/** The subdeck the cards go into (the lesson's); absent = the job's name, as before. */
+	topic?: string;
 	courseId: string;
 	statement: LessonStatement;
 	/** ISO time of the adoption. */
@@ -170,7 +172,7 @@ export function lessonStudyCards(c: LessonDraft, ctx: LessonAdoptContext): Study
 	const make = (k: number, kind: StudyCard["kind"], fields: Record<string, string>, variant?: number): StudyCard => ({
 		id: studyCardId(ctx.jobId, c.id, k),
 		courseId: ctx.courseId,
-		topic: ctx.jobName,
+		topic: ctx.topic ?? ctx.jobName,
 		kind,
 		fields,
 		tags: [`Create::${tagPart(ctx.jobName)}`],

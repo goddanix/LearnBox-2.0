@@ -54,6 +54,8 @@ export interface LessonSource {
 	title: string;
 	/** The study course the lesson belongs to (the form's preset). */
 	courseId?: string;
+	/** The subdeck the lesson was started for: where its cards go. */
+	subdeck?: string;
 	statements: LessonStatementOption[];
 }
 
@@ -64,6 +66,8 @@ export interface LessonJob extends CreateJobBase {
 	courseId: string;
 	/** The lesson the statements are from; absent for a graph pick. */
 	chatId?: string;
+	/** The subdeck of the lesson (only when the job's course is the lesson's): the topic the adopted cards get instead of the job's name. */
+	subdeck?: string;
 	/** Page n (1-based) of the job is `statements[n - 1]`. */
 	statements: LessonStatement[];
 	/** Note for the prompt on the subject (its name and topics), fixed once per job so a rerun asks the same. */

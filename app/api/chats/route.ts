@@ -1,6 +1,6 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
 import { newGraphContextMessage, newLectureContextMessage, newStudyContextMessage, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, resolveLectureSelection, StudyInputError, studyContextFor, stores, titleFromPrompt } from "@/src/server";
+import { compactionInFlight, createChat, ensureSubdeck, isTurnRunning, listChats, readSettingsRecord, resolveLectureSelection, resolveSubdeck, StudyInputError, studyContextFor, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem, StudyContextData } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -28,11 +28,17 @@ export async function POST(req: Request) {
 	// The study course (and the flashcards) a lesson starts for (Learnbox 2.0, Slice 9): the
 	// request names ids, the context is read from the ledgers BEFORE the record exists, so a
 	// stale course or card is a 4xx and never an orphan session. Teach sessions only.
-	const studyRequest = !kind && typeof body.study === "object" && body.study !== null ? (body.study as { courseId?: unknown; cardIds?: unknown; topics?: unknown }) : undefined;
+	const studyRequest = !kind && typeof body.study === "object" && body.study !== null ? (body.study as { courseId?: unknown; cardIds?: unknown; topics?: unknown; subdeck?: unknown }) : undefined;
 	let study: StudyContextData | undefined;
+	// The subdeck the lesson is about (Learnbox 2.0, 2026-11): an existing one, or a new one that is created only after everything else checked out.
+	let subdeck: string | undefined;
 	if (studyRequest) {
 		try {
-			study = studyContextFor({ courseId: typeof studyRequest.courseId === "string" ? studyRequest.courseId : "", cardIds: studyRequest.cardIds, topics: studyRequest.topics });
+			const courseId = typeof studyRequest.courseId === "string" ? studyRequest.courseId : "";
+			const asked = studyRequest.subdeck !== undefined && studyRequest.subdeck !== null && studyRequest.subdeck !== "";
+			if (asked) subdeck = resolveSubdeck(courseId, studyRequest.subdeck);
+			study = studyContextFor({ courseId, cardIds: studyRequest.cardIds, topics: subdeck ? [subdeck] : studyRequest.topics });
+			if (subdeck) subdeck = ensureSubdeck(study.course.id, subdeck);
 		} catch (err) {
 			if (err instanceof StudyInputError) return Response.json({ error: err.message }, { status: err.status });
 			throw err;
@@ -41,7 +47,7 @@ export async function POST(req: Request) {
 	const chat = createChat(
 		titleFromPrompt(title || "Untitled session"),
 		kind,
-		study ? { courseId: study.course.id, cardIds: study.cards.map((c) => c.id) } : undefined,
+		study ? { courseId: study.course.id, cardIds: study.cards.map((c) => c.id), ...(subdeck ? { subdeck } : {}) } : undefined,
 	);
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,

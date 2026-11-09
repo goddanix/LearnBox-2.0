@@ -56,6 +56,8 @@ export interface StudyLessonStart {
 	cardIds?: string[];
 	/** Limit the lesson to these subdecks of the course (a phone that holds the course in part). */
 	topics?: string[];
+	/** The subdeck the lesson is for (Learnbox 2.0, 2026-11): an existing one of the course, or a new one that is created with the lesson. The cards made from the lesson go into it. */
+	subdeck?: string;
 }
 
 /** A card needs this many lapses to count as a weak spot. */

@@ -25,9 +25,11 @@ import type {
 	StudyGrade,
 	StudyQueueCounts,
 	StudyReview,
+	StudySubdeck,
 } from "./contracts/study.ts";
 import { boostedRetention, daysUntil, effectiveQuota, maxIntervalDays, newCardsPerDay } from "./deadline.ts";
 import { effectiveReviews, previewGrades, replay, type FsrsOptions } from "./fsrs.ts";
+import { courseSubdecks, isDeactivated } from "./subdecks.ts";
 
 /** New cards per day for a course without an (active) deadline or override. */
 export const DEFAULT_NEW_PER_DAY = 20;
@@ -101,7 +103,7 @@ export interface CourseQueue {
 	/** New cards already introduced today / today's quota. */
 	introducedToday: number;
 	newQuota: number;
-	/** Live (unsuspended) cards of the course. */
+	/** Live (unsuspended) cards of the course whose subdeck is on. */
 	total: number;
 	/** Unseen cards in total (not just today's share). */
 	unseen: number;
@@ -155,7 +157,8 @@ export function buildQueue(
 	let introducedToday = 0;
 
 	for (const card of cards) {
-		if (card.courseId !== course.id || card.suspended) continue;
+		// a switched-off subdeck is left out like a suspended card: not counted, not due, not part of the new-cards plan
+		if (card.courseId !== course.id || card.suspended || isDeactivated(course, card)) continue;
 		total++;
 		const reviews = reviewsByCard.get(card.id);
 		const state = reviews && reviews.length > 0 ? replay(card.id, reviews, fsrsOpts) : null;
@@ -251,6 +254,8 @@ export interface CourseOverview {
 	total: number;
 	newQuota: number;
 	daysLeft: number | null;
+	/** Every subdeck of the course with its card counts, the switched-off ones too. */
+	subdecks: StudySubdeck[];
 }
 
 /** Counts per course for the "which course?" screen. */
@@ -263,7 +268,7 @@ export function courseOverviews(
 	const byCard = groupReviews(reviews);
 	return courses.map((course) => {
 		const q = buildQueue(course, cards, byCard, clock);
-		return { course, counts: q.counts, total: q.total, newQuota: q.newQuota, daysLeft: q.daysLeft };
+		return { course, counts: q.counts, total: q.total, newQuota: q.newQuota, daysLeft: q.daysLeft, subdecks: courseSubdecks(course, cards, byCard) };
 	});
 }
 

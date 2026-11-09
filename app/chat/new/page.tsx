@@ -23,9 +23,9 @@ export default async function NewSessionPage({
 	const { mode, course, cards } = await searchParams;
 	const teach = mode !== "practice";
 	// A lesson for a course, optionally from flashcards (Learnbox 2.0, Slice 9): the link names
-	// ids only; the course list and the cards' text are read here, from the ledgers. A stale or
+	// ids only; the course list (with each course's subdecks) and the cards' text are read here, from the ledgers. A stale or
 	// foreign link (unknown course or card) simply opens the plain draft.
-	const courses = teach ? studyCourses().map((c) => ({ id: c.id, name: c.name })) : [];
+	const courses = teach ? studyCourses().map((c) => ({ id: c.id, name: c.name, subdecks: (c.subdecks ?? []).map((s) => s.name) })) : [];
 	let initialCourseId = "";
 	let initialCards: StudyLinkCard[] = [];
 	if (teach && course && courses.some((c) => c.id === course)) {

@@ -14,6 +14,8 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, LecturePickerControl, NodePickerControl } from "@/components/composer-actions";
 import { LecturesDialog, countPick, pickRequest, type LecturePick } from "@/components/lectures-dialog";
 import { DraftCourseControl } from "@/components/draft-course-control";
+import { DraftSubdeckControl, NEW_SUBDECK } from "@/components/draft-subdeck-control";
+import { cleanSubdeckName, suggestSubdeckName } from "@/src/core";
 import type { ChatSettings, GraphSnapshot, LectureSelection, StudyLessonStart, StudyLinkCard } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
@@ -70,6 +72,7 @@ export async function startDraftSession(
 					},
 		),
 	});
+	if (!res.ok) throw new Error(`Could not start the session (${res.status})`);
 	const { id } = (await res.json()) as { id: string };
 	// No settings PUT on create (per-session models, owner 2026-09-28):
 	// the SERVER stamps the newborn from the strong slot.
@@ -247,6 +250,17 @@ export function DraftShell({
 	);
 }
 
+/**
+ * The lesson's study part with its subdeck (2026-11): none; an existing subdeck as chosen; or a new one under the name the
+ * learner typed (a name left empty falls back to the suggestion from the first message, so "New subdeck…" never silently
+ * means "none"). Only a lesson with a course has one.
+ */
+export function studyWithSubdeck(study: StudyLessonStart, sub: { choice: string; name: string }, message: string): StudyLessonStart {
+	if (!study.courseId || sub.choice === "") return study;
+	const subdeck = sub.choice === NEW_SUBDECK ? (cleanSubdeckName(sub.name) ?? suggestSubdeckName(message)) : sub.choice;
+	return subdeck ? { ...study, subdeck } : study;
+}
+
 export function NewSession({
 	initialConfigured,
 	mode = "teach",
@@ -257,8 +271,8 @@ export function NewSession({
 }: {
 	initialConfigured: boolean;
 	mode?: "teach" | "practice";
-	/** The study courses the draft can assign the lesson to (Learnbox 2.0, Slice 9). */
-	courses?: ReadonlyArray<{ id: string; name: string }>;
+	/** The study courses the draft can assign the lesson to (Learnbox 2.0, Slice 9), with the subdecks each has (2026-11). */
+	courses?: ReadonlyArray<{ id: string; name: string; subdecks?: readonly string[] }>;
 	/** A lesson that comes from flashcards (the Study screen): its course, the cards (read server-side
 	 *  from the ledgers) and a suggested first message the learner may change. */
 	initialCourseId?: string;
@@ -301,7 +315,18 @@ export function NewSession({
 	const [courseId, setCourseId] = useState(initialCourseId);
 	const [cards, setCards] = useState<readonly StudyLinkCard[]>(initialCards);
 	const studyRef = useRef<StudyLessonStart>({ courseId: initialCourseId, cardIds: initialCards.map((c) => c.id) });
+	// The subdeck of the lesson (2026-11): "" none, NEW_SUBDECK a new one named `subdeckName`, else an existing one of the course.
+	const [subdeckChoice, setSubdeckChoice] = useState("");
+	const [subdeckName, setSubdeckName] = useState("");
+	const subdeckRef = useRef({ choice: "", name: "" });
+	const applySubdeck = (choice: string, name: string) => {
+		subdeckRef.current = { choice, name };
+		setSubdeckChoice(choice);
+		setSubdeckName(name);
+	};
 	const applyStudy = (nextCourse: string, nextCards: readonly StudyLinkCard[]) => {
+		// A subdeck belongs to its course: another course starts without one.
+		if (nextCourse !== studyRef.current.courseId) applySubdeck("", "");
 		studyRef.current = { courseId: nextCourse, cardIds: nextCards.map((c) => c.id) };
 		setCourseId(nextCourse);
 		setCards(nextCards);
@@ -361,7 +386,7 @@ export function NewSession({
 			mode === "practice" ? "practice" : undefined,
 			mode === "practice" ? picksRef.current : undefined,
 			mode === "practice" ? undefined : pickRequest(lecturePickRef.current),
-			mode === "practice" ? undefined : studyRef.current,
+			mode === "practice" ? undefined : studyWithSubdeck(studyRef.current, subdeckRef.current, draft),
 		)
 			.then((target) => {
 				if (target) router.push(target);
@@ -390,13 +415,25 @@ export function NewSession({
 				}
 				coursePicker={
 					courses.length > 0 || courseId !== "" ? (
-						<DraftCourseControl
-							courses={courses}
-							courseId={courseId}
-							cardCount={cards.length}
-							onCourse={(id) => applyStudy(id, id === courseId ? cards : [])}
-							onClearCards={() => applyStudy(courseId, [])}
-						/>
+						<>
+							<DraftCourseControl
+								courses={courses}
+								courseId={courseId}
+								cardCount={cards.length}
+								onCourse={(id) => applyStudy(id, id === courseId ? cards : [])}
+								onClearCards={() => applyStudy(courseId, [])}
+							/>
+							{courseId !== "" && (
+								<DraftSubdeckControl
+									subdecks={courses.find((c) => c.id === courseId)?.subdecks ?? []}
+									choice={subdeckChoice}
+									name={subdeckName}
+									// A new subdeck starts with a name taken from what the learner has typed so far; they can change it.
+									onChoice={(choice) => applySubdeck(choice, choice === NEW_SUBDECK ? suggestSubdeckName(textRef.current) : "")}
+									onName={(name) => applySubdeck(subdeckRef.current.choice, name)}
+								/>
+							)}
+						</>
 					) : undefined
 				}
 				overlay={

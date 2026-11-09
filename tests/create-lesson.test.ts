@@ -564,3 +564,55 @@ describe("adopting", () => {
 		assert.equal(study.readCards().length, 1);
 	});
 });
+
+// ─── the lesson's subdeck (2026-11) ──────────────────────────────────
+
+describe("the subdeck of a lesson", () => {
+	const GRAPH = { propositions: PROPOSITIONS, nodeSessions: { n_median: ["chat_s"], n_ulnar: ["chat_s"], n_radial: ["chat_s"] } };
+	const records = (subdeck: string | undefined, courseId = "anatomy") =>
+		({ chat_s: { id: "chat_s", title: "Hip lesson", courseId, ...(subdeck ? { subdeck } : {}) } }) as unknown as Record<string, ChatRecord>;
+	const chatsOf = (r: Record<string, ChatRecord>) => ({ getChat: (id: string) => r[id] ?? null, linkCards: () => null }) as unknown as ChatStore;
+
+	it("is offered with the lesson's course when a card job form opens", () => {
+		const { deps } = setup({ chats: chatsOf(records("Hip and thigh")), graph: () => GRAPH });
+		const source = lessonSource({ chatId: "chat_s" }, deps);
+		assert.equal(source.subdeck, "Hip and thigh");
+		const { deps: plain } = setup({ chats: chatsOf(records(undefined)), graph: () => GRAPH });
+		assert.equal("subdeck" in lessonSource({ chatId: "chat_s" }, plain), false);
+	});
+
+	it("becomes the topic of the cards made from the lesson, in place of the job's name", async () => {
+		const { deps, study } = setup({ chats: chatsOf(records("Hip and thigh")), graph: () => GRAPH });
+		const summary = createLessonJob({ chatId: "chat_s", statementIds: ALL_A, courseId: "anatomy", autostart: false }, deps);
+		await startLessonJob(summary.id, {}, deps).settled;
+		adoptLessonCards(summary.id, { courseId: "anatomy" }, deps);
+		const cards = study.readCards();
+		assert.ok(cards.length > 0);
+		assert.ok(cards.every((c) => c.topic === "Hip and thigh"), "every card lands in the lesson's subdeck");
+		assert.ok(cards.every((c) => c.fields.Source === "Hip lesson"), "the source line still names the lesson");
+	});
+
+	it("is ignored for cards that go into another course than the lesson's", async () => {
+		const { deps, study } = setup({ chats: chatsOf(records("Hip and thigh")), graph: () => GRAPH });
+		const summary = createLessonJob({ chatId: "chat_s", statementIds: ALL_A, courseId: "bio", autostart: false }, deps);
+		await startLessonJob(summary.id, {}, deps).settled;
+		adoptLessonCards(summary.id, { courseId: "bio" }, deps);
+		assert.ok(study.readCards().every((c) => c.topic === "Hip lesson"), "a foreign course gets the old topic, not a subdeck of another course");
+	});
+
+	it("keeps the old behaviour for a lesson without a subdeck", async () => {
+		const { deps, study } = setup({ chats: chatsOf(records(undefined)), graph: () => GRAPH });
+		const summary = createLessonJob({ chatId: "chat_s", statementIds: ALL_A, courseId: "anatomy", autostart: false }, deps);
+		await startLessonJob(summary.id, {}, deps).settled;
+		adoptLessonCards(summary.id, { courseId: "anatomy" }, deps);
+		assert.ok(study.readCards().every((c) => c.topic === "Hip lesson"));
+	});
+
+	it("lessonStudyCards uses an explicit topic and falls back to the job name", () => {
+		const statement = lessonStatements({ propositions: PROPOSITIONS, nodeSessions: NODE_SESSIONS }, "chat_a")[0]!;
+		const draft: LessonDraft = { id: "p001-c01", page: 1, type: "basic", front: "Q", back: "A", extra: "", deleted: false, include: true, edited: false };
+		const base = { jobId: "crt_job", jobName: "Upper limb", courseId: "anatomy", statement, at: NOW.toISOString() };
+		assert.equal(lessonStudyCards(draft, { ...base, topic: "Hip and thigh" })[0]!.topic, "Hip and thigh");
+		assert.equal(lessonStudyCards(draft, base)[0]!.topic, "Upper limb");
+	});
+});
