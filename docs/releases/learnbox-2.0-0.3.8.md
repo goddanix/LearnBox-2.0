@@ -4,7 +4,15 @@ The first downloadable build of Learnbox, a fork of [LearnHarness](https://githu
 
 ## Download
 
-`Learnbox 2.0-0.3.8.dmg` is for Intel Macs. It also runs on Apple-silicon Macs through Rosetta.
+`Learnbox-2.0-0.3.8-Intel.dmg` is for Intel Macs. It also runs on Apple-silicon Macs through Rosetta.
+
+SHA-256 of the DMG:
+
+```
+2e14103ef2803d3f2d518ec3f009b477706efc9d0c8bcc9caac9870873856705
+```
+
+Check it in Terminal with `shasum -a 256 ~/Downloads/Learnbox-2.0-0.3.8-Intel.dmg`.
 
 ## Install
 
@@ -24,5 +32,6 @@ The first downloadable build of Learnbox, a fork of [LearnHarness](https://githu
 
 - Learnbox is free software under the **GNU AGPL-3.0-only**. The program comes with no warranty.
 - The complete source of this build is the tag of this release: <https://github.com/goddanix/LearnBox-2.0/tree/learnbox-2.0-0.3.8>
+- The DMG was built from commit `7203a0f`. The tag differs from that commit only by this release note.
 - It is a modified version of LearnHarness by Amos Blomqvist, and it is not affiliated with or endorsed by him. Credits and the statement of what was changed are in [NOTICE.md](../../NOTICE.md). The licence text and `NOTICE.md` are also inside the app (`Contents/Resources`).
 - The app contains Electron and Chromium and other open-source packages under their own licences (`LICENSES.chromium.html` and `LICENSE.electron.txt` in `Contents/Resources`).
