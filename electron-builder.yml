@@ -84,6 +84,11 @@ files:
   # Main-process ID-token signature verification (no bundled OAuth implementation).
   - node_modules/jose/**/*
 extraResources:
+  # The licence text and the credits travel with every packaged app (AGPL-3.0, NOTICE.md).
+  - from: LICENSE
+    to: LICENSE
+  - from: NOTICE.md
+    to: NOTICE.md
   # Attribution/license for the bounded local Pi cutoff-selector port.
   - from: docs/compaction-accounting.md
     to: licenses/pi-compaction.md

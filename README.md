@@ -1,8 +1,14 @@
 # Learnbox
 
+[![Downloads](https://img.shields.io/github/downloads/goddanix/LearnBox-2.0/total)](https://github.com/goddanix/LearnBox-2.0/releases) [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+
 **Learnbox 2.0: a Mac app for exam learning.** It turns lecture PDFs into flashcards with an AI model, plans new cards per day until your exam, and teaches in chat sessions that know your course and your weakest cards. It also works offline on a phone.
 
 > Learnbox is a fork of [LearnHarness](https://github.com/amosblomqvist/learnharness) by Amos Blomqvist, licensed under the AGPL-3.0. It is an independent project and is not affiliated with or endorsed by the original author. See [NOTICE.md](NOTICE.md).
+
+## Download
+
+The ready-made macOS app (Intel build, runs on Apple-silicon Macs through Rosetta) is on the [Releases page](https://github.com/goddanix/LearnBox-2.0/releases). It is not signed by Apple, so macOS blocks the first start; the release notes say how to open it. The exact source of each release is the tag of that release.
 
 ## What it does
 
