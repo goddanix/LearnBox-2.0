@@ -54,6 +54,7 @@ import { type CardDraft, type CardJobPageView, type CardPageResult, type CardsJo
 import type { PageLayout } from "../core/contracts/page-layout.ts";
 import { clampPageRange, pageNumbers } from "../core/create.ts";
 import { courseRetention, LOW_RETENTION_THRESHOLD, RETENTION_WINDOW_DAYS } from "../core/retention.ts";
+import { subdeckNames } from "../core/subdecks.ts";
 import {
 	type AdoptResult,
 	type CreateDeps,
@@ -159,7 +160,7 @@ export async function createCardsJob(input: CreateCardsJobInput, deps: CardsDeps
 	const settings = cleanCardSettings(input.settings);
 	const namesFocus = typeof input.settings === "object" && input.settings !== null && "focusTopics" in input.settings;
 	if (course && !namesFocus) {
-		settings.focusTopics = [...(course.topics ?? [])];
+		settings.focusTopics = subdeckNames(course, deps.study.readCards());
 		settings.focusStrict = Boolean(course.strictTopics) && settings.focusTopics.length > 0;
 	}
 	if (settings.pageTo > 0 && settings.pageFrom > settings.pageTo) {
@@ -179,11 +180,13 @@ export async function createCardsJob(input: CreateCardsJobInput, deps: CardsDeps
 		nPages,
 		settings,
 		...(course ? { courseId: course.id } : {}),
+		...(course && lecture.subdeck && lecture.courseId === course.id ? { subdeck: lecture.subdeck } : {}),
 		state: "queued",
 		createdAt: deps.now().toISOString(),
 		pages: Object.fromEntries(Array.from({ length: range.to - range.from + 1 }, (_, i) => [String(range.from + i), { status: "pending", count: 0, adopted: 0 }])),
 	};
 	deps.create.createJob(job);
+	if (course && lecture.courseId === undefined) deps.library.update(lecture.id, { courseId: course.id }); // a PDF never put anywhere belongs to the course it was made for
 	if (input.autostart !== false) startCardsJob(id, {}, deps);
 	return summarize(deps.create.get(id) ?? job);
 }
@@ -510,6 +513,7 @@ export function adoptCards(id: string, input: { courseId: string; cardIds?: stri
 	const course = deps.study.readCourses().find((c) => c.id === input.courseId);
 	if (!course) throw new CreateInputError("Unknown course", 404);
 	const wanted = input.cardIds ? new Set(input.cardIds) : null;
+	const courseTopics = subdeckNames(course, deps.study.readCards());
 
 	const at = deps.now().toISOString();
 	const cards: StudyCard[] = [];
@@ -527,7 +531,7 @@ export function adoptCards(id: string, input: { courseId: string; cardIds?: stri
 				skipped++;
 				continue;
 			}
-			const made = draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: course.id, courseTopics: course.topics, at });
+			const made = draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: course.id, courseTopics, defaultTopic: job.subdeck, at });
 			if (made.length === 0) {
 				skipped++; // e.g. an occlusion whose pictures were never rendered
 				continue;

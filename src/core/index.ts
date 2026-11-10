@@ -71,6 +71,7 @@ export * from "./study-queue.ts"; // study: next-card queue (Deadline Scheduler 
 export * from "./study-render.ts"; // study: card → script-free HTML for the review screen
 export * from "./study-engine.ts"; // study: the queue + answer + card faces over a StudyStore (shared by the Mac and the phone)
 export * from "./study-link.ts"; // study ↔ lessons: weak spots, plain card faces, the study-context marker
+export * from "./library-course.ts"; // which course a library PDF belongs to
 export * from "./subdecks.ts"; // study: which subdecks of a course are on, the subdeck list, name rules
 export * from "./course-color.ts"; // study: the eight course colours
 export * from "./today.ts"; // study: the Today plan and the course page's data shape

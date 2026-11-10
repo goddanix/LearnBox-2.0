@@ -1,4 +1,5 @@
-import { StudyInputError, coursePage, hasCourseSettings, updateCourseSettings, updateCourseSubdecks } from "@/src/server";
+import { cleanSubdeckName } from "@/src/core";
+import { StudyInputError, coursePage, dropSubdeckInCreate, hasCourseSettings, renameSubdeckInCreate, updateCourseSettings, updateCourseSubdecks } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -20,8 +21,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 /**
  * PATCH /api/study/courses/[id] — change the course. The body may carry:
  *  - the course's own settings { name?, deadline?: string | null, bufferDays?, newPerDay?: number | null, color?: string | null },
- *  - and/or subdeck changes { inactiveTopics?: string[]; addSubdeck?: string } (`inactiveTopics` lists the ones that are OFF;
- *    every other subdeck is on; `addSubdeck` creates a subdeck ahead of its first card).
+ *  - and/or subdeck changes { inactiveTopics?: string[]; addSubdeck?: string; renameSubdeck?: { from, to }; deleteSubdeck?: string }
+ *    (`inactiveTopics` lists the ones that are OFF; every other subdeck is on; `addSubdeck` creates a subdeck ahead of its first
+ *    card; `renameSubdeck` moves the cards, the switch and the PDF drafts with it and refuses a name another subdeck has;
+ *    `deleteSubdeck` only removes an empty subdeck).
  * Returns { subdecks } as they stand now (and { course } when settings were given).
  */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -30,7 +33,12 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 	if (!body || typeof body !== "object") return Response.json({ error: "A JSON body is required" }, { status: 400 });
 	try {
 		const course = hasCourseSettings(body) ? updateCourseSettings(id, body) : undefined;
-		return Response.json({ subdecks: updateCourseSubdecks(id, body), ...(course ? { course } : {}) });
+		const subdecks = updateCourseSubdecks(id, body);
+		const rename = body.renameSubdeck as { from?: unknown; to?: unknown } | null | undefined;
+		const to = rename ? cleanSubdeckName(rename.to) : null;
+		if (rename && typeof rename.from === "string" && to && to !== rename.from) renameSubdeckInCreate(id, rename.from, to);
+		if (typeof body.deleteSubdeck === "string") dropSubdeckInCreate(id, body.deleteSubdeck);
+		return Response.json({ subdecks, ...(course ? { course } : {}) });
 	} catch (err) {
 		return fail(err);
 	}

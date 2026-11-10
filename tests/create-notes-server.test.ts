@@ -158,9 +158,9 @@ describe("starting the notes", () => {
 	it("needs topics, and cards assigned to them", () => {
 		const { deps, study, addJob } = setup();
 		study.upsertCourse({ id: "plain", name: "Plain", bufferDays: 5, createdAt: NOW.toISOString() });
-		assert.throws(() => startNotes("plain", deps), (e) => e instanceof CreateInputError && e.status === 400 && /topics/.test(e.message));
+		assert.throws(() => startNotes("plain", deps), (e) => e instanceof CreateInputError && e.status === 400 && /subdecks/.test(e.message));
 		addJob("Lecture", { 3: [card("p003-c01", 3, [])] });
-		assert.throws(() => startNotes("cardio", deps), (e) => e instanceof CreateInputError && /Sort the drafts into the topics/.test(e.message));
+		assert.throws(() => startNotes("cardio", deps), (e) => e instanceof CreateInputError && /Sort the drafts into the subdecks/.test(e.message));
 		assert.throws(() => startNotes("nope", deps), (e) => e instanceof CreateInputError && e.status === 404);
 	});
 

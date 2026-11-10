@@ -6,20 +6,25 @@
  * A course always carries its cards (due and new today, possibly none). On top of that it suggests:
  *  - lessons that are not through (see `lessonIsOpen`),
  *  - a lesson on the weak spots no lesson covers yet, from WEAK_LESSON_MIN of them,
+ *  - PDFs of the course that have no flashcards yet (Slice 2),
  *  - drafts a Create job made for the course that are not adopted yet.
- * Slices 2 and 3 add material without cards and the exam practice.
+ * Slice 3 adds the exam practice.
  */
 
 import type { ChatSummary } from "./contracts/chat.ts";
 import type { CreateJobSummary } from "./contracts/create.ts";
+import type { LectureSource } from "./contracts/library.ts";
 import type { StudyCourseSummary, StudySubdeck } from "./contracts/study.ts";
 import { LESSON_CARDS_MAX, type StudyLinkCard } from "./contracts/study-link.ts";
 import { isCourseColor, type CourseColor } from "./course-color.ts";
+import { courseLectures, type CourseLecture } from "./library-course.ts";
 
 /** A lesson on the weak spots is suggested from this many weak cards that no lesson covers yet. */
 export const WEAK_LESSON_MIN = 3;
 /** The Today plan lists at most this many open lessons per course (the course page lists them all). */
 export const TODAY_LESSONS_MAX = 3;
+/** ... this many PDFs without cards ... */
+export const TODAY_MAKECARDS_MAX = 3;
 /** ... and this many jobs with drafts waiting. */
 export const TODAY_DRAFTS_MAX = 3;
 
@@ -30,6 +35,8 @@ export type TodayTask =
 	| { kind: "lesson"; chatId: string; title: string; plan?: { reached: number; total: number }; waiting: boolean }
 	/** Weak spots no lesson covers yet: `cardIds` are the ones a lesson would start from (most lapses first, at most LESSON_CARDS_MAX). */
 	| { kind: "weak"; count: number; cardIds: string[] }
+	/** A PDF of this course that no flashcards were made from yet. */
+	| { kind: "makecards"; lectureId: string; title: string; pages: number | null; subdeck?: string }
 	/** Drafts of a Create job for this course that are not adopted yet. */
 	| { kind: "drafts"; jobId: string; name: string; count: number };
 
@@ -78,6 +85,8 @@ export interface CoursePageData {
 	lessons: CourseLesson[];
 	/** The Create jobs made for the course (PDFs and lessons turned into cards), newest first. */
 	jobs: CreateJobSummary[];
+	/** The course's PDFs (library), with the subdeck each is for and whether flashcards were made from it. */
+	lectures: CourseLecture[];
 }
 
 export interface TodayPlan {
@@ -102,6 +111,8 @@ export interface TodayInput {
 	/** Every session, newest activity first (the store's order). */
 	chats: readonly ChatSummary[];
 	jobs: readonly CreateJobSummary[];
+	/** The library's PDFs (each knows its course). */
+	lectures: readonly LectureSource[];
 }
 
 /** The tasks of one course, in the order they are shown. `more` counts what the caps left out. */
@@ -121,6 +132,10 @@ export function courseTasks(course: StudyCourseSummary, input: Omit<TodayInput, 
 	if (uncovered.length >= WEAK_LESSON_MIN) {
 		tasks.push({ kind: "weak", count: uncovered.length, cardIds: uncovered.slice(0, LESSON_CARDS_MAX).map((c) => c.id) });
 	}
+
+	const bare = courseLectures(course.id, input.lectures, input.jobs).filter((l) => l.needsCards);
+	for (const l of bare.slice(0, TODAY_MAKECARDS_MAX)) tasks.push({ kind: "makecards", lectureId: l.id, title: l.title, pages: l.pages, ...(l.subdeck ? { subdeck: l.subdeck } : {}) });
+	more += Math.max(0, bare.length - TODAY_MAKECARDS_MAX);
 
 	const waiting = input.jobs.filter((j) => j.courseId === course.id && !j.running && j.drafts - j.adopted > 0);
 	for (const j of waiting.slice(0, TODAY_DRAFTS_MAX)) tasks.push({ kind: "drafts", jobId: j.id, name: j.name, count: j.drafts - j.adopted });

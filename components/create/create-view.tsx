@@ -3,10 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FileUpIcon, SparklesIcon } from "lucide-react";
 import { CardsJobDetail } from "@/components/create/cards-job-detail";
-import { CourseDetail } from "@/components/create/course-detail";
-import { CoursesPanel } from "@/components/create/courses-panel";
 import { JobDetail } from "@/components/create/job-detail";
 import { LegacyImport } from "@/components/create/legacy-import";
+import { LectureCourse } from "@/components/create/lecture-course";
 import { LessonJobDetail } from "@/components/create/lesson-job-detail";
 import { NewCardsForm } from "@/components/create/new-cards-form";
 import { NewLessonForm } from "@/components/create/new-lesson-form";
@@ -38,36 +37,12 @@ const STATE_LABEL: Record<CreateJobSummary["state"], string> = {
 	interrupted: "Interrupted",
 };
 
-/** PDFs and their drafts, or the courses (topics, drafts by topic). */
-function ViewSwitch({ view, onView }: { view: "pdfs" | "courses"; onView: (view: "pdfs" | "courses") => void }) {
-	const tab = (id: "pdfs" | "courses", label: string) => (
-		<button
-			type="button"
-			role="tab"
-			aria-selected={view === id}
-			onClick={() => onView(id)}
-			data-testid={`create-tab-${id}`}
-			className={`rounded-md px-3 py-1 text-sm transition-colors ${view === id ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-		>
-			{label}
-		</button>
-	);
-	return (
-		<div role="tablist" className="flex gap-1" aria-label="Create">
-			{tab("pdfs", "PDFs and drafts")}
-			{tab("courses", "Courses")}
-		</div>
-	);
-}
-
-export function CreateView({ lesson, nodes, job }: { lesson?: string; nodes?: string[]; job?: string } = {}) {
+export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: string; nodes?: string[]; job?: string; lecture?: string; course?: string } = {}) {
 	const [lectures, setLectures] = useState<LectureSource[] | null>(null);
 	const [jobs, setJobs] = useState<CreateJobSummary[] | null>(null);
 	const [courses, setCourses] = useState<CreateCourse[] | null>(null);
-	const [view, setView] = useState<"pdfs" | "courses">("pdfs");
-	const [openCourse, setOpenCourse] = useState<string | null>(null);
 	const [openJob, setOpenJob] = useState<{ id: string; kind: CreateJobSummary["kind"] } | null>(null);
-	const [newFor, setNewFor] = useState<{ lecture: LectureSource; kind: CreateJobSummary["kind"] } | null>(null);
+	const [newFor, setNewFor] = useState<{ lecture: LectureSource; kind: CreateJobSummary["kind"]; courseId?: string } | null>(null);
 	const [uploading, setUploading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	// The statements a lesson-cards form was asked for (null: none asked, or already made into a job).
@@ -112,6 +87,16 @@ export function CreateView({ lesson, nodes, job }: { lesson?: string; nodes?: st
 		const found = jobs.find((j) => j.id === id);
 		if (found) setOpenJob({ id: found.id, kind: found.kind });
 	}, [jobs]);
+
+	// A link to the flashcard form of one PDF (the Today plan's "Make cards", a course page): open it once the PDFs and the courses are there.
+	const lectureLinked = useRef(lecture);
+	useEffect(() => {
+		const id = lectureLinked.current;
+		if (!id || !lectures || !courses) return;
+		lectureLinked.current = undefined;
+		const found = lectures.find((l) => l.id === id);
+		if (found) setNewFor({ lecture: found, kind: "cards", courseId: course ?? found.courseId ?? undefined });
+	}, [lectures, courses, course]);
 
 	const nodeKey = (nodes ?? []).join(",");
 	useEffect(() => {
@@ -166,7 +151,7 @@ export function CreateView({ lesson, nodes, job }: { lesson?: string; nodes?: st
 			<header className="flex items-center gap-2 px-3 py-2">
 				<SidebarToggle />
 			</header>
-			<div className={`mx-auto flex w-full ${openJob?.kind === "cards" ? "max-w-6xl" : view === "courses" && !openJob ? "max-w-4xl" : "max-w-2xl"} flex-1 flex-col gap-4 overflow-y-auto px-4 pb-10`}>
+			<div className={`mx-auto flex w-full ${openJob?.kind === "cards" ? "max-w-6xl" : "max-w-2xl"} flex-1 flex-col gap-4 overflow-y-auto px-4 pb-10`}>
 				<div className="flex items-center gap-2 pt-4 text-muted-foreground">
 					<SparklesIcon className="size-4" />
 					<h1 className="text-xs uppercase tracking-widest">Library — your PDFs and the study material made from them</h1>
@@ -192,27 +177,8 @@ export function CreateView({ lesson, nodes, job }: { lesson?: string; nodes?: st
 						}}
 						onCourseAdded={() => void loadCourses()}
 					/>
-				) : view === "courses" ? (
-					<>
-						<ViewSwitch view={view} onView={setView} />
-						{openCourse ? (
-							<CourseDetail
-								courseId={openCourse}
-								jobs={jobs ?? []}
-								onBack={() => setOpenCourse(null)}
-								onOpenJob={(job) => setOpenJob({ id: job.id, kind: job.kind })}
-								onChanged={() => {
-									void loadCourses();
-									void loadJobs();
-								}}
-							/>
-						) : (
-							<CoursesPanel courses={courses} onOpen={setOpenCourse} onAdded={() => void loadCourses()} />
-						)}
-					</>
 				) : (
 					<>
-						<ViewSwitch view={view} onView={setView} />
 						{lessonFor && (
 							<NewLessonForm
 								source={lessonFor.source}
@@ -234,7 +200,7 @@ export function CreateView({ lesson, nodes, job }: { lesson?: string; nodes?: st
 									void loadJobs();
 								};
 								return newFor.kind === "cards" ? (
-									<NewCardsForm lecture={newFor.lecture} courses={courses ?? []} onCancel={() => setNewFor(null)} onCreated={created} />
+									<NewCardsForm lecture={newFor.lecture} courses={courses ?? []} defaultCourseId={newFor.courseId ?? newFor.lecture.courseId ?? undefined} onCancel={() => setNewFor(null)} onCreated={created} />
 								) : (
 									<NewJobForm lecture={newFor.lecture} lectures={lectures} onCancel={() => setNewFor(null)} onCreated={created} />
 								);
@@ -268,8 +234,9 @@ export function CreateView({ lesson, nodes, job }: { lesson?: string; nodes?: st
 									<span className="flex min-w-0 flex-1 flex-col">
 										<span className="truncate text-base">{l.title}</span>
 										<span className="text-xs text-muted-foreground">{l.pages ?? "?"} pages</span>
+										<LectureCourse lecture={l} courses={courses ?? []} onChanged={() => void loadLectures()} />
 									</span>
-									<Button variant="outline" size="sm" onClick={() => setNewFor({ lecture: l, kind: "cards" })} data-testid="create-cards">
+									<Button variant="outline" size="sm" onClick={() => setNewFor({ lecture: l, kind: "cards", courseId: l.courseId ?? undefined })} data-testid="create-cards">
 										Flashcards
 									</Button>
 									<Button variant="outline" size="sm" onClick={() => setNewFor({ lecture: l, kind: "mcq" })} data-testid="create-mcq">

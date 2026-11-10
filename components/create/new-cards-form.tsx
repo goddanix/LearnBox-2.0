@@ -38,16 +38,20 @@ const check = "flex items-center gap-2 text-sm text-foreground";
 export function NewCardsForm({
 	lecture,
 	courses = [],
+	defaultCourseId,
 	onCreated,
 	onCancel,
 }: {
 	lecture: LectureSource;
-	/** The courses the PDF can be made for: choosing one makes its topics the focus (still editable here). */
+	/** The courses the PDF can be made for: choosing one makes its subdecks the focus (still editable here). */
 	courses?: Pick<CreateCourse, "id" | "name" | "topics" | "strict">[];
+	/** The course the form starts with (the PDF's own, or the one a link names): its subdecks are the focus from the start. */
+	defaultCourseId?: string;
 	onCreated: (job: CreateJobSummary) => void;
 	onCancel: () => void;
 }) {
-	const [courseId, setCourseId] = useState("");
+	const start = courses.find((c) => c.id === defaultCourseId);
+	const [courseId, setCourseId] = useState(start?.id ?? "");
 	const [density, setDensity] = useState<CardDensity>("normal");
 	const [language, setLanguage] = useState<CreateLanguage>("en");
 	const [kind, setKind] = useState<CardMaterialKind>("lecture");
@@ -55,8 +59,8 @@ export function NewCardsForm({
 	const [from, setFrom] = useState(1);
 	const [to, setTo] = useState(0);
 	const [atlas, setAtlas] = useState(false);
-	const [focus, setFocus] = useState("");
-	const [focusStrict, setFocusStrict] = useState(false);
+	const [focus, setFocus] = useState(start ? start.topics.join(", ") : "");
+	const [focusStrict, setFocusStrict] = useState(start ? start.strict : false);
 	const [focusOwn, setFocusOwn] = useState(false); // typed by the learner: choosing a course no longer replaces it
 	const [vocab, setVocab] = useState(false);
 	const [vocabLang, setVocabLang] = useState("Czech");
@@ -168,20 +172,20 @@ export function NewCardsForm({
 
 			{courses.length > 0 && (
 				<label className={field}>
-					Course (optional) — its topics become the focus
+					Course (optional) — its subdecks become the focus
 					<select className={control} value={courseId} onChange={(e) => chooseCourse(e.target.value)} data-testid="cards-course">
 						<option value="">No course</option>
 						{courses.map((c) => (
 							<option key={c.id} value={c.id}>
 								{c.name}
-								{c.topics.length > 0 ? ` (${c.topics.length} topics)` : ""}
+								{c.topics.length > 0 ? ` (${c.topics.length} subdecks)` : ""}
 							</option>
 						))}
 					</select>
 				</label>
 			)}
 			<label className={field}>
-				Focus on topics (optional) — separated by commas
+				Focus on subdecks (optional) — separated by commas
 				<Input
 					value={focus}
 					onChange={(e) => {
@@ -195,7 +199,7 @@ export function NewCardsForm({
 			{focus.trim() && (
 				<label className={check}>
 					<input type="checkbox" className="size-4" checked={focusStrict} onChange={(e) => setFocusStrict(e.target.checked)} />
-					Only these topics (skip pages about anything else)
+					Only these subdecks (skip pages about anything else)
 				</label>
 			)}
 

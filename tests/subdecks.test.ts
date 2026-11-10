@@ -7,7 +7,7 @@ import { buildPhoneDeck, forPhone } from "../src/core/phone-deck.ts";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { buildQueue, clockAt, courseOverviews, groupReviews } from "../src/core/study-queue.ts";
 import { weakSpots } from "../src/core/study-link.ts";
-import { cleanSubdeckName, courseSubdecks, findSubdeck, isDeactivated } from "../src/core/subdecks.ts";
+import { cleanSubdeckName, courseSubdecks, declaredSubdecks, findSubdeck, isDeactivated, subdeckNames } from "../src/core/subdecks.ts";
 
 const NOW = new Date(2026, 10, 9, 10, 0, 0); // 2026-11-09 10:00 local
 const clock = clockAt(NOW);
@@ -146,6 +146,17 @@ describe("courseSubdecks", () => {
 		const [o] = courseOverviews([course({ inactiveTopics: ["Bones"] })], all, [], clock);
 		assert.deepEqual(o!.subdecks.map((s) => [s.name, s.active]), [["Bones", false], ["1 Upper limb", true]]);
 		assert.equal(o!.total, 3);
+	});
+});
+
+describe("the one list of subdecks", () => {
+	it("folds the legacy topics into the declared subdecks, without twins", () => {
+		assert.deepEqual(declaredSubdecks({ subdecks: ["A", "B"], topics: ["B", "C"] }), ["A", "B", "C"]);
+		assert.deepEqual(declaredSubdecks({}), []);
+	});
+	it("lists the names of everything the course has: its cards' subdecks, then the declared ones", () => {
+		const c = course({ subdecks: ["Later"], topics: ["Old topic"] });
+		assert.deepEqual(subdeckNames(c, [card("Bones"), card("Bones"), card("Joints"), card("Away", { courseId: "other" })]), ["Bones", "Joints", "Later", "Old topic"]);
 	});
 });
 

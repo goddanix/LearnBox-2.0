@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CheckIcon, GraduationCapIcon, LayersIcon, SparklesIcon, TargetIcon, WaypointsIcon } from "lucide-react";
+import { CheckIcon, FileTextIcon, GraduationCapIcon, LayersIcon, SparklesIcon, TargetIcon, WaypointsIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { useNotifyHub } from "@/components/server-events";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
@@ -166,7 +166,7 @@ function CourseCard({ course: c, onChanged }: { course: TodayCourse; onChanged: 
 	);
 }
 
-const taskKey = (t: TodayTask, i: number) => (t.kind === "lesson" ? `lesson-${t.chatId}` : t.kind === "drafts" ? `drafts-${t.jobId}` : `${t.kind}-${i}`);
+const taskKey = (t: TodayTask, i: number) => (t.kind === "lesson" ? `lesson-${t.chatId}` : t.kind === "drafts" ? `drafts-${t.jobId}` : t.kind === "makecards" ? `makecards-${t.lectureId}` : `${t.kind}-${i}`);
 
 /** The tasks' shared look: a coloured icon, a title with a line under it, and the action on the right. */
 function TaskShell({ kind, tone, icon, title, detail, children }: { kind: TodayTask["kind"]; tone: string; icon: React.ReactNode; title: string; detail: string; children: React.ReactNode }) {
@@ -213,6 +213,20 @@ function TaskRow({ course, task, onChanged }: { course: TodayCourse; task: Today
 						className={ACTION}
 					>
 						Start lesson
+					</Link>
+				</TaskShell>
+			);
+		case "makecards":
+			return (
+				<TaskShell
+					kind="makecards"
+					tone={TASK_TONE.material}
+					icon={<FileTextIcon className="size-4" />}
+					title="Make cards"
+					detail={`${task.title}${task.pages ? ` · ${task.pages} pages` : ""}${task.subdeck ? ` · ${task.subdeck}` : ""}`}
+				>
+					<Link href={`/create?lecture=${encodeURIComponent(task.lectureId)}&course=${encodeURIComponent(course.id)}`} data-testid="task-makecards" className={ACTION}>
+						Make cards
 					</Link>
 				</TaskShell>
 			);

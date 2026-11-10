@@ -17,6 +17,7 @@ import { type CardDraft, DEFAULT_CARD_SETTINGS, type FrontBackCard } from "../sr
 import { patchCard } from "../src/server/create-cards-edit.ts";
 import {
 	assignStatus,
+	dropSubdeckInCreate,
 	type CourseDeps,
 	courseSemanticStep,
 	getCourseView,
@@ -25,6 +26,7 @@ import {
 	listCourseViews,
 	proposeTopics,
 	removeCourseDuplicates,
+	renameSubdeckInCreate,
 	reviewCourseDuplicates,
 	setJobCourse,
 	startAssign,
@@ -73,9 +75,21 @@ function setup(ask: AskClaude = async () => json({}), uploadedPdfText: CourseDep
 	study.upsertCourse({ id: "cardio", name: "Cardiology", bufferDays: 5, createdAt: NOW.toISOString() });
 	study.upsertCourse({ id: "renal", name: "Renal", bufferDays: 5, createdAt: NOW.toISOString() });
 	const asked: AskClaudeRequest[] = [];
+	/** The library's PDFs, as far as the subject features read them (a PDF is for a course and a subdeck). */
+	const lectures: Array<{ id: string; courseId?: string | null; subdeck?: string }> = [];
+	const library = {
+		list: () => lectures,
+		update: (id: string, patch: { subdeck?: string }) => {
+			const found = lectures.find((l) => l.id === id);
+			if (!found) return null;
+			Object.assign(found, patch);
+			if (patch.subdeck === undefined) delete found.subdeck;
+			return found;
+		},
+	} as unknown as CourseDeps["library"];
 	const deps: CourseDeps = {
 		create,
-		library: {} as CourseDeps["library"],
+		library,
 		study,
 		ask: async (req) => {
 			asked.push(req);
@@ -115,7 +129,7 @@ function setup(ask: AskClaude = async () => json({}), uploadedPdfText: CourseDep
 		return id;
 	}
 	const cardsOf = (id: string, page: number) => create.readCardPage(id, page)!.cards;
-	return { deps, create, study, asked, addJob, cardsOf };
+	return { deps, create, study, asked, addJob, cardsOf, lectures };
 }
 
 describe("subjects as the Create area sees them", () => {
@@ -126,7 +140,7 @@ describe("subjects as the Create area sees them", () => {
 		addJob("Lecture 2", "cardio", { 1: [card("p001-c01", 1, "e", "f")] });
 		addJob("Other", undefined, { 1: [card("p001-c01", 1, "g", "h")] });
 		const views = listCourseViews(deps);
-		assert.deepEqual(views.find((v) => v.id === "cardio"), { id: "cardio", name: "Cardiology", topics: ["Heart failure"], strict: true, deadline: "2026-12-01", jobs: 2, drafts: 3, subdecks: [] });
+		assert.deepEqual(views.find((v) => v.id === "cardio"), { id: "cardio", name: "Cardiology", topics: ["Heart failure"], strict: true, deadline: "2026-12-01", jobs: 2, drafts: 3, subdecks: [{ name: "Heart failure", total: 0, unseen: 0, active: true }] });
 		assert.deepEqual(views.find((v) => v.id === "renal"), { id: "renal", name: "Renal", topics: [], strict: false, jobs: 0, drafts: 0, subdecks: [] });
 		assert.throws(() => getCourseView("nope", deps), (e) => e instanceof CreateInputError && e.status === 404);
 	});
@@ -161,7 +175,7 @@ describe("subjects as the Create area sees them", () => {
 		const { deps, study } = setup();
 		const view = updateCourse("cardio", { topics: " Heart failure ; valves,\nheart failure", strict: true }, deps);
 		assert.deepEqual([view.topics, view.strict], [["Heart failure", "valves"], true]);
-		assert.deepEqual(study.readCourses().find((c) => c.id === "cardio")?.topics, ["Heart failure", "valves"]);
+		assert.deepEqual(study.readCourses().find((c) => c.id === "cardio")?.subdecks, ["Heart failure", "valves"]);
 		assert.equal(updateCourse("cardio", { topics: [] }, deps).strict, false);
 		assert.equal(updateCourse("cardio", { strict: true }, deps).strict, false); // nothing to be strict about
 	});
@@ -226,7 +240,7 @@ describe("a topic list from a file", () => {
 		updateCourse("cardio", { topics: ["Heart failure", "Valves"] }, deps);
 		const out = await topicsFromFile("cardio", { name: "t.md", data: bytes("Mitral stenosis\nPericarditis") }, {}, deps);
 		assert.deepEqual([out.matched, out.added], [1, ["Pericarditis"]]);
-		assert.deepEqual(study.readCourses().find((c) => c.id === "cardio")?.topics, ["Heart failure", "Valves", "Pericarditis"]);
+		assert.deepEqual(study.readCourses().find((c) => c.id === "cardio")?.subdecks, ["Heart failure", "Valves", "Pericarditis"]);
 		assert.match(asked[0]!.prompt, /Festgelegte Themen:\n1\. Heart failure\n2\. Valves/);
 	});
 
@@ -293,7 +307,7 @@ describe("tidying the topics up", () => {
 		assert.match(asked[0]!.prompt, /- Lecture 1, S\. 3: Heart failure/);
 		assert.match(asked[0]!.prompt, /Heart \(2\), Valves \(1\)/);
 		assert.doesNotMatch(asked[0]!.prompt, /Gone/);
-		assert.deepEqual(study.readCourses().find((c) => c.id === "cardio")?.topics, ["Heart failure - causes", "Heart failure - signs"]);
+		assert.deepEqual(study.readCourses().find((c) => c.id === "cardio")?.subdecks, ["Heart failure - causes", "Heart failure - signs"]);
 	});
 
 	it("needs something to go on, and a usable answer", async () => {
@@ -528,5 +542,81 @@ describe("duplicates across the PDFs of a subject", () => {
 		deps.create.workDir("course_cardio");
 		deps.create.writeDedupeCache("course_cardio", { checked: ["a"], groups: [] });
 		assert.deepEqual(deps.create.list().map((j) => j.name).sort(), ["Detail", "Overview"]);
+	});
+});
+
+describe("one list of subdecks (the Create topics and the Study subdecks are the same thing)", () => {
+	const studyCard = (id: string, topic: string): import("../src/core/contracts.ts").StudyCard => ({
+		id,
+		courseId: "cardio",
+		topic,
+		kind: "basic",
+		fields: { Front: id, Back: id },
+		tags: [],
+		core: false,
+		origin: { kind: "manual" },
+		createdAt: NOW.toISOString(),
+	});
+
+	it("shows the subdecks the cards have, declares new ones beside them, and drops the legacy topics list on write", () => {
+		const { deps, study } = setup();
+		study.upsertCards([studyCard("a", "Valves"), studyCard("b", "Rhythm")]);
+		study.upsertCourse({ ...study.readCourses().find((c) => c.id === "cardio")!, topics: ["Heart failure"] });
+		assert.deepEqual(getCourseView("cardio", deps).topics, ["Valves", "Rhythm", "Heart failure"]);
+		const view = updateCourse("cardio", { topics: ["Heart failure", "Pericarditis"], strict: true }, deps);
+		assert.deepEqual([view.topics, view.strict], [["Valves", "Rhythm", "Heart failure", "Pericarditis"], true]);
+		const stored = study.readCourses().find((c) => c.id === "cardio")!;
+		assert.deepEqual(stored.subdecks, ["Heart failure", "Pericarditis"]);
+		assert.equal("topics" in stored, false);
+		assert.equal(stored.strictTopics, true);
+	});
+
+	it("gives the PDFs made for the course the whole list as their focus, and sorts drafts into it", async () => {
+		const { deps, study, addJob } = setup(byWord);
+		study.upsertCards([studyCard("a", "Valves")]);
+		updateCourse("cardio", { topics: ["Heart failure"] }, deps);
+		const id = addJob("Lecture", "cardio", { 1: [card("p001-c01", 1, "Signs of heart failure?", "Edema"), card("p001-c02", 1, "Mitral valve location?", "Left")] });
+		setJobCourse(id, null, deps);
+		setJobCourse(id, "cardio", deps);
+		assert.deepEqual(deps.create.get(id) && (deps.create.get(id) as CardsJob).settings.focusTopics, ["Valves", "Heart failure"]);
+		assert.equal(startAssign("cardio", deps), true);
+		await settled("cardio");
+		assert.deepEqual(listCourseTags("cardio", deps).map((t) => t.tag), ["Heart failure", "Valves"]);
+	});
+
+	it("refuses to sort drafts when the course has no subdeck", () => {
+		const { deps } = setup();
+		assert.throws(() => startAssign("cardio", deps), (e) => e instanceof CreateInputError && e.status === 400 && /no subdecks/.test(e.message));
+	});
+
+	it("follows a renamed subdeck: the labels of the drafts and the focus of the PDFs, not the adopted ones", () => {
+		const { deps, addJob, cardsOf, create } = setup();
+		updateCourse("cardio", { topics: ["Valves", "Rhythm"] }, deps);
+		const id = addJob(
+			"Lecture",
+			"cardio",
+			{ 1: [card("p001-c01", 1, "a", "b", { tags: ["Valves"], prevTags: ["Heart", "Valves"] }), card("p001-c02", 1, "c", "d", { tags: ["Rhythm"] }), card("p001-c03", 1, "e", "f", { tags: ["Valves"], adopted: { courseId: "cardio", cardId: "x", at: NOW.toISOString() } })] },
+			["Valves", "Rhythm"],
+		);
+		assert.equal(renameSubdeckInCreate("cardio", "Valves", "Heart valves", deps), 1);
+		assert.deepEqual(cardsOf(id, 1).map((c) => c.tags), [["Heart valves"], ["Rhythm"], ["Valves"]]);
+		assert.deepEqual(cardsOf(id, 1)[0]!.prevTags, ["Heart", "Heart valves"]);
+		assert.deepEqual((create.get(id) as CardsJob).settings.focusTopics, ["Heart valves", "Rhythm"]);
+	});
+
+	it("follows a renamed or deleted subdeck in the PDFs and flashcard jobs that are for it", () => {
+		const { deps, addJob, create, lectures } = setup();
+		updateCourse("cardio", { topics: ["Valves", "Rhythm"] }, deps);
+		const id = addJob("Lecture", "cardio", { 1: [card("p001-c01", 1, "a", "b")] });
+		create.update(id, (j) => {
+			if (j.kind === "cards") j.subdeck = "Valves";
+		});
+		lectures.push({ id: "l1", courseId: "cardio", subdeck: "Valves" }, { id: "l2", courseId: "cardio", subdeck: "Rhythm" }, { id: "l3", courseId: "renal", subdeck: "Valves" }, { id: "l4", courseId: null });
+		renameSubdeckInCreate("cardio", "Valves", "Heart valves", deps);
+		assert.deepEqual(lectures.map((l) => l.subdeck), ["Heart valves", "Rhythm", "Valves", undefined], "only this course's PDFs, only that subdeck");
+		assert.equal((create.get(id) as CardsJob).subdeck, "Heart valves");
+		dropSubdeckInCreate("cardio", "Heart valves", deps);
+		assert.deepEqual(lectures.map((l) => l.subdeck), [undefined, "Rhythm", "Valves", undefined]);
+		assert.equal("subdeck" in (create.get(id) as CardsJob), false);
 	});
 });

@@ -119,6 +119,69 @@ describe("PATCH /api/study/courses/[id]", () => {
 	});
 });
 
+describe("renaming and deleting a subdeck", () => {
+	const names = async (res: Response) => ((await res.json()) as { subdecks: StudySubdeck[] }).subdecks.map((s) => [s.name, s.total, s.active]);
+
+	it("renames a subdeck: its cards (suspended ones too) and its switch move with it", async () => {
+		const s = stores.stores.studyStore;
+		s.upsertCard({ ...card("b3", "Bones"), suspended: true });
+		await patch("anat", { inactiveTopics: ["Bones"] });
+		const res = await patch("anat", { renameSubdeck: { from: "Bones", to: "  Skeleton  " } });
+		assert.equal(res.status, 200);
+		assert.deepEqual(await names(res), [["Skeleton", 2, false], ["1 Upper limb", 1, true]]);
+		assert.deepEqual(course("anat").inactiveTopics, ["Skeleton"]);
+		assert.deepEqual(s.readCards().filter((c) => c.courseId === "anat" && c.topic === "Skeleton").map((c) => c.id).sort(), ["b1", "b2", "b3"]);
+		assert.equal(s.readCards().some((c) => c.topic === "Bones"), false);
+		assert.equal(s.readCards().find((c) => c.id === "g1")?.topic, "Genes", "the other course is left alone");
+	});
+
+	it("renames a subdeck made ahead of its first card, and one that has only a legacy topic", async () => {
+		await patch("anat", { addSubdeck: "Later" });
+		await patch("anat", { renameSubdeck: { from: "Later", to: "Soon" } });
+		assert.deepEqual(course("anat").subdecks, ["Soon"]);
+		stores.stores.studyStore.upsertCourse({ ...course("anat"), topics: ["Legacy"] });
+		const res = await patch("anat", { renameSubdeck: { from: "Legacy", to: "Modern" } });
+		assert.ok((await names(res)).some(([n]) => n === "Modern"));
+		assert.equal("topics" in course("anat"), false, "the legacy list is folded into the subdecks on write");
+		assert.deepEqual(course("anat").subdecks, ["Soon", "Modern"]);
+	});
+
+	it("refuses a name another subdeck has (any letter case) and changes nothing; a change of case alone is fine", async () => {
+		const before = JSON.stringify(stores.stores.studyStore.readCards());
+		const res = await patch("anat", { renameSubdeck: { from: "Bones", to: "1 upper LIMB" } });
+		assert.equal(res.status, 400);
+		assert.match(((await res.json()) as { error: string }).error, /A subdeck called "1 Upper limb" already exists/);
+		assert.equal(JSON.stringify(stores.stores.studyStore.readCards()), before);
+		assert.equal((await patch("anat", { renameSubdeck: { from: "Bones", to: "BONES" } })).status, 200);
+		assert.equal(stores.stores.studyStore.readCards().find((c) => c.id === "b1")?.topic, "BONES");
+	});
+
+	it("refuses an unknown subdeck, a bad new name and a bad shape", async () => {
+		assert.equal((await patch("anat", { renameSubdeck: { from: "Nope", to: "X" } })).status, 400);
+		assert.equal((await patch("anat", { renameSubdeck: { from: "Genes", to: "X" } })).status, 400, "a subdeck of another course");
+		assert.equal((await patch("anat", { renameSubdeck: { from: "Bones", to: "   " } })).status, 400);
+		assert.equal((await patch("anat", { renameSubdeck: { from: "Bones", to: "x".repeat(81) } })).status, 400);
+		assert.equal((await patch("anat", { renameSubdeck: "Bones" })).status, 400);
+		assert.equal((await patch("nope", { renameSubdeck: { from: "Bones", to: "X" } })).status, 404);
+	});
+
+	it("deletes an empty subdeck (and its switch), but not one that has cards", async () => {
+		await patch("anat", { addSubdeck: "Empty" });
+		await patch("anat", { inactiveTopics: ["Empty"] });
+		let res = await patch("anat", { deleteSubdeck: "Bones" });
+		assert.equal(res.status, 400);
+		assert.match(((await res.json()) as { error: string }).error, /2 cards; only an empty subdeck can be deleted/);
+		assert.equal(stores.stores.studyStore.readCards().filter((c) => c.topic === "Bones").length, 2);
+		res = await patch("anat", { deleteSubdeck: "Empty" });
+		assert.equal(res.status, 200);
+		assert.deepEqual((await names(res)).map(([n]) => n), ["Bones", "1 Upper limb"]);
+		assert.equal("inactiveTopics" in course("anat"), false);
+		assert.equal("subdecks" in course("anat"), false);
+		assert.equal((await patch("anat", { deleteSubdeck: "Empty" })).status, 400, "gone already");
+		assert.equal((await patch("anat", { deleteSubdeck: 7 })).status, 400);
+	});
+});
+
 describe("the course list", () => {
 	it("carries each course's subdecks, and counts only the subdecks that are on", async () => {
 		await patch("anat", { inactiveTopics: ["1 Upper limb"] });

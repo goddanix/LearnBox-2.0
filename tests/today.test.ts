@@ -1,11 +1,12 @@
 /** The Today plan (2026-11), pure: which tasks a course shows, which lessons are open, the order of the courses, the lesson list of a course page. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { ChatSummary, CreateJobSummary, StudyCourseSummary, StudyLinkCard } from "../src/core/contracts.ts";
+import type { ChatSummary, CreateJobSummary, LectureSource, StudyCourseSummary, StudyLinkCard } from "../src/core/contracts.ts";
 import { planProgressLh, type PlanTree } from "../src/core/contracts.ts";
 import {
 	TODAY_DRAFTS_MAX,
 	TODAY_LESSONS_MAX,
+	TODAY_MAKECARDS_MAX,
 	WEAK_LESSON_MIN,
 	buildTodayPlan,
 	courseLessons,
@@ -57,7 +58,21 @@ const job = (id: string, over: Partial<CreateJobSummary> = {}): CreateJobSummary
 
 const weak = (n: number, from = 0): StudyLinkCard[] => Array.from({ length: n }, (_, i) => ({ id: `w${from + i}`, front: "f", back: "b", lapses: 5 - (i % 5) }));
 
-const NO_INPUT = { weak: {}, chats: [], jobs: [] };
+const lecture = (id: string, over: Partial<LectureSource> = {}): LectureSource => ({
+	v: 1,
+	id,
+	title: `Slides ${id}`,
+	fileName: `${id}.pdf`,
+	bytes: 10,
+	sha256: id,
+	pages: 30,
+	addedAt: "2026-11-01T10:00:00.000Z",
+	status: "stored",
+	courseId: "anat",
+	...over,
+});
+
+const NO_INPUT = { weak: {}, chats: [], jobs: [], lectures: [] };
 
 describe("lessonIsOpen", () => {
 	it("is open while a question waits, whatever the plan says", () => {
@@ -152,6 +167,31 @@ describe("courseTasks", () => {
 		const { tasks, more } = courseTasks(course("anat"), { ...NO_INPUT, jobs });
 		assert.equal(tasks.filter((t) => t.kind === "drafts").length, TODAY_DRAFTS_MAX);
 		assert.equal(more, 1);
+	});
+});
+
+describe("PDFs without cards", () => {
+	it("suggests making cards from a PDF of the course that no cards job was made from, with its subdeck", () => {
+		const lectures = [lecture("l1", { subdeck: "Bones" }), lecture("l2"), lecture("done"), lecture("elsewhere", { courseId: "bio" }), lecture("none", { courseId: null }), lecture("undecided", { courseId: undefined })];
+		const { tasks } = courseTasks(course("anat"), { ...NO_INPUT, lectures, jobs: [job("j", { lectureId: "done", drafts: 0, adopted: 0 })] });
+		assert.deepEqual(tasks.slice(1), [
+			{ kind: "makecards", lectureId: "l1", title: "Slides l1", pages: 30, subdeck: "Bones" },
+			{ kind: "makecards", lectureId: "l2", title: "Slides l2", pages: 30 },
+		]);
+	});
+
+	it("counts a PDF as made once any cards job exists for it, even a failed one; a test job or a lesson job does not count", () => {
+		const lectures = [lecture("failed"), lecture("mcq"), lecture("fresh")];
+		const jobs = [job("a", { lectureId: "failed", state: "interrupted", drafts: 0, adopted: 0 }), job("b", { kind: "mcq", lectureId: "mcq", drafts: 0, adopted: 0 }), job("c", { kind: "lesson", drafts: 0, adopted: 0 })];
+		const ids = courseTasks(course("anat"), { ...NO_INPUT, lectures, jobs }).tasks.filter((t) => t.kind === "makecards").map((t) => (t as { lectureId: string }).lectureId);
+		assert.deepEqual(ids, ["mcq", "fresh"]);
+	});
+
+	it("stands before the drafts, caps at TODAY_MAKECARDS_MAX and counts the rest in `more`", () => {
+		const lectures = Array.from({ length: TODAY_MAKECARDS_MAX + 2 }, (_, i) => lecture(`l${i}`));
+		const { tasks, more } = courseTasks(course("anat"), { ...NO_INPUT, lectures, jobs: [job("j1")] });
+		assert.deepEqual(tasks.map((t) => t.kind), ["cards", ...Array(TODAY_MAKECARDS_MAX).fill("makecards"), "drafts"]);
+		assert.equal(more, 2);
 	});
 });
 

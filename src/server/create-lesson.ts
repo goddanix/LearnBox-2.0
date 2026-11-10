@@ -41,6 +41,7 @@ import {
 	withCardCounts,
 } from "../core/lesson-cards.ts";
 import { pageNumbers } from "../core/create.ts";
+import { subdeckNames } from "../core/subdecks.ts";
 import type { ChatStore } from "../core/ports.ts";
 import { type AdoptResult, type CreateDeps, RunBlocked, askJson, defaultCreateDeps, errorText, requireJob, running, summarize } from "./create-shared.ts";
 import { graphView } from "./graph.ts";
@@ -164,7 +165,7 @@ export function createLessonJob(input: CreateLessonJobInput, deps: LessonDeps = 
 		// the lesson's subdeck counts only for cards of the lesson's own course
 		...(found.subdeck && found.courseId === course.id ? { subdeck: found.subdeck } : {}),
 		statements,
-		courseNote: courseHint(course),
+		courseNote: courseHint({ name: course.name, topics: subdeckNames(course, deps.study.readCards()) }),
 		state: "queued",
 		createdAt: deps.now().toISOString(),
 		pages: Object.fromEntries(statements.map((_, i) => [String(i + 1), { status: "pending", count: 0, adopted: 0 }])),

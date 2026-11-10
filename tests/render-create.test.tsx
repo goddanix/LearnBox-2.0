@@ -6,11 +6,10 @@ import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DraftCard } from "../components/create/draft-card.tsx";
 import { AddCardForm, CardEditor } from "../components/create/card-editor.tsx";
-import { CourseDetail } from "../components/create/course-detail.tsx";
+import { SubdeckTools } from "../components/course/subdeck-tools.tsx";
 import { AudioPanel, type AudioPanelProps, CourseAudio } from "../components/create/course-audio.tsx";
 import { CourseNotes } from "../components/create/course-notes.tsx";
 import { NotePreview, noteBlocks } from "../components/create/note-preview.tsx";
-import { CoursesPanel } from "../components/create/courses-panel.tsx";
 import { DuplicatesPanel } from "../components/create/duplicates-panel.tsx";
 import { LegacyImport } from "../components/create/legacy-import.tsx";
 import { PagePicture } from "../components/create/page-picture.tsx";
@@ -95,11 +94,11 @@ describe("NewCardsForm for a course", () => {
 		{ id: "renal", name: "Renal", topics: [], strict: false },
 	];
 
-	it("offers the courses, with how many topics each has, and none by default", () => {
+	it("offers the courses, with how many subdecks each has, and none by default", () => {
 		const html = renderToStaticMarkup(<NewCardsForm lecture={lecture("a", "Cardiology")} courses={courses} onCreated={noop} onCancel={noop} />);
 		assert.match(html, /data-testid="cards-course"/);
 		assert.match(html, /<option value="" selected="">No course<\/option>/);
-		assert.match(html, /<option value="cardio">Cardiology \(2 topics\)<\/option>/);
+		assert.match(html, /<option value="cardio">Cardiology \(2 subdecks\)<\/option>/);
 		assert.match(html, /<option value="renal">Renal<\/option>/);
 	});
 
@@ -111,38 +110,33 @@ describe("NewCardsForm for a course", () => {
 
 const course = (over: Partial<CreateCourse> = {}): CreateCourse => ({ id: "cardio", name: "Cardiology", topics: [], strict: false, jobs: 0, drafts: 0, ...over });
 
-describe("CoursesPanel", () => {
-	it("says so when there is no course, and offers a new one", () => {
-		const html = renderToStaticMarkup(<CoursesPanel courses={[]} onOpen={noop} onAdded={noop} />);
-		assert.match(html, /data-testid="courses-empty"/);
-		assert.match(html, /data-testid="course-new-name"/);
-		assert.match(html, /<button[^>]*disabled=""[^>]*data-testid="course-add"|data-testid="course-add"[^>]*disabled=""/, "nothing to add without a name");
+describe("SubdeckTools", () => {
+	const grab = (html: string, testid: string) => new RegExp(`<[a-z]+[^>]*data-testid="${testid}"[^>]*>`).exec(html)?.[0] ?? "";
+
+	it("a course without PDFs offers the list tools only: the switch, a file of subdeck names and Claude's tidy-up", () => {
+		const html = renderToStaticMarkup(<SubdeckTools course={course({ topics: ["Heart failure", "Valves"], strict: true })} onChanged={noop} />);
+		assert.match(html, /data-testid="course-subdeck-tools"/);
+		assert.match(html, /Only these subdecks/);
+		assert.match(grab(html, "course-topics-strict"), /checked=""/);
+		assert.match(html, /Subdecks from a file/);
+		assert.match(html, /data-testid="course-topics-tidy"/);
+		assert.doesNotMatch(html, /course-sorting|course-dup-toggle/, "nothing to sort or compare before the first PDF");
 	});
 
-	it("lists the courses with their topics, PDFs and drafts", () => {
-		const html = renderToStaticMarkup(
-			<CoursesPanel
-				courses={[course({ topics: ["Heart failure", "Valves"], strict: true, jobs: 2, drafts: 41, deadline: "2026-12-01" }), course({ id: "renal", name: "Renal", jobs: 1, drafts: 1 })]}
-				onOpen={noop}
-				onAdded={noop}
-			/>,
-		);
-		assert.equal((html.match(/data-testid="course-row"/g) ?? []).length, 2);
-		assert.match(html, /2 topics \(only these\) · 2 PDFs · 41 drafts · exam 2026-12-01/);
-		assert.match(html, /No topics yet · 1 PDF · 1 draft/);
+	it("the 'only these' switch waits for a first subdeck", () => {
+		assert.match(grab(renderToStaticMarkup(<SubdeckTools course={course()} onChanged={noop} />), "course-topics-strict"), /disabled=""/);
+		assert.doesNotMatch(grab(renderToStaticMarkup(<SubdeckTools course={course({ topics: ["Valves"] })} onChanged={noop} />), "course-topics-strict"), /disabled=""/);
 	});
 
-	it("shows a loading note until the courses are there", () => {
-		assert.match(renderToStaticMarkup(<CoursesPanel courses={null} onOpen={noop} onAdded={noop} />), /Loading…/);
-	});
-});
-
-describe("CourseDetail", () => {
-	it("starts with a way back, before the course is loaded", () => {
-		const html = renderToStaticMarkup(<CourseDetail courseId="cardio" jobs={[]} onBack={noop} onOpenJob={noop} onChanged={noop} />);
-		assert.match(html, /data-testid="course-detail"/);
-		assert.match(html, /Back/);
-		assert.doesNotMatch(html, /course-topics/);
+	it("with PDFs it also sorts the drafts into the subdecks and looks for duplicates; sorting needs subdecks and drafts", () => {
+		const empty = renderToStaticMarkup(<SubdeckTools course={course({ jobs: 1, drafts: 0 })} onChanged={noop} />);
+		assert.match(empty, /Sort the drafts into the subdecks/);
+		assert.match(empty, /Add a subdeck first\./);
+		assert.match(grab(empty, "course-assign"), /disabled=""/);
+		assert.match(empty, /data-testid="course-dup-toggle"/);
+		const ready = renderToStaticMarkup(<SubdeckTools course={course({ topics: ["Valves"], jobs: 2, drafts: 5 })} onChanged={noop} />);
+		assert.doesNotMatch(ready, /Add a subdeck first/);
+		assert.doesNotMatch(grab(ready, "course-assign"), /disabled=""/);
 	});
 });
 
@@ -153,7 +147,7 @@ describe("CourseNotes", () => {
 		assert.match(html, /Obsidian notes/);
 		assert.match(html, /nothing goes into your vault until you press “Save to Obsidian”/);
 		assert.match(html, /<button[^>]*disabled=""[^>]*data-testid="notes-write"|data-testid="notes-write"[^>]*disabled=""/);
-		assert.match(html, /Set the topics and sort the drafts into them first\./);
+		assert.match(html, /Add subdecks and sort the drafts into them first\./);
 		assert.doesNotMatch(html, /notes-save/, "nothing to save before notes are written");
 	});
 

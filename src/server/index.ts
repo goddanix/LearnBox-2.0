@@ -17,6 +17,7 @@ export * from "./phone-deck.ts";
 export * from "./phone-lessons.ts";
 export * from "./phone-sync.ts";
 export * from "./study.ts";
+export * from "./library-course.ts";
 export * from "./study-link.ts";
 export * from "./today.ts";
 export * from "./create.ts";

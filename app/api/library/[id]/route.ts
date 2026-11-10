@@ -1,4 +1,4 @@
-import { getLecture, removeLecture } from "@/src/server";
+import { StudyInputError, assignLecture, getLecture, removeLecture } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -20,4 +20,21 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 		return Response.json({ error: "Not found" }, { status: 404 });
 	}
 	return new Response(null, { status: 204 });
+}
+
+/**
+ * PATCH /api/library/:id — put the PDF into a course and optionally one of its subdecks: { courseId?: string | null, subdeck?: string | null }.
+ * `courseId: null` takes it out of any course (and clears the subdeck). A subdeck must be one the course has. → { source }.
+ */
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+	const { id } = await params;
+	if (!validId(id)) return Response.json({ error: "Not found" }, { status: 404 });
+	const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+	if (!body || typeof body !== "object") return Response.json({ error: "A JSON body is required" }, { status: 400 });
+	try {
+		return Response.json({ source: assignLecture(id, body) });
+	} catch (err) {
+		if (err instanceof StudyInputError) return Response.json({ error: err.message }, { status: err.status });
+		throw err;
+	}
 }

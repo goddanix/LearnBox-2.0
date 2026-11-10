@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ChevronRightIcon, PlusIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { patchJson, studyApi as api } from "@/components/study/api";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -29,13 +29,14 @@ export function SubdeckList({
 	subdecks: readonly StudySubdeck[];
 	onChanged: () => void;
 	defaultOpen?: boolean;
-	/** The course page (2026-11): a "Lesson" button on every subdeck, and a "New subdeck" field under the list. */
+	/** The course page (2026-11): a "Lesson" button, rename (and delete, while empty) on every subdeck, and a "New subdeck" field under the list. */
 	withLessons?: boolean;
 }) {
 	const [open, setOpen] = useState(defaultOpen);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [newName, setNewName] = useState("");
+	const [renaming, setRenaming] = useState<{ from: string; to: string } | null>(null);
 	if (subdecks.length === 0 && !withLessons) return null;
 	const off = subdecks.filter((s) => !s.active).length;
 
@@ -44,6 +45,21 @@ export function SubdeckList({
 		setError(null);
 		try {
 			await api(`/api/study/courses/${encodeURIComponent(courseId)}`, patchJson({ inactiveTopics: inactiveAfter(subdecks, change) }));
+			onChanged();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	/** One PATCH with a subdeck change (rename / delete); the server's refusal (a name that exists, a subdeck with cards) is shown as it is. */
+	async function change(body: object, done?: () => void) {
+		setBusy(true);
+		setError(null);
+		try {
+			await api(`/api/study/courses/${encodeURIComponent(courseId)}`, patchJson(body));
+			done?.();
 			onChanged();
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
@@ -104,6 +120,26 @@ export function SubdeckList({
 					<ul className="flex flex-col gap-0.5">
 						{subdecks.map((s) => (
 							<li key={s.name} data-testid="subdeck-row" data-active={s.active ? "true" : "false"} className="flex items-center gap-2">
+								{renaming?.from === s.name ? (
+									<form
+										className="flex min-w-0 flex-1 items-center gap-1.5"
+										data-testid="subdeck-rename"
+										onSubmit={(e) => {
+											e.preventDefault();
+											const to = renaming.to.trim();
+											if (!to || to === s.name) return setRenaming(null);
+											void change({ renameSubdeck: { from: s.name, to } }, () => setRenaming(null));
+										}}
+									>
+										<Input type="text" value={renaming.to} onChange={(e) => setRenaming({ from: s.name, to: e.target.value })} maxLength={80} aria-label={`New name of ${s.name}`} autoFocus className="h-7 text-xs" data-testid="subdeck-rename-input" />
+										<button type="submit" disabled={busy} title="Save the name" aria-label="Save the name" data-testid="subdeck-rename-save" className="shrink-0 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40">
+											<CheckIcon aria-hidden="true" className="size-3.5" />
+										</button>
+										<button type="button" title="Cancel" aria-label="Cancel" data-testid="subdeck-rename-cancel" onClick={() => setRenaming(null)} className="shrink-0 text-muted-foreground transition-colors hover:text-foreground">
+											<XIcon aria-hidden="true" className="size-3.5" />
+										</button>
+									</form>
+								) : (
 								<label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
 									<input
 										type="checkbox"
@@ -115,6 +151,7 @@ export function SubdeckList({
 									/>
 									<span className={cn("min-w-0 flex-1 truncate", s.active ? "text-foreground/80" : "text-muted-foreground line-through")}>{s.name}</span>
 								</label>
+								)}
 								<span className="shrink-0 tabular-nums text-muted-foreground">
 									{s.total} {s.total === 1 ? "card" : "cards"}
 									{s.unseen > 0 && ` · ${s.unseen} new`}
@@ -128,6 +165,32 @@ export function SubdeckList({
 									>
 										Lesson
 									</Link>
+								)}
+								{withLessons && renaming?.from !== s.name && (
+									<button
+										type="button"
+										data-testid="subdeck-rename-open"
+										disabled={busy}
+										title="Rename this subdeck (its cards and its switch move with it)"
+										aria-label={`Rename ${s.name}`}
+										onClick={() => setRenaming({ from: s.name, to: s.name })}
+										className="shrink-0 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+									>
+										<PencilIcon aria-hidden="true" className="size-3" />
+									</button>
+								)}
+								{withLessons && s.total === 0 && (
+									<button
+										type="button"
+										data-testid="subdeck-delete"
+										disabled={busy}
+										title="Delete this empty subdeck"
+										aria-label={`Delete ${s.name}`}
+										onClick={() => void change({ deleteSubdeck: s.name })}
+										className="shrink-0 text-muted-foreground transition-colors hover:text-red-400 disabled:opacity-40"
+									>
+										<Trash2Icon aria-hidden="true" className="size-3" />
+									</button>
 								)}
 								<button
 									type="button"

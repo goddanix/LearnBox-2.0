@@ -310,18 +310,18 @@ export function CourseNotes({ course }: { course: CreateCourse }) {
 		<section className="flex flex-col gap-3 rounded-lg border bg-card p-3" data-testid="course-notes">
 			<h3 className="text-sm font-medium">Obsidian notes</h3>
 			<p className="text-xs text-muted-foreground">
-				One page per topic, written by Claude from the cards of that topic and the pages they come from — across all PDFs of this course. You read and correct them here; nothing goes into your vault until you press “Save to Obsidian”. The notes are in English.
+				One page per subdeck, written by Claude from the cards of that subdeck and the pages they come from — across all PDFs of this course. You read and correct them here; nothing goes into your vault until you press “Save to Obsidian”. The notes are in English.
 			</p>
 			<VaultPath vault={vault} onChanged={setVault} />
 			<div className="flex flex-wrap items-center gap-2">
-				<Button size="sm" disabled={running || !canWrite} onClick={() => void post(`/api/create/courses/${course.id}/notes`)} data-testid="notes-write" title={canWrite ? "" : "Set the topics and sort the drafts into them first"}>
+				<Button size="sm" disabled={running || !canWrite} onClick={() => void post(`/api/create/courses/${course.id}/notes`)} data-testid="notes-write" title={canWrite ? "" : "Add subdecks and sort the drafts into them first"}>
 					<NotebookPenIcon /> {running ? "Writing…" : items.length > 0 ? "Write all notes again" : "Write the notes"}
 				</Button>
-				{!canWrite && <span className="text-xs text-muted-foreground">Set the topics and sort the drafts into them first.</span>}
+				{!canWrite && <span className="text-xs text-muted-foreground">Add subdecks and sort the drafts into them first.</span>}
 				{running && notes && (
 					<span className="text-xs text-muted-foreground" role="status" data-testid="notes-progress">
 						{notes.run?.stage ?? "Writing"}
-						{notes.run && notes.run.total > 0 ? ` — ${notes.run.done} of ${notes.run.total} topics` : "…"}
+						{notes.run && notes.run.total > 0 ? ` — ${notes.run.done} of ${notes.run.total} subdecks` : "…"}
 					</span>
 				)}
 			</div>

@@ -52,6 +52,11 @@ export interface LectureSource {
 	/** Outline windows finished so far (status "outlining" only). */
 	progress?: { done: number; total: number };
 	outline?: LectureOutline;
+	/** The course (study course) the PDF belongs to (Learnbox 2.0, 2026-11). Absent = never decided: the PDF takes the course of
+	 *  the flashcard jobs made from it (see core/library-course.ts); null = the learner chose "no course". */
+	courseId?: string | null;
+	/** The subdeck of that course the PDF is for (only with a course). */
+	subdeck?: string;
 }
 
 export type LibraryErrorCode = "empty" | "not_pdf" | "too_large" | "unreadable";

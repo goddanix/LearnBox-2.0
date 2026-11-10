@@ -29,9 +29,10 @@ export interface StudyCourse {
 	bufferDays: number;
 	/** Manual new-cards-per-day override; absent = automatic. */
 	newPerDay?: number;
-	/** The topics of the subject (MedAnki's Themenliste): every PDF made for the subject favours them. */
+	/** LEGACY (before Learnbox 2.0, 2026-11): the topic list of the subject (MedAnki's Themenliste). It is the same thing as the subdeck
+	 *  list now: it is read as declared subdecks (`declaredSubdecks`) and dropped the next time the course is written. Never written anew. */
 	topics?: string[];
-	/** Only these topics: pages about anything else are skipped. */
+	/** Only these subdecks: pages about anything else are skipped when a PDF is made for the course. (Named `strictTopics` for the records already stored.) */
 	strictTopics?: boolean;
 	/** The prefix of the `medanki_id` of this course's notes in the Obsidian vault (default: the course id). A course carried over from MedAnki keeps its old id here, so its notes in the vault are updated, not written twice. */
 	vaultKey?: string;
@@ -39,8 +40,9 @@ export interface StudyCourse {
 	 *  weak spots and the widget (Learnbox 2.0, 2026-11). The cards and their history stay. Never sent to a phone: the phone
 	 *  keeps its own choice of subdecks (Slice 10h). Absent = every subdeck is on. */
 	inactiveTopics?: string[];
-	/** Subdecks created ahead of their first card (a lesson started for something new). The list a learner sees is these plus
-	 *  every topic a card of the course carries. Not sent to a phone either. */
+	/** Subdecks created ahead of their first card (a lesson started for something new, a list from a file, a name typed on the course page).
+	 *  The list a learner sees is these (and the legacy `topics`) plus every topic a card of the course carries; it is the one list the PDFs'
+	 *  focus, the sorting of drafts and the topic notes work from. Not sent to a phone either. */
 	subdecks?: string[];
 	/** The course's colour on the Mac's screens (core/course-color.ts); absent = the palette colour of its place in the list. Not sent to a phone. */
 	color?: string;

@@ -24,6 +24,7 @@ import {
 } from "../core/anki-import.ts";
 import type { StudyCard, StudyCourse, StudyReview } from "../core/contracts.ts";
 import { readAnkiCollection } from "../store/anki-source.ts";
+import { declaredSubdecks } from "../core/subdecks.ts";
 import { createStudyStore, type StudyFiles } from "../store/study.ts";
 import { runAnkiImport } from "./anki-import.ts";
 
@@ -113,7 +114,7 @@ export function planAnkiReset(files: StudyFiles): AnkiResetPlan {
 		const hadAnki = ankiCards.some((c) => c.courseId === course.id);
 		if (!hadAnki || others.some((c) => c.courseId === course.id)) continue;
 		const extras = [
-			course.topics && course.topics.length > 0 ? "topics" : null,
+			declaredSubdecks(course).length > 0 ? "subdecks" : null,
 			course.strictTopics !== undefined ? "topic setting" : null,
 			course.vaultKey !== undefined ? "vault link" : null,
 		].filter((x): x is string => x !== null);

@@ -1,7 +1,8 @@
 /**
- * The Mac's subdeck screens (Learnbox 2.0, 2026-11): the check boxes on the Study start page and in the Courses panel,
+ * The Mac's subdeck screens (Learnbox 2.0, 2026-11): the check boxes on the Study start page and the course page,
  * and the subdeck field of the lesson draft. A live linkedom page with the server's answers faked.
  */
+import { dom } from "./helpers/linkedom-page.ts"; // FIRST: React reads the page at import time (see the helper)
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
@@ -9,28 +10,15 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import { CoursesPanel } from "../components/create/courses-panel.tsx";
 import { DraftSubdeckControl, NEW_SUBDECK } from "../components/draft-subdeck-control.tsx";
 import { startDraftSession, studyWithSubdeck } from "../components/new-session.tsx";
+import { LectureCourse } from "../components/create/lecture-course.tsx";
 import { StudyView } from "../components/study/study-view.tsx";
 import { SubdeckList } from "../components/study/subdeck-list.tsx";
 import { inactiveAfter, suggestSubdeckName } from "../src/core/subdecks.ts";
-import type { CreateCourse, StudyCourseSummary, StudySubdeck } from "../src/core/index.ts";
+import type { CreateCourse, LectureSource, StudyCourseSummary, StudySubdeck } from "../src/core/index.ts";
 
-const dom = parseHTML("<html><body></body></html>");
-Object.assign(globalThis, {
-	window: dom.window,
-	document: dom.document,
-	Element: dom.window.Element,
-	HTMLElement: dom.window.HTMLElement,
-	CustomEvent: dom.window.CustomEvent,
-	Event: dom.window.Event,
-	// next/link's visibility effect schedules through self.requestIdleCallback when there is no IntersectionObserver
-	self: globalThis,
-	IS_REACT_ACT_ENVIRONMENT: true,
-});
 const originalFetch = globalThis.fetch;
 let root: Root | undefined;
 let host: HTMLDivElement | undefined;
@@ -181,28 +169,148 @@ describe("the Study start page", () => {
 	});
 });
 
-describe("the Courses panel", () => {
-	const course = (over: Partial<CreateCourse> = {}): CreateCourse => ({ id: "anat", name: "Anatomy", topics: [], strict: false, jobs: 0, drafts: 0, ...over });
+describe("SubdeckList on the course page (rename and delete)", () => {
+	/** Records every PATCH body; `answer` decides the reply. */
+	function stub(answer: (body: Record<string, unknown>) => Response = () => Response.json({ subdecks: [] })) {
+		const bodies: Array<Record<string, unknown>> = [];
+		globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+			const body = JSON.parse(String(init!.body)) as Record<string, unknown>;
+			bodies.push(body);
+			return answer(body);
+		}) as typeof fetch;
+		return bodies;
+	}
+	const type = async (testid: string, value: string) => {
+		const el = $(testid)!;
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+			el.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+			el.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+		});
+	};
+	const submit = async (testid: string) => {
+		await act(async () => {
+			$(testid)!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+		});
+		await settle();
+	};
 
-	it("nests each course's subdecks under it, open, and keeps the course row a button of its own", () => {
-		const html = renderToStaticMarkup(
-			<CoursesPanel courses={[course({ subdecks: LIST }), course({ id: "bio", name: "Biology" })]} onOpen={() => {}} onAdded={() => {}} />,
-		);
-		assert.equal((html.match(/data-testid="course-card"/g) ?? []).length, 2);
-		assert.equal((html.match(/data-testid="subdeck-list"/g) ?? []).length, 1, "Biology has no subdecks");
-		assert.equal((html.match(/data-testid="subdeck-row"/g) ?? []).length, 3, "open by default");
-		// no interactive element inside the course button
-		const button = /<button[^>]*data-testid="course-row"[\s\S]*?<\/button>/.exec(html)![0];
-		assert.doesNotMatch(button, /<input|<select|<a /);
+	it("offers rename on every subdeck and delete only where there are no cards", async () => {
+		await mount(<SubdeckList courseId="anat" subdecks={LIST} onChanged={() => {}} defaultOpen withLessons />);
+		assert.equal($$("subdeck-rename-open").length, 3);
+		assert.deepEqual($$("subdeck-row").map((r) => r.querySelector('[data-testid="subdeck-delete"]') !== null), [false, false, true]);
 	});
 
-	it("switches a subdeck from the panel and re-reads the courses", async () => {
-		const server = fakeServer(LIST);
+	it("is not offered on the plain list (Study start page)", async () => {
+		await mount(<SubdeckList courseId="anat" subdecks={LIST} onChanged={() => {}} defaultOpen />);
+		assert.equal($("subdeck-rename-open"), null);
+		assert.equal($("subdeck-delete"), null);
+	});
+
+	it("renames: a field with the name, one PATCH with { from, to }, then the parent reloads and the field closes", async () => {
+		const bodies = stub();
 		let changed = 0;
-		await mount(<CoursesPanel courses={[course({ subdecks: LIST })]} onOpen={() => {}} onAdded={() => {}} onChanged={() => changed++} />);
-		await click("subdeck-check", 2);
-		assert.deepEqual(server.patches[0]!.body, { inactiveTopics: ["1 Upper limb", "Hip"] });
+		await mount(<SubdeckList courseId="anat" subdecks={LIST} onChanged={() => changed++} defaultOpen withLessons />);
+		await click("subdeck-rename-open", 0);
+		assert.equal(($("subdeck-rename-input") as unknown as HTMLInputElement).value, "Bones");
+		await type("subdeck-rename-input", "  Skeleton ");
+		await submit("subdeck-rename");
+		assert.deepEqual(bodies, [{ renameSubdeck: { from: "Bones", to: "Skeleton" } }]);
 		assert.equal(changed, 1);
+		assert.equal($("subdeck-rename"), null, "the field is closed");
+	});
+
+	it("sends nothing when the name is unchanged, and cancel closes the field", async () => {
+		const bodies = stub();
+		await mount(<SubdeckList courseId="anat" subdecks={LIST} onChanged={() => {}} defaultOpen withLessons />);
+		await click("subdeck-rename-open", 0);
+		await submit("subdeck-rename");
+		assert.deepEqual(bodies, []);
+		assert.equal($("subdeck-rename"), null);
+		await click("subdeck-rename-open", 0);
+		await click("subdeck-rename-cancel");
+		assert.equal($("subdeck-rename"), null);
+	});
+
+	it("shows the server's refusal of a name that exists, keeps the field open and reloads nothing", async () => {
+		stub(() => new Response(JSON.stringify({ error: 'A subdeck called "Hip" already exists' }), { status: 400 }));
+		let changed = 0;
+		await mount(<SubdeckList courseId="anat" subdecks={LIST} onChanged={() => changed++} defaultOpen withLessons />);
+		await click("subdeck-rename-open", 0);
+		await type("subdeck-rename-input", "hip");
+		await submit("subdeck-rename");
+		assert.equal($("subdeck-error")!.textContent, 'A subdeck called "Hip" already exists');
+		assert.ok($("subdeck-rename"), "still open, so the name can be changed");
+		assert.equal(changed, 0);
+	});
+
+	it("deletes an empty subdeck with one PATCH and no question", async () => {
+		const bodies = stub();
+		let changed = 0;
+		await mount(<SubdeckList courseId="anat" subdecks={LIST} onChanged={() => changed++} defaultOpen withLessons />);
+		await click("subdeck-delete");
+		assert.deepEqual(bodies, [{ deleteSubdeck: "Hip" }]);
+		assert.equal(changed, 1);
+	});
+});
+
+describe("LectureCourse (the course and subdeck of a library PDF)", () => {
+	const lecture = (over: Partial<LectureSource> = {}): LectureSource => ({ v: 1, id: "lec 1", title: "Slides", fileName: "s.pdf", bytes: 10, sha256: "x", pages: 3, addedAt: "2026-11-01T00:00:00.000Z", status: "stored", ...over });
+	const courses: CreateCourse[] = [
+		{ id: "anat", name: "Anatomy", topics: ["Bones", "Hip"], strict: false, jobs: 0, drafts: 0, subdecks: [sd("Bones"), sd("Hip")] },
+		{ id: "bio", name: "Biology", topics: [], strict: false, jobs: 0, drafts: 0, subdecks: [] },
+	];
+	const options = (html: string) => [...html.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1]);
+	const choose = async (testid: string, value: string) => {
+		const select = $(testid) as unknown as HTMLSelectElement;
+		const option = [...select.options].find((o) => o.getAttribute("value") === value)!;
+		await act(async () => {
+			option.selected = true;
+			select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+		});
+		await settle();
+	};
+	function stub(fail?: string) {
+		const calls: Array<{ url: string; body: unknown }> = [];
+		globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+			calls.push({ url: String(url), body: JSON.parse(String(init!.body)) });
+			return fail ? new Response(JSON.stringify({ error: fail }), { status: 400 }) : Response.json({ source: {} });
+		}) as typeof fetch;
+		return calls;
+	}
+
+	it("offers 'No course' and the courses, and the subdecks only once a course with subdecks is chosen", () => {
+		const none = renderToStaticMarkup(<LectureCourse lecture={lecture()} courses={courses} onChanged={() => {}} />);
+		assert.deepEqual(options(none), ["No course", "Anatomy", "Biology"]);
+		assert.doesNotMatch(none, /lecture-subdeck/);
+		const anat = renderToStaticMarkup(<LectureCourse lecture={lecture({ courseId: "anat", subdeck: "Hip" })} courses={courses} onChanged={() => {}} />);
+		assert.deepEqual(options(anat), ["No course", "Anatomy", "Biology", "No subdeck", "Bones", "Hip"]);
+		const bio = renderToStaticMarkup(<LectureCourse lecture={lecture({ courseId: "bio" })} courses={courses} onChanged={() => {}} />);
+		assert.doesNotMatch(bio, /lecture-subdeck/, "Biology has none to choose from");
+	});
+
+	it("saves a course, 'no course' and a subdeck as one PATCH each, then asks the parent to reload", async () => {
+		const calls = stub();
+		let changed = 0;
+		await mount(<LectureCourse lecture={lecture({ courseId: "anat" })} courses={courses} onChanged={() => changed++} />);
+		await choose("lecture-course", "bio");
+		await choose("lecture-subdeck", "Hip");
+		await choose("lecture-course", "");
+		assert.deepEqual(calls, [
+			{ url: "/api/library/lec%201", body: { courseId: "bio" } },
+			{ url: "/api/library/lec%201", body: { subdeck: "Hip" } },
+			{ url: "/api/library/lec%201", body: { courseId: null } },
+		]);
+		assert.equal(changed, 3);
+	});
+
+	it("shows the server's refusal and does not ask for a reload", async () => {
+		stub("Unknown subdeck: Hip");
+		let changed = 0;
+		await mount(<LectureCourse lecture={lecture({ courseId: "anat" })} courses={courses} onChanged={() => changed++} />);
+		await choose("lecture-subdeck", "Hip");
+		assert.equal($("lecture-course-error")!.textContent, "Unknown subdeck: Hip");
+		assert.equal(changed, 0);
 	});
 });
 

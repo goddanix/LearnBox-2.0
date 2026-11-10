@@ -25,7 +25,7 @@ import { daysUntil } from "./deadline.ts";
 import { replay } from "./fsrs.ts";
 import { newMessageId, type LhMarkerMessage } from "./native-messages.ts";
 import { courseFsrsOptions } from "./study-queue.ts";
-import { isDeactivated } from "./subdecks.ts";
+import { declaredSubdecks, isDeactivated } from "./subdecks.ts";
 
 // ─── a card as plain text ────────────────────────────────────────────────────
 
@@ -151,7 +151,7 @@ export function buildStudyContext(input: {
 	const ctxCourse: StudyContextCourse = {
 		id: course.id,
 		name: course.name,
-		topics: course.topics ?? [],
+		topics: declaredSubdecks(course),
 		...(course.strictTopics ? { strictTopics: true } : {}),
 		...(course.deadline ? { deadline: course.deadline } : {}),
 		daysToExam: course.deadline ? daysUntil(course.deadline, input.today) : null,

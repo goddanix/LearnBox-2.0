@@ -219,6 +219,20 @@ describe("creating a cards job", () => {
 		assert.equal(detail.settings.language, "en");
 	});
 
+	it("puts a PDF that was never put anywhere into the course the job is made for, and leaves one that already has a course", async () => {
+		const { deps } = setup();
+		const calls: unknown[] = [];
+		const spy = { ...deps, library: { ...deps.library, update: ((id: string, patch: unknown) => (calls.push([id, patch]), null)) as typeof deps.library.update } };
+		await createCardsJob({ lectureId: "lec1", courseId: "cardio", autostart: false }, spy);
+		assert.deepEqual(calls, [["lec1", { courseId: "cardio" }]]);
+		calls.length = 0;
+		await createCardsJob({ lectureId: "lec1", autostart: false }, spy);
+		assert.deepEqual(calls, [], "no course asked for: nothing to settle");
+		const decided = { ...spy, library: { ...spy.library, get: (id: string) => ({ ...deps.library.get(id)!, courseId: null }) } };
+		await createCardsJob({ lectureId: "lec1", courseId: "cardio", autostart: false }, decided);
+		assert.deepEqual(calls, [], "'no course' was chosen: it stays");
+	});
+
 	it("refuses an unknown PDF and a backwards range, and keeps the two job kinds apart", async () => {
 		const { deps } = setup();
 		await assert.rejects(createCardsJob({ lectureId: "nope" }, deps), (e) => e instanceof CreateInputError && e.status === 404);

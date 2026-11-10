@@ -31,7 +31,7 @@ import type {
 } from "../core/contracts/create-cards.ts";
 import { courseGroup, courseTags, type JobDrafts, qualifyDrafts, splitRef } from "../core/course-cards.ts";
 import { groupReviews } from "../core/study-queue.ts";
-import { courseSubdecks } from "../core/subdecks.ts";
+import { courseSubdecks, declaredSubdecks, subdeckNames } from "../core/subdecks.ts";
 import { ASSIGN_BATCH, assignCardText, cleanProposal, mergeTopics, parseAssignments, parseMatches, topicsFromText } from "../core/course-topics.ts";
 import { pageNumbers } from "../core/create.ts";
 import { clearCards, pageIsFree, pagesToClear, semanticStepOver } from "./create-cards-edit.ts";
@@ -77,8 +77,9 @@ function jobsOf(courseId: string, deps: CreateDeps): CardsJob[] {
 		.reverse();
 }
 
-function viewOf(course: StudyCourse, jobs: readonly CardsJob[]): CreateCourse {
-	const topics = course.topics ?? [];
+/** A subject's view. `topics` are the names of its subdecks: the Create side's topic list and the Study side's subdeck list are one list. */
+function viewOf(course: StudyCourse, jobs: readonly CardsJob[], deps: CreateDeps): CreateCourse {
+	const topics = subdeckNames(course, deps.study.readCards());
 	return {
 		id: course.id,
 		name: course.name,
@@ -99,20 +100,21 @@ export function listCourseViews(deps: CreateDeps = defaultCreateDeps()): CreateC
 		...viewOf(
 			c,
 			jobs.filter((j) => j.courseId === c.id),
+			deps,
 		),
 		subdecks: courseSubdecks(c, cards, reviews),
 	}));
 }
 
 export function getCourseView(id: string, deps: CreateDeps = defaultCreateDeps()): CreateCourse {
-	return viewOf(requireCourse(id, deps), jobsOf(id, deps));
+	return viewOf(requireCourse(id, deps), jobsOf(id, deps), deps);
 }
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-/** The topics count for every PDF of the subject: those that still carry the old list as their focus take the new one. */
+/** The subdecks count for every PDF of the subject: those that still carry the old list as their focus take the new one. */
 function inheritFocus(course: StudyCourse, oldTopics: readonly string[], deps: CreateDeps): void {
-	const topics = course.topics ?? [];
+	const topics = subdeckNames(course, deps.study.readCards());
 	for (const job of jobsOf(course.id, deps)) {
 		deps.create.update(job.id, (j) => {
 			if (j.kind !== "cards" || !sameList(j.settings.focusTopics, oldTopics)) return;
@@ -122,14 +124,26 @@ function inheritFocus(course: StudyCourse, oldTopics: readonly string[], deps: C
 	}
 }
 
-/** Save a subject's topics (and the "only these" switch, which needs topics). Returns the saved course. */
-function saveTopics(course: StudyCourse, topics: string[], strict: boolean | undefined, deps: CreateDeps): StudyCourse {
-	const next: StudyCourse = { ...course, topics, strictTopics: (strict ?? Boolean(course.strictTopics)) && topics.length > 0 };
+/**
+ * Save the subdecks a subject declares (the rest of its subdecks are the ones its cards have) and the "only these" switch,
+ * which needs subdecks. The legacy `topics` list is folded in: the record keeps `subdecks` only. A switched-off name that
+ * is no subdeck any more is forgotten. Returns the saved course.
+ */
+function saveTopics(course: StudyCourse, declared: string[], strict: boolean | undefined, deps: CreateDeps): StudyCourse {
+	const { topics: _legacy, strictTopics: _strict, subdecks: _declared, inactiveTopics: _off, ...rest } = course;
+	const known = new Set(subdeckNames({ ...rest, subdecks: declared }, deps.study.readCards()));
+	const off = (course.inactiveTopics ?? []).filter((n) => known.has(n));
+	const next: StudyCourse = {
+		...rest,
+		...(off.length > 0 ? { inactiveTopics: off } : {}),
+		...(declared.length > 0 ? { subdecks: declared } : {}),
+		...((strict ?? Boolean(course.strictTopics)) && known.size > 0 ? { strictTopics: true } : {}),
+	};
 	deps.study.upsertCourse(next);
 	return next;
 }
 
-/** Change a subject's name, its topics or the "only these topics" switch. New topics become the focus of the PDFs that still had the old list. */
+/** Change a subject's name, the subdecks it declares or the "only these subdecks" switch. The new list becomes the focus of the PDFs that still had the old one. */
 export function updateCourse(id: string, input: { name?: unknown; topics?: unknown; strict?: unknown }, deps: CreateDeps = defaultCreateDeps()): CreateCourse {
 	const course = requireCourse(id, deps);
 	let next: StudyCourse = course;
@@ -140,14 +154,14 @@ export function updateCourse(id: string, input: { name?: unknown; topics?: unkno
 		next = { ...next, name };
 		deps.study.upsertCourse(next);
 	}
-	const oldTopics = course.topics ?? [];
+	const oldTopics = subdeckNames(course, deps.study.readCards());
 	const topicsGiven = input.topics !== undefined && input.topics !== null;
 	const strictGiven = input.strict !== undefined && input.strict !== null;
 	if (topicsGiven || strictGiven) {
-		next = saveTopics(next, topicsGiven ? cleanTopics(input.topics) : (next.topics ?? []), strictGiven ? input.strict === true : undefined, deps);
+		next = saveTopics(next, topicsGiven ? cleanTopics(input.topics) : declaredSubdecks(next), strictGiven ? input.strict === true : undefined, deps);
 	}
 	if (topicsGiven) inheritFocus(next, oldTopics, deps);
-	return viewOf(next, jobsOf(id, deps));
+	return viewOf(next, jobsOf(id, deps), deps);
 }
 
 /** Put a PDF's cards job into a subject (or, with no id, out of any): the subject's topics become its focus unless it has a focus of its own. */
@@ -160,9 +174,10 @@ export function setJobCourse(jobId: string, courseId: string | null, deps: Creat
 		if (j.kind !== "cards") return;
 		if (!course) delete j.courseId;
 		else {
-			if (sameList(j.settings.focusTopics, previous?.topics ?? [])) {
-				j.settings.focusTopics = [...(course.topics ?? [])];
-				j.settings.focusStrict = Boolean(course.strictTopics) && (course.topics ?? []).length > 0;
+			if (sameList(j.settings.focusTopics, previous ? subdeckNames(previous, deps.study.readCards()) : [])) {
+				const topics = subdeckNames(course, deps.study.readCards());
+				j.settings.focusTopics = topics;
+				j.settings.focusStrict = Boolean(course.strictTopics) && topics.length > 0;
 			}
 			j.courseId = course.id;
 		}
@@ -170,6 +185,53 @@ export function setJobCourse(jobId: string, courseId: string | null, deps: Creat
 	});
 	if (!job) throw new CreateInputError("Unknown job", 404);
 	return summarize(job);
+}
+
+/** The library PDFs of the course that are for the subdeck `from` are for `to` now, or for none (`to` null: the subdeck was deleted). */
+function moveLectures(courseId: string, from: string, to: string | null, deps: CreateDeps): void {
+	for (const l of deps.library.list()) {
+		if (l.courseId === courseId && l.subdeck === from) deps.library.update(l.id, { subdeck: to ?? undefined });
+	}
+}
+
+/** After a subdeck was deleted (server/study.ts `deleteSubdeck`): the PDFs and flashcard jobs that were for it are for no subdeck now. */
+export function dropSubdeckInCreate(courseId: string, name: string, deps: CreateDeps = defaultCreateDeps()): void {
+	moveLectures(courseId, name, null, deps);
+	for (const job of jobsOf(courseId, deps)) {
+		deps.create.update(job.id, (j) => {
+			if (j.kind === "cards" && j.subdeck === name) delete j.subdeck;
+		});
+	}
+}
+
+/**
+ * After a subdeck was renamed (server/study.ts `renameSubdeck`): the drafts of the course's PDFs that carry the old name as
+ * their label take the new one — so adopting them still lands in the subdeck — and so does the focus of a PDF that names it,
+ * and the PDFs (and flashcard jobs) that are for the subdeck.
+ * Drafts on a page that is being worked on right now, and drafts already adopted, are left as they are. Returns how many drafts changed.
+ */
+export function renameSubdeckInCreate(courseId: string, from: string, to: string, deps: CreateDeps = defaultCreateDeps()): number {
+	let changed = 0;
+	const swap = (names: readonly string[]) => names.map((n) => (n === from ? to : n));
+	moveLectures(courseId, from, to, deps);
+	for (const job of jobsOf(courseId, deps)) {
+		deps.create.update(job.id, (j) => {
+			if (j.kind !== "cards") return;
+			if (j.settings.focusTopics.includes(from)) j.settings.focusTopics = swap(j.settings.focusTopics);
+			if (j.subdeck === from) j.subdeck = to;
+		});
+		for (const result of pagesOf(job, deps)) {
+			const hit = result.cards.filter((c) => !c.adopted && c.tags.includes(from));
+			if (hit.length === 0 || !pageIsFree(job, result.page)) continue;
+			for (const card of hit) {
+				card.tags = swap(card.tags);
+				if (card.prevTags) card.prevTags = swap(card.prevTags);
+				changed++;
+			}
+			savePage(job.id, result, deps);
+		}
+	}
+	return changed;
 }
 
 // ─── Claude ──────────────────────────────────────────────────────────────────
@@ -221,16 +283,16 @@ export async function topicsFromFile(
 	}
 	if (found.length === 0) throw new CreateInputError("No topics were found in the file.", 400);
 
-	const old = course.topics ?? [];
+	const old = subdeckNames(course, deps.study.readCards());
 	if (old.length === 0) {
-		const saved = saveTopics(course, found, undefined, deps); // the file sets the topics (the PDFs keep their focus, like MedAnki)
-		return { course: viewOf(saved, jobsOf(courseId, deps)), source, found: found.length, matched: 0, added: [...(saved.topics ?? [])] };
+		const saved = saveTopics(course, found, undefined, deps); // the file sets the subdecks (the PDFs keep their focus, like MedAnki)
+		return { course: viewOf(saved, jobsOf(courseId, deps), deps), source, found: found.length, matched: 0, added: [...found] };
 	}
 	const raw = await ask(courseId, { prompt: matchPrompt(old, found), system: MATCH_SYSTEM, signal: opts.signal }, deps);
 	const merged = mergeTopics(old, found, parseMatches(raw, old.length, found.length));
-	const saved = saveTopics(course, merged.topics, undefined, deps);
+	const saved = saveTopics(course, [...declaredSubdecks(course), ...merged.added], undefined, deps); // only the new names are declared; the others are the course's already
 	inheritFocus(saved, old, deps);
-	return { course: viewOf(saved, jobsOf(courseId, deps)), source, found: found.length, matched: merged.matched, added: merged.added };
+	return { course: viewOf(saved, jobsOf(courseId, deps), deps), source, found: found.length, matched: merged.matched, added: merged.added };
 }
 
 // ─── tidy up ─────────────────────────────────────────────────────────────────
@@ -249,8 +311,8 @@ export async function proposeTopics(courseId: string, opts: { signal?: AbortSign
 			}
 		}
 	}
-	const current = course.topics ?? [];
-	if (current.length === 0 && pageTopics.length === 0) throw new CreateInputError("This course has no topic list yet and no lectures with content.", 400);
+	const current = subdeckNames(course, deps.study.readCards());
+	if (current.length === 0 && pageTopics.length === 0) throw new CreateInputError("This course has no subdecks yet and no lectures with content.", 400);
 	const common = [...labels].sort((a, b) => b[1] - a[1]).slice(0, 40);
 	const raw = await ask(courseId, { prompt: consolidatePrompt(course.name, current, pageTopics, common), system: CONSOLIDATE_SYSTEM, signal: opts.signal }, deps);
 	const topics = cleanProposal(raw.topics);
@@ -302,8 +364,8 @@ export function assignStatus(courseId: string): AssignStatus {
 /** Start giving every draft of the subject the topic it belongs to (replacing its labels; undoable). False if a run is going already. */
 export function startAssign(courseId: string, deps: CreateDeps = defaultCreateDeps()): boolean {
 	const course = requireCourse(courseId, deps);
-	const topics = course.topics ?? [];
-	if (topics.length === 0) throw new CreateInputError("Set the topics of the course first.", 400);
+	const topics = subdeckNames(course, deps.study.readCards());
+	if (topics.length === 0) throw new CreateInputError("This course has no subdecks yet. Add one first.", 400);
 	if (assignStatus(courseId).state === "running") return false;
 	const status: AssignStatus = { state: "running", done: 0, total: 0, result: null, error: "" };
 	runs.set(courseId, status);

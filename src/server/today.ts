@@ -4,12 +4,14 @@
  * order) are core/today.ts.
  */
 
-import type { ChatSummary, CreateJobSummary } from "../core/contracts.ts";
+import type { ChatSummary, CreateJobSummary, LectureSource } from "../core/contracts.ts";
 import { courseColor } from "../core/course-color.ts";
+import { courseLectures } from "../core/library-course.ts";
 import { weakSpots } from "../core/study-link.ts";
 import { clockAt, groupReviews } from "../core/study-queue.ts";
 import { buildTodayPlan, courseLessons, todayCourse, type CoursePageData, type TodayPlan } from "../core/today.ts";
 import { listCreateJobs } from "./create.ts";
+import { listLecturesWithCourses } from "./library-course.ts";
 import { stores } from "./stores.ts";
 import { defaultStudyDeps, StudyInputError, studyCourses, type StudyDeps } from "./study.ts";
 
@@ -18,12 +20,15 @@ export interface TodayDeps {
 	/** Every session, newest activity first. */
 	chats: () => ChatSummary[];
 	jobs: () => CreateJobSummary[];
+	/** The library's PDFs, each with its course. */
+	lectures: () => LectureSource[];
 }
 
 export const defaultTodayDeps = (): TodayDeps => ({
 	study: defaultStudyDeps(),
 	chats: () => stores.chatStore.listChats(),
 	jobs: () => listCreateJobs(),
+	lectures: () => listLecturesWithCourses(),
 });
 
 /** Each course's weak spots, from one read of the ledgers. */
@@ -36,7 +41,7 @@ function weakByCourse(now: Date, deps: StudyDeps) {
 
 /** What there is to do today, course by course. */
 export function todayPlan(now: Date = new Date(), deps: TodayDeps = defaultTodayDeps()): TodayPlan {
-	return buildTodayPlan({ courses: studyCourses(now, deps.study), weak: weakByCourse(now, deps.study), chats: deps.chats(), jobs: deps.jobs() });
+	return buildTodayPlan({ courses: studyCourses(now, deps.study), weak: weakByCourse(now, deps.study), chats: deps.chats(), jobs: deps.jobs(), lectures: deps.lectures() });
 }
 
 /** Everything the page of one course shows; an unknown course is a 404. */
@@ -49,6 +54,7 @@ export function coursePage(courseId: string, now: Date = new Date(), deps: Today
 	const weak = weakByCourse(now, deps.study);
 	const chats = deps.chats();
 	const jobs = deps.jobs();
+	const lectures = deps.lectures();
 	return {
 		course: {
 			id: course.id,
@@ -58,11 +64,12 @@ export function coursePage(courseId: string, now: Date = new Date(), deps: Today
 			...(course.newPerDay !== undefined ? { newPerDay: course.newPerDay } : {}),
 			color: courseColor(course, index),
 		},
-		today: todayCourse(summary, { weak, chats, jobs }),
+		today: todayCourse(summary, { weak, chats, jobs, lectures }),
 		newQuota: summary.newQuota,
 		subdecks: summary.subdecks ?? [],
 		weak: [...(weak[courseId] ?? [])],
 		lessons: courseLessons(courseId, chats),
 		jobs: jobs.filter((j) => j.courseId === courseId),
+		lectures: courseLectures(courseId, lectures, jobs),
 	};
 }

@@ -92,6 +92,14 @@ describe("draft → study cards", () => {
 		assert.equal(draftToStudyCards(front({ tier: 3 }), ctx)[0]!.core, false);
 	});
 
+	it("files a draft under a subdeck of the course its label names, else under the PDF's subdeck, else under the PDF's name", () => {
+		const withTopics = { ...ctx, courseTopics: ["Bones", "Joints"], defaultTopic: "Skeleton" };
+		assert.equal(draftToStudyCards(front({ tags: ["Joints"] }), withTopics)[0]!.topic, "Joints");
+		assert.equal(draftToStudyCards(front({ tags: ["Other"] }), withTopics)[0]!.topic, "Skeleton");
+		assert.equal(draftToStudyCards(front({ tags: [] }), withTopics)[0]!.topic, "Skeleton");
+		assert.equal(draftToStudyCards(front({ tags: [] }), { ...ctx, courseTopics: ["Bones"] })[0]!.topic, "Anatomy Lecture 3.pdf");
+	});
+
 	it("makes two cards for a reversed pair, sharing the fields", () => {
 		const cards = draftToStudyCards(front({ type: "basic_reversed" }), ctx);
 		assert.deepEqual(cards.map((c) => [c.id, c.variant]), [["crt_crt_x_p003-c02", 0], ["crt_crt_x_p003-c02_v1", 1]]);

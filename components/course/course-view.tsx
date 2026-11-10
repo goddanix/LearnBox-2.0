@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BookOpenIcon, CheckIcon, DumbbellIcon, FileUpIcon, GraduationCapIcon, LayersIcon, PencilIcon, SparklesIcon } from "lucide-react";
 import { CourseAudio } from "@/components/create/course-audio";
@@ -8,13 +8,14 @@ import { CourseNotes } from "@/components/create/course-notes";
 import { SidebarToggle, timeAgo } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
 import { patchJson, studyApi as api } from "@/components/study/api";
+import { SubdeckTools } from "@/components/course/subdeck-tools";
 import { SubdeckList } from "@/components/study/subdeck-list";
 import { WeakSpots } from "@/components/study/study-view";
 import { COURSE_STYLE, TASK_TONE, daysLabel } from "@/components/today/course-style";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { COURSE_COLORS } from "@/src/core";
-import type { CourseColor, CourseLesson, CoursePageData, CreateCourse, CreateJobSummary } from "@/src/core";
+import type { CourseColor, CourseLecture, CourseLesson, CoursePageData, CreateCourse, CreateJobSummary, LectureSource } from "@/src/core";
 
 /**
  * The page of one course (Learnbox 2.0, 2026-11): everything that belongs to it in one place — a coloured head with the
@@ -68,11 +69,12 @@ export function CourseView({ courseId }: { courseId: string }) {
 					{page && (
 						<>
 							<Head page={page} onChanged={() => void load()} />
-							<Actions page={page} />
+							<Actions page={page} onChanged={() => void load()} />
 							<section className="overflow-hidden rounded-xl border bg-card" aria-label="Subdecks" data-testid="course-subdecks">
 								<SubdeckList courseId={page.course.id} subdecks={page.subdecks} onChanged={() => void load()} defaultOpen withLessons />
 							</section>
-							<Material jobs={page.jobs} />
+							{createCourse && <SubdeckTools course={createCourse} onChanged={() => void load()} />}
+							<Material courseId={page.course.id} jobs={page.jobs} lectures={page.lectures} />
 							<Lessons lessons={page.lessons} onChanged={() => void load()} />
 							<section className="overflow-hidden rounded-xl border bg-card" aria-label="Weak spots" data-testid="course-weak">
 								{page.weak.length > 0 ? (
@@ -287,8 +289,39 @@ function NumberSetting({
 
 const BUTTON = "flex items-center gap-2 rounded-lg border bg-card px-3.5 py-2 text-sm transition-colors hover:bg-accent";
 
-function Actions({ page }: { page: CoursePageData }) {
+function Actions({ page, onChanged }: { page: CoursePageData; onChanged: () => void }) {
 	const id = encodeURIComponent(page.course.id);
+	const fileInput = useRef<HTMLInputElement>(null);
+	const [uploading, setUploading] = useState(false);
+	const [uploadError, setUploadError] = useState<string | null>(null);
+
+	/** PDFs added here go into the library and into this course (a PDF that is in the library already is just put into the course). */
+	async function upload(files: FileList | null) {
+		if (!files || files.length === 0) return;
+		setUploading(true);
+		setUploadError(null);
+		try {
+			const form = new FormData();
+			for (const file of files) form.append("files", file);
+			const res = await fetch("/api/library", { method: "POST", body: form });
+			const body = (await res.json().catch(() => null)) as { results?: { fileName: string; ok: boolean; source?: LectureSource; error?: string }[]; error?: string } | null;
+			const results = body?.results ?? [];
+			const failed: string[] = results.filter((r) => !r.ok).map((r) => `${r.fileName}: ${r.error ?? "failed"}`);
+			for (const r of results) {
+				if (!r.ok || !r.source) continue;
+				try {
+					await api(`/api/library/${encodeURIComponent(r.source.id)}`, patchJson({ courseId: page.course.id }));
+				} catch (e) {
+					failed.push(`${r.fileName}: ${e instanceof Error ? e.message : String(e)}`);
+				}
+			}
+			setUploadError(failed.length > 0 ? failed.join("\n") : !res.ok ? (body?.error ?? "Upload failed") : null);
+			onChanged();
+		} finally {
+			setUploading(false);
+			if (fileInput.current) fileInput.current.value = "";
+		}
+	}
 	const cards = page.today.tasks.find((t) => t.kind === "cards");
 	const left = cards && cards.kind === "cards" ? cards.due + cards.fresh : 0;
 	return (
@@ -312,25 +345,49 @@ function Actions({ page }: { page: CoursePageData }) {
 				</span>
 				Practice
 			</Link>
-			<Link href="/create" data-testid="course-add-pdf" className={BUTTON}>
+			<input ref={fileInput} type="file" accept="application/pdf" multiple hidden data-testid="course-add-pdf-input" onChange={(e) => void upload(e.target.files)} />
+			<button type="button" data-testid="course-add-pdf" disabled={uploading} onClick={() => fileInput.current?.click()} className={cn(BUTTON, "disabled:opacity-60")}>
 				<span className={cn("flex size-6 items-center justify-center rounded-md", TASK_TONE.material)}>
 					<FileUpIcon className="size-3.5" />
 				</span>
-				Add PDF
-			</Link>
+				{uploading ? "Adding…" : "Add PDF"}
+			</button>
+			{uploadError && (
+				<p className="w-full whitespace-pre-line rounded-md border border-red-500/40 p-2 text-xs text-red-400" role="alert" data-testid="course-upload-error">
+					{uploadError}
+				</p>
+			)}
 		</nav>
 	);
 }
 
 // ─── material and lessons ──────────────────────────────────────────────────
 
-function Material({ jobs }: { jobs: CreateJobSummary[] }) {
+function Material({ courseId, jobs, lectures }: { courseId: string; jobs: CreateJobSummary[]; lectures: CourseLecture[] }) {
 	return (
 		<section className="flex flex-col gap-1.5" aria-label="Material" data-testid="course-material">
 			<h2 className="flex items-center gap-2 text-xs uppercase tracking-widest text-muted-foreground/70">
 				<SparklesIcon aria-hidden="true" className="size-3.5" /> Material
 			</h2>
-			{jobs.length === 0 && <p className="text-sm text-muted-foreground">No PDFs for this course yet. Add one, make flashcards from it and choose this course.</p>}
+			{lectures.length === 0 && jobs.length === 0 && <p className="text-sm text-muted-foreground">No PDFs for this course yet. Add one with “Add PDF” above.</p>}
+			{lectures.map((l) => (
+				<div key={l.id} data-testid="course-lecture" className="flex items-center gap-3 rounded-lg border bg-card px-4 py-2.5 text-sm">
+					<span className="flex min-w-0 flex-1 flex-col">
+						<span className="truncate">{l.title}</span>
+						<span className="text-xs text-muted-foreground">
+							PDF{l.pages ? ` · ${l.pages} pages` : ""}
+							{l.subdeck && ` · ${l.subdeck}`}
+						</span>
+					</span>
+					<Link
+						href={`/create?lecture=${encodeURIComponent(l.id)}&course=${encodeURIComponent(courseId)}`}
+						data-testid="course-lecture-cards"
+						className={cn("shrink-0 rounded-md border px-2.5 py-1 text-xs transition-colors hover:bg-accent", l.needsCards ? "border-emerald-400/50 text-emerald-300" : "text-muted-foreground")}
+					>
+						{l.needsCards ? "Make cards" : "Make more cards"}
+					</Link>
+				</div>
+			))}
 			{jobs.map((j) => (
 				<Link key={j.id} href={`/create?job=${encodeURIComponent(j.id)}`} data-testid="course-job" className="flex flex-col gap-0.5 rounded-lg border bg-card px-4 py-2.5 text-sm transition-colors hover:bg-accent">
 					<span className="truncate">{j.name}</span>

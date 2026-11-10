@@ -19,6 +19,7 @@ import type { CardDraft } from "../core/contracts/create-cards.ts";
 import type { NoteSource, NotesDoc, NotesRun, NotesView, SavedNotes, TopicNote } from "../core/contracts/create-notes.ts";
 import type { PageLayout } from "../core/contracts/page-layout.ts";
 import { pageNumbers } from "../core/create.ts";
+import { subdeckNames } from "../core/subdecks.ts";
 import {
 	cardsByTopic,
 	CARDS_MAX,
@@ -292,8 +293,8 @@ async function runNotes(courseId: string, only: string | null, deps: NotesDeps):
 	const run = runs.get(courseId)!;
 	try {
 		const course = requireCourse(courseId, deps);
-		const topics = course.topics ?? [];
-		if (topics.length === 0) throw new CreateInputError("Set the topics of the course first.", 400);
+		const topics = subdeckNames(course, deps.study.readCards());
+		if (topics.length === 0) throw new CreateInputError("This course has no subdecks yet. Add one first.", 400);
 		const jobs = jobsOf(courseId, deps);
 		const byTopic = cardsByTopic(courseCards(jobs, deps), new Set(topics));
 		let srcs: NoteSource[];
@@ -359,10 +360,10 @@ function launch(courseId: string, only: string | null, deps: NotesDeps): boolean
 /** Write (again) all topic notes of the course. Needs topics and cards assigned to them. False if a run is going already. */
 export function startNotes(courseId: string, deps: NotesDeps = defaultNotesDeps()): boolean {
 	const course = requireCourse(courseId, deps);
-	const topics = course.topics ?? [];
-	if (topics.length === 0) throw new CreateInputError("Set the topics of the course first.", 400);
+	const topics = subdeckNames(course, deps.study.readCards());
+	if (topics.length === 0) throw new CreateInputError("This course has no subdecks yet. Add one first.", 400);
 	if (cardsByTopic(courseCards(jobsOf(courseId, deps), deps), new Set(topics)).size === 0) {
-		throw new CreateInputError('No selected card is assigned to a topic yet — use "Sort the drafts into the topics" first.', 400);
+		throw new CreateInputError('No selected card is assigned to a subdeck yet — use "Sort the drafts into the subdecks" first.', 400);
 	}
 	return launch(courseId, null, deps);
 }

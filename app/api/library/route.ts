@@ -1,14 +1,14 @@
 /**
  * /api/library — the lecture library's transport (Learnbox, 2026-10).
  *
- *   GET   → { sources }: every stored lecture, newest first
+ *   GET   → { sources }: every stored lecture, newest first, each with its course (and subdeck) if it has one
  *   POST  → multipart form data (field "files", PDFs): one result per file,
  *           in request order. A file that cannot be stored (not a PDF,
  *           empty, too large, unreadable) fails ALONE with a machine code;
  *           the others still land. Uploading identical bytes twice returns
  *           the existing lecture with duplicate:true.
  */
-import { addLecture, listLectures } from "@/src/server";
+import { addLecture, listLecturesWithCourses } from "@/src/server";
 import { LibraryError, type LectureSource, type LibraryErrorCode } from "@/src/core";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ interface UploadResult {
 }
 
 export async function GET() {
-	return Response.json({ sources: listLectures() });
+	return Response.json({ sources: listLecturesWithCourses() });
 }
 
 export async function POST(request: Request) {

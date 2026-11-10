@@ -154,6 +154,28 @@ describe("TodayView", () => {
 		assert.match($("today-course-more")!.textContent!, /\+2 more on the course page/);
 	});
 
+	it("offers to make cards from a PDF of the course, with the pages and the subdeck it is for", async () => {
+		fakeToday({
+			courses: [
+				course({
+					tasks: [
+						{ kind: "cards", due: 1, fresh: 0 },
+						{ kind: "makecards", lectureId: "lec 1", title: "Slides 4", pages: 30, subdeck: "Bones" },
+						{ kind: "makecards", lectureId: "lec2", title: "Slides 5", pages: null },
+					],
+				}),
+			],
+		});
+		await mount(<TodayView rendering={false} />);
+		const rows = $$("today-task");
+		assert.deepEqual(rows.map((r) => r.getAttribute("data-kind")), ["cards", "makecards", "makecards"]);
+		assert.match(rows[1]!.textContent!, /Make cards/);
+		assert.match(rows[1]!.textContent!, /Slides 4 · 30 pages · Bones/);
+		assert.equal($("task-makecards", rows[1]!)!.getAttribute("href"), "/create?lecture=lec%201&course=anat");
+		assert.match(rows[2]!.textContent!, /Slides 5/);
+		assert.doesNotMatch(rows[2]!.textContent!, /pages/);
+	});
+
 	it("marks a lesson as done and reads the plan again", async () => {
 		const calls = fakeToday({ courses: [course({ tasks: [{ kind: "cards", due: 1, fresh: 0 }, { kind: "lesson", chatId: "c1", title: "Hip", waiting: false }] })] });
 		await mount(<TodayView rendering={false} />);
@@ -203,6 +225,7 @@ describe("CourseView", () => {
 		jobs: [
 			{ id: "j1", kind: "cards", name: "Lecture 4.pdf", state: "done", running: false, createdAt: "2026-11-01T10:00:00.000Z", nPages: 10, total: 10, counts: { pending: 0, running: 0, done: 10, error: 0 }, drafts: 12, adopted: 2, courseId: "anat" },
 		],
+		lectures: [],
 		...over,
 	});
 
@@ -248,7 +271,7 @@ describe("CourseView", () => {
 		assert.match($("course-study")!.textContent!, /52 today/);
 		assert.equal($("course-new-lesson")!.getAttribute("href"), "/chat/new?course=anat");
 		assert.equal($("course-practice")!.getAttribute("href"), "/chat/new?mode=practice");
-		assert.equal($("course-add-pdf")!.getAttribute("href"), "/create");
+		assert.equal($("course-add-pdf")!.tagName.toLowerCase(), "button", "uploads on the page, into this course");
 	});
 
 	it("saves a new exam date and a colour", async () => {
@@ -280,6 +303,31 @@ describe("CourseView", () => {
 		await type($("subdeck-new-name"), "Hip");
 		await submit($("subdeck-new"));
 		assert.deepEqual(server.patches.at(-1), { addSubdeck: "Hip" });
+	});
+
+	it("lists the course's PDFs with the subdeck each is for, and a way to make cards from each", async () => {
+		fakeCourse(
+			page({
+				lectures: [
+					{ id: "lec1", title: "Slides 4", pages: 30, subdeck: "Bones", needsCards: true },
+					{ id: "lec 2", title: "Slides 5", pages: null, needsCards: false },
+				],
+			}),
+		);
+		await mount(<CourseView courseId="anat" />);
+		const rows = $$("course-lecture");
+		assert.equal(rows.length, 2);
+		assert.match(rows[0]!.textContent!, /Slides 4.*PDF · 30 pages · Bones/);
+		assert.equal($("course-lecture-cards", rows[0]!)!.textContent, "Make cards");
+		assert.equal($("course-lecture-cards", rows[0]!)!.getAttribute("href"), "/create?lecture=lec1&course=anat");
+		assert.equal($("course-lecture-cards", rows[1]!)!.textContent, "Make more cards");
+		assert.equal($("course-lecture-cards", rows[1]!)!.getAttribute("href"), "/create?lecture=lec%202&course=anat");
+	});
+
+	it("says there are no PDFs only when there are neither PDFs nor jobs", async () => {
+		fakeCourse(page({ jobs: [], lectures: [] }));
+		await mount(<CourseView courseId="anat" />);
+		assert.match($("course-material")!.textContent!, /No PDFs for this course yet/);
 	});
 
 	it("lists the material, the lessons and the weak spots", async () => {

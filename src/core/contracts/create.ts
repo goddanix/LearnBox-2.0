@@ -99,8 +99,10 @@ export interface McqJob extends PdfJobBase {
 export interface CardsJob extends PdfJobBase {
 	kind: "cards";
 	settings: CardSettings;
-	/** The subject (study course) the PDF belongs to: its topics were the focus when the job was made, and its drafts are adopted there. */
+	/** The subject (study course) the PDF belongs to: its subdecks were the focus when the job was made, and its drafts are adopted there. */
 	courseId?: string;
+	/** The subdeck of that course the PDF is for (from the library, fixed when the job was made): a draft no label sorted elsewhere is adopted into it. */
+	subdeck?: string;
 	/** Note for the page prompt from how the subject was remembered so far ("" = none); fixed once per job so a rerun asks the same. */
 	retentionHint?: string;
 	/** Latin anatomical terms on/off, decided once before the first page. */

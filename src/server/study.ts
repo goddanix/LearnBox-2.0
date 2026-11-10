@@ -24,7 +24,7 @@ import {
 import type { MediaResolver } from "../core/study-render.ts";
 import { isCourseColor } from "../core/course-color.ts";
 import { groupReviews } from "../core/study-queue.ts";
-import { SUBDECKS_MAX, cleanSubdeckName, courseSubdecks, findSubdeck } from "../core/subdecks.ts";
+import { SUBDECKS_MAX, cleanSubdeckName, courseSubdecks, declaredSubdecks, findSubdeck } from "../core/subdecks.ts";
 import { studyStore } from "../store/study.ts";
 
 export { StudyInputError };
@@ -183,9 +183,9 @@ function requireCourse(courseId: string, deps: StudyDeps): StudyCourse {
 	return course;
 }
 
-/** Save the course with `inactiveTopics` / `subdecks` as given; an empty list is left out of the record. */
-function saveSubdeckFields(course: StudyCourse, inactive: readonly string[], declared: readonly string[], deps: StudyDeps): StudyCourse {
-	const { inactiveTopics: _off, subdecks: _declared, ...rest } = course;
+/** Save the course with `inactiveTopics` / `subdecks` as given; an empty list is left out of the record. The legacy `topics` list is folded into `subdecks` by the callers and dropped here. */
+export function saveSubdeckFields(course: StudyCourse, inactive: readonly string[], declared: readonly string[], deps: StudyDeps): StudyCourse {
+	const { inactiveTopics: _off, subdecks: _declared, topics: _topics, ...rest } = course;
 	const next: StudyCourse = { ...rest, ...(inactive.length > 0 ? { inactiveTopics: [...inactive] } : {}), ...(declared.length > 0 ? { subdecks: [...declared] } : {}) };
 	deps.store.upsertCourse(next);
 	return next;
@@ -212,7 +212,7 @@ export function ensureSubdeck(courseId: string, rawName: unknown, deps: StudyDep
 	const cards = deps.store.readCards();
 	if (findSubdeck(courseSubdecks(course, cards, new Map()), name)) return name;
 	if (courseSubdecks(course, cards, new Map()).length >= SUBDECKS_MAX) throw new StudyInputError("This course has too many subdecks", 400);
-	saveSubdeckFields(course, course.inactiveTopics ?? [], [...(course.subdecks ?? []), name], deps);
+	saveSubdeckFields(course, course.inactiveTopics ?? [], [...declaredSubdecks(course), name], deps);
 	return name;
 }
 
@@ -224,10 +224,19 @@ export function ensureSubdeck(courseId: string, rawName: unknown, deps: StudyDep
  */
 export function updateCourseSubdecks(
 	courseId: string,
-	input: { inactiveTopics?: unknown; addSubdeck?: unknown },
+	input: { inactiveTopics?: unknown; addSubdeck?: unknown; renameSubdeck?: unknown; deleteSubdeck?: unknown },
 	deps: StudyDeps = defaultDeps(),
 ): StudySubdeck[] {
 	if (input.addSubdeck !== undefined && input.addSubdeck !== null) ensureSubdeck(courseId, input.addSubdeck, deps);
+	if (input.renameSubdeck !== undefined && input.renameSubdeck !== null) {
+		const r = input.renameSubdeck as { from?: unknown; to?: unknown };
+		if (typeof r !== "object" || typeof r.from !== "string") throw new StudyInputError("renameSubdeck must be { from, to }", 400);
+		renameSubdeck(courseId, r.from, r.to, deps);
+	}
+	if (input.deleteSubdeck !== undefined && input.deleteSubdeck !== null) {
+		if (typeof input.deleteSubdeck !== "string") throw new StudyInputError("deleteSubdeck must be a subdeck name", 400);
+		deleteSubdeck(courseId, input.deleteSubdeck, deps);
+	}
 	const course = requireCourse(courseId, deps);
 	if (input.inactiveTopics !== undefined && input.inactiveTopics !== null) {
 		if (!Array.isArray(input.inactiveTopics) || input.inactiveTopics.length > SUBDECKS_MAX) {
@@ -239,10 +248,49 @@ export function updateCourseSubdecks(
 			if (typeof raw !== "string" || !known.has(raw)) throw new StudyInputError(`Unknown subdeck: ${typeof raw === "string" ? raw : String(raw)}`, 400);
 			if (!off.includes(raw)) off.push(raw);
 		}
-		saveSubdeckFields(course, off, course.subdecks ?? [], deps);
+		saveSubdeckFields(course, off, declaredSubdecks(course), deps);
 	}
 	const now = requireCourse(courseId, deps);
 	return courseSubdecks(now, deps.store.readCards(), groupReviews(deps.store.readReviews()));
+}
+
+/** The course's subdeck called exactly `name`, or a 400 (a stale screen never silently changes nothing). */
+function requireSubdeck(course: StudyCourse, name: string, deps: StudyDeps) {
+	const found = courseSubdecks(course, deps.store.readCards(), new Map()).find((s) => s.name === name);
+	if (!found) throw new StudyInputError(`Unknown subdeck: ${name}`, 400);
+	return found;
+}
+
+/**
+ * Rename a subdeck: its cards (suspended ones too) and its on/off switch move with it. A name that another subdeck of the
+ * course has (any letter case) is refused and nothing changes — no merging. Only a change of letter case of the same
+ * subdeck is fine. A bad name is a 400, an unknown course a 404.
+ */
+export function renameSubdeck(courseId: string, from: string, rawTo: unknown, deps: StudyDeps = defaultDeps()): StudySubdeck[] {
+	const course = requireCourse(courseId, deps);
+	requireSubdeck(course, from, deps);
+	const to = cleanSubdeckName(rawTo);
+	if (!to) throw new StudyInputError("A subdeck needs a name of 1-80 characters", 400);
+	const cards = deps.store.readCards();
+	if (to !== from) {
+		const twin = findSubdeck(courseSubdecks(course, cards, new Map()), to);
+		if (twin !== undefined && twin !== from) throw new StudyInputError(`A subdeck called "${twin}" already exists`, 400);
+		const moved = cards.filter((c) => c.courseId === courseId && c.topic === from).map((c) => ({ ...c, topic: to }));
+		if (moved.length > 0) deps.store.upsertCards(moved);
+		const swap = (names: readonly string[]) => names.map((n) => (n === from ? to : n));
+		saveSubdeckFields(course, swap(course.inactiveTopics ?? []), swap(declaredSubdecks(course)), deps);
+	}
+	return courseSubdecks(requireCourse(courseId, deps), deps.store.readCards(), groupReviews(deps.store.readReviews()));
+}
+
+/** Delete a subdeck that has no cards (one made ahead of its first card, or emptied). One with cards is a 400: nothing is deleted. */
+export function deleteSubdeck(courseId: string, name: string, deps: StudyDeps = defaultDeps()): StudySubdeck[] {
+	const course = requireCourse(courseId, deps);
+	const found = requireSubdeck(course, name, deps);
+	if (found.total > 0) throw new StudyInputError(`"${name}" has ${found.total} card${found.total === 1 ? "" : "s"}; only an empty subdeck can be deleted`, 400);
+	const drop = (names: readonly string[]) => names.filter((n) => n !== name);
+	saveSubdeckFields(course, drop(course.inactiveTopics ?? []), drop(declaredSubdecks(course)), deps);
+	return courseSubdecks(requireCourse(courseId, deps), deps.store.readCards(), groupReviews(deps.store.readReviews()));
 }
 
 const engine = (deps: StudyDeps): StudyEngineDeps => ({ store: deps.store, resolve: mediaResolver(deps.mediaDir) });

@@ -144,7 +144,7 @@ describe("planAnkiReset / applyAnkiReset", () => {
 		assert.equal(plan.keptReviews, 2);
 		assert.equal(plan.ankiReviews.length, 9, "7 from Anki + 2 made in Learnbox");
 		assert.deepEqual(plan.dropCourses.map((c) => c.id).sort(), ["anatomie"], "physiologie has a hand-made card, tschechisch has topics");
-		assert.deepEqual(plan.keptCourses.map((k) => [k.course.id, k.why]), [["tschechisch", "has topics set"]]);
+		assert.deepEqual(plan.keptCourses.map((k) => [k.course.id, k.why]), [["tschechisch", "has subdecks set"]]);
 	});
 
 	it("backs up first, removes only the Anki lines, keeps every other line byte for byte (a torn one too)", () => {

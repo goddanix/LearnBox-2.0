@@ -1,42 +1,40 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeftIcon, FileUpIcon, SparklesIcon, Undo2Icon } from "lucide-react";
+import { FileUpIcon, SparklesIcon, Undo2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { studyApi as api, postJson } from "@/components/study/api";
-import { CourseNotes } from "@/components/create/course-notes";
-import { CourseAudio } from "@/components/create/course-audio";
 import { CardBody } from "@/components/create/draft-card";
 import { DuplicatesPanel } from "@/components/create/duplicates-panel";
-import type { AssignStatus, CourseDraft, CourseTag, CreateCourse, CreateJobSummary, TopicProposal, TopicsFromFile } from "@/src/core";
+import type { AssignStatus, CourseDraft, CourseTag, CreateCourse, TopicProposal, TopicsFromFile } from "@/src/core";
+
+/**
+ * The tools of the subdeck list on the course page (Learnbox 2.0, 2026-11). The old topic list of the Library's Courses tab
+ * and the subdecks are ONE list now; these are the things that used to belong to the topic list: take subdeck names from a
+ * file, let Claude tidy the list up, limit the PDFs to the list, sort the drafts of the course's PDFs into it, and look
+ * for duplicates across the PDFs. `course` is the course in the Create shape; `onChanged` asks the page to reload.
+ */
 
 const put = (body: object): RequestInit => ({ ...postJson(body), method: "PUT" });
 const jobMedia = (jobId: string) => (file: string) => `/api/create/jobs/${jobId}/media/${encodeURIComponent(file)}`;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The topics of a course: written by hand, taken from a file, or tidied up by Claude. */
-function Topics({ course, onChanged }: { course: CreateCourse; onChanged: (course: CreateCourse) => void }) {
-	const [text, setText] = useState(course.topics.join("\n"));
-	const [strict, setStrict] = useState(course.strict);
+/** Subdeck names from a file or from Claude's tidy-up, and the "only these" switch for the PDFs. */
+function ListTools({ course, onChanged }: { course: CreateCourse; onChanged: () => void }) {
 	const [note, setNote] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState<"save" | "file" | "tidy" | null>(null);
 	const [proposal, setProposal] = useState<TopicProposal | null>(null);
 	const fileInput = useRef<HTMLInputElement>(null);
 
-	const lines = text.split("\n");
-	async function save(topics: string[] = lines, only: boolean = strict) {
+	async function save(body: { topics?: string[]; strict?: boolean }, saved: string) {
 		setBusy("save");
 		setError(null);
 		setNote(null);
 		try {
-			const out = await api<{ course: CreateCourse }>(`/api/create/courses/${course.id}`, put({ topics, strict: only }));
-			setText(out.course.topics.join("\n"));
-			setStrict(out.course.strict);
-			setNote("Saved — PDFs that used the old list as their focus take the new one.");
-			onChanged(out.course);
+			await api<{ course: CreateCourse }>(`/api/create/courses/${course.id}`, put(body));
+			setNote(saved);
+			onChanged();
 		} catch (e) {
 			setError(message(e));
 		} finally {
@@ -53,14 +51,12 @@ function Topics({ course, onChanged }: { course: CreateCourse; onChanged: (cours
 			const form = new FormData();
 			form.append("file", file);
 			const out = await api<TopicsFromFile>(`/api/create/courses/${course.id}/topics`, { method: "POST", body: form });
-			setText(out.course.topics.join("\n"));
-			setStrict(out.course.strict);
 			setNote(
 				out.matched > 0 || course.topics.length > 0
-					? `${out.found} entries in the file: ${out.matched} belong to topics you have, ${out.added.length} new${out.added.length > 0 ? ` (${out.added.join(", ")})` : ""}.`
-					: `${out.added.length} topics taken from the file.`,
+					? `${out.found} entries in the file: ${out.matched} belong to subdecks you have, ${out.added.length} new${out.added.length > 0 ? ` (${out.added.join(", ")})` : ""}.`
+					: `${out.added.length} subdecks taken from the file.`,
 			);
-			onChanged(out.course);
+			onChanged();
 		} catch (e) {
 			setError(message(e));
 		} finally {
@@ -83,23 +79,17 @@ function Topics({ course, onChanged }: { course: CreateCourse; onChanged: (cours
 	}
 
 	return (
-		<section className="flex flex-col gap-2 rounded-lg border bg-card p-3" data-testid="course-topics">
-			<h3 className="text-sm font-medium">Topics</h3>
-			<p className="text-xs text-muted-foreground">One topic per line. The PDFs made for this course look closer at them — or only at them.</p>
-			<Textarea value={text} onChange={(e) => setText(e.target.value)} rows={Math.min(12, Math.max(4, lines.length + 1))} placeholder={"Heart failure\nValves\nRhythm disorders"} aria-label="Topics" data-testid="course-topics-text" />
+		<div className="flex flex-col gap-2" data-testid="course-topics">
 			<label className="flex items-center gap-2 text-sm">
-				<input type="checkbox" className="size-4" checked={strict} onChange={(e) => setStrict(e.target.checked)} data-testid="course-topics-strict" />
-				Only these topics (PDFs skip pages about anything else)
+				<input type="checkbox" className="size-4" checked={course.strict} disabled={busy !== null || course.topics.length === 0} onChange={(e) => void save({ strict: e.target.checked }, e.target.checked ? "PDFs now skip pages about anything else." : "PDFs look at the subdecks again, but not only at them.")} data-testid="course-topics-strict" />
+				Only these subdecks (PDFs skip pages about anything else)
 			</label>
 			<div className="flex flex-wrap items-center gap-2">
-				<Button size="sm" disabled={busy !== null} onClick={() => void save()} data-testid="course-topics-save">
-					Save
-				</Button>
 				<input ref={fileInput} type="file" accept=".txt,.md,.pdf,text/plain,text/markdown,application/pdf" hidden data-testid="course-topics-file" onChange={(e) => void fromFile(e.target.files?.[0])} />
-				<Button size="sm" variant="outline" disabled={busy !== null} onClick={() => fileInput.current?.click()} title="A .txt or .md file (a topic per line) or a PDF of goals; with topics set, new entries are matched to them">
-					<FileUpIcon /> {busy === "file" ? "Reading…" : "Topics from a file"}
+				<Button size="sm" variant="outline" disabled={busy !== null} onClick={() => fileInput.current?.click()} title="A .txt or .md file (a subdeck per line) or a PDF of goals; with subdecks set, new entries are matched to them">
+					<FileUpIcon /> {busy === "file" ? "Reading…" : "Subdecks from a file"}
 				</Button>
-				<Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void tidy()} data-testid="course-topics-tidy" title="Claude sums the list and the lectures up into a few main topics — a proposal, nothing changes until you take it">
+				<Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void tidy()} data-testid="course-topics-tidy" title="Claude sums the list and the lectures up into a few main subdecks — a proposal, nothing changes until you take it">
 					<SparklesIcon /> {busy === "tidy" ? "Thinking…" : "Tidy up with Claude"}
 				</Button>
 			</div>
@@ -115,7 +105,9 @@ function Topics({ course, onChanged }: { course: CreateCourse; onChanged: (cours
 			)}
 			{proposal && (
 				<div className="flex flex-col gap-2 rounded-md border p-2" data-testid="course-proposal">
-					<p className="text-xs text-muted-foreground">Claude suggests these main topics. They would replace your list ({proposal.current.length} topics now).</p>
+					<p className="text-xs text-muted-foreground">
+						Claude suggests these main subdecks ({proposal.current.length} subdeck{proposal.current.length === 1 ? "" : "s"} now). Taking them sets the subdecks you made without cards; subdecks that have cards stay.
+					</p>
 					<ul className="flex flex-wrap gap-1.5">
 						{proposal.topics.map((t) => (
 							<li key={t.name} className="rounded-full border px-2 py-0.5 text-xs" title={t.source === "list" ? "from your list" : "found on the lecture pages"}>
@@ -131,11 +123,11 @@ function Topics({ course, onChanged }: { course: CreateCourse; onChanged: (cours
 							onClick={() => {
 								const names = proposal.topics.map((t) => t.name);
 								setProposal(null);
-								void save(names);
+								void save({ topics: names }, "Saved — PDFs that used the old list as their focus take the new one.");
 							}}
 							data-testid="course-proposal-use"
 						>
-							Use this list
+							Take these
 						</Button>
 						<Button size="xs" variant="ghost" onClick={() => setProposal(null)}>
 							Not now
@@ -143,11 +135,11 @@ function Topics({ course, onChanged }: { course: CreateCourse; onChanged: (cours
 					</div>
 				</div>
 			)}
-		</section>
+		</div>
 	);
 }
 
-/** Sorting the drafts of all the course's PDFs into its topics, and looking at them by topic. */
+/** Sorting the drafts of all the course's PDFs into its subdecks, and looking at them by subdeck. */
 function Sorting({ course, onChanged }: { course: CreateCourse; onChanged: () => void }) {
 	const [status, setStatus] = useState<AssignStatus | null>(null);
 	const [tags, setTags] = useState<CourseTag[] | null>(null);
@@ -223,16 +215,16 @@ function Sorting({ course, onChanged }: { course: CreateCourse; onChanged: () =>
 
 	const SHOWN_MAX = 100;
 	return (
-		<section className="flex flex-col gap-2 rounded-lg border bg-card p-3" data-testid="course-sorting">
-			<h3 className="text-sm font-medium">Drafts by topic</h3>
+		<div className="flex flex-col gap-2" data-testid="course-sorting">
+			<h3 className="text-sm font-medium">Drafts by subdeck</h3>
 			<div className="flex flex-wrap items-center gap-2">
-				<Button size="sm" variant="outline" disabled={running || course.topics.length === 0 || course.drafts === 0} onClick={() => void assign()} data-testid="course-assign" title="Claude gives every draft of every PDF of this course the topic it belongs to (replacing its label)">
-					<SparklesIcon /> {running ? "Sorting…" : "Sort the drafts into the topics"}
+				<Button size="sm" variant="outline" disabled={running || course.topics.length === 0 || course.drafts === 0} onClick={() => void assign()} data-testid="course-assign" title="Claude gives every draft of every PDF of this course the subdeck it belongs to (replacing its label)">
+					<SparklesIcon /> {running ? "Sorting…" : "Sort the drafts into the subdecks"}
 				</Button>
 				<Button size="sm" variant="ghost" disabled={running || course.drafts === 0} onClick={() => void undo()} data-testid="course-unassign">
 					<Undo2Icon /> Undo sorting
 				</Button>
-				{course.topics.length === 0 && <span className="text-xs text-muted-foreground">Set the topics first.</span>}
+				{course.topics.length === 0 && <span className="text-xs text-muted-foreground">Add a subdeck first.</span>}
 				{running && status && (
 					<span className="text-xs text-muted-foreground" role="status">
 						{status.done} of {status.total} drafts…
@@ -287,141 +279,32 @@ function Sorting({ course, onChanged }: { course: CreateCourse; onChanged: () =>
 					{shown.cards.length > SHOWN_MAX && <li className="text-xs text-muted-foreground">Showing the first {SHOWN_MAX} of {shown.cards.length}. Open a PDF to see all of its cards.</li>}
 				</ul>
 			)}
-		</section>
+		</div>
 	);
 }
 
-/** One course: its name, topics, the drafts by topic, the PDFs made for it, and duplicates across them. */
-export function CourseDetail({
-	courseId,
-	jobs,
-	onBack,
-	onOpenJob,
-	onChanged,
-}: {
-	courseId: string;
-	/** Every Create job; the course shows its own PDFs. */
-	jobs: CreateJobSummary[];
-	onBack: () => void;
-	onOpenJob: (job: CreateJobSummary) => void;
-	/** The course list should reload (topics, name or drafts changed). */
-	onChanged: () => void;
-}) {
-	const [course, setCourse] = useState<CreateCourse | null>(null);
-	const [error, setError] = useState<string | null>(null);
+/**
+ * The tools under the subdeck list. They only need PDFs and drafts to be useful: a course without any PDF shows just the
+ * list tools (a file of subdeck names, the tidy-up) — sorting and the duplicate check wait for the first PDF.
+ */
+export function SubdeckTools({ course, onChanged }: { course: CreateCourse; onChanged: () => void }) {
 	const [showDuplicates, setShowDuplicates] = useState(false);
-	const [name, setName] = useState("");
-	const [renaming, setRenaming] = useState(false);
-
-	const load = useCallback(async () => {
-		try {
-			const out = await api<{ course: CreateCourse }>(`/api/create/courses/${courseId}`);
-			setCourse(out.course);
-			setName((n) => (n === "" ? out.course.name : n));
-			setError(null);
-		} catch (e) {
-			setError(message(e));
-		}
-	}, [courseId]);
-	useEffect(() => {
-		void load();
-	}, [load]);
-
-	async function rename() {
-		try {
-			const out = await api<{ course: CreateCourse }>(`/api/create/courses/${courseId}`, put({ name }));
-			setCourse(out.course);
-			setName(out.course.name);
-			setRenaming(false);
-			setError(null);
-			onChanged();
-		} catch (e) {
-			setError(message(e));
-		}
-	}
-
-	const mine = jobs.filter((j) => j.kind === "cards" && j.courseId === courseId);
 	return (
-		<div className="flex flex-col gap-4" data-testid="course-detail">
-			<div className="flex items-center gap-2">
-				<Button variant="ghost" size="sm" onClick={onBack}>
-					<ArrowLeftIcon /> Back
-				</Button>
-				{renaming ? (
-					<form
-						className="flex min-w-0 flex-1 items-center gap-2"
-						onSubmit={(e) => {
-							e.preventDefault();
-							void rename();
-						}}
-					>
-						<Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} aria-label="Course name" autoFocus />
-						<Button type="submit" size="sm">
-							Save
-						</Button>
-					</form>
-				) : (
-					<>
-						<h2 className="min-w-0 flex-1 truncate text-base">{course?.name ?? "…"}</h2>
-						{course && (
-							<Button variant="ghost" size="xs" onClick={() => setRenaming(true)}>
-								Rename
-							</Button>
-						)}
-					</>
-				)}
-			</div>
-			{error && (
-				<p className="rounded-md border border-red-500/40 p-3 text-sm text-red-400" role="alert">
-					{error}
-				</p>
-			)}
-			{course && (
+		<section className="flex flex-col gap-3 rounded-xl border bg-card p-4" aria-label="Subdeck tools" data-testid="course-subdeck-tools">
+			<h3 className="text-sm font-medium">Subdeck tools</h3>
+			<ListTools course={course} onChanged={onChanged} />
+			{course.jobs > 0 && (
 				<>
-					<Topics
-						course={course}
-						onChanged={(c) => {
-							setCourse(c);
-							onChanged();
-						}}
-					/>
-					<Sorting
-						course={course}
-						onChanged={() => {
-							void load();
-							onChanged();
-						}}
-					/>
-					<CourseNotes course={course} />
-					<CourseAudio course={course} />
-					<section className="flex flex-col gap-1.5" data-testid="course-jobs">
-						<h3 className="text-sm font-medium">PDFs of this course</h3>
-						{mine.length === 0 && <p className="text-sm text-muted-foreground">None yet. Make flashcards from a PDF and choose this course — or put an existing one here from its page.</p>}
-						{mine.map((j) => (
-							<button key={j.id} type="button" data-testid="course-job" onClick={() => onOpenJob(j)} className="flex flex-col gap-0.5 rounded-lg border bg-card px-3 py-2 text-left text-sm transition-colors hover:bg-accent">
-								<span className="truncate">{j.name}</span>
-								<span className="text-xs text-muted-foreground">
-									{j.counts.done} of {j.total} pages · {j.drafts} drafts · {j.adopted} in your cards
-								</span>
-							</button>
-						))}
-					</section>
+					<div className="border-t" />
+					<Sorting course={course} onChanged={onChanged} />
 					<div>
-						<Button variant="outline" size="sm" onClick={() => setShowDuplicates((v) => !v)} disabled={mine.length === 0} data-testid="course-dup-toggle">
+						<Button variant="outline" size="sm" onClick={() => setShowDuplicates((v) => !v)} data-testid="course-dup-toggle">
 							{showDuplicates ? "Hide duplicates" : "Look for duplicates across the PDFs"}
 						</Button>
 					</div>
-					{showDuplicates && (
-						<DuplicatesPanel
-							scope={{ courseId }}
-							onChanged={() => {
-								void load();
-								onChanged();
-							}}
-						/>
-					)}
+					{showDuplicates && <DuplicatesPanel scope={{ courseId: course.id }} onChanged={onChanged} />}
 				</>
 			)}
-		</div>
+		</section>
 	);
 }

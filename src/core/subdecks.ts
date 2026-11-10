@@ -29,6 +29,16 @@ export function isDeactivated(course: Pick<StudyCourse, "inactiveTopics">, card:
 }
 
 /**
+ * The subdecks a course declares ahead of any card: its `subdecks`, plus the legacy `topics` (the Create side's old topic
+ * list, which is the same thing as a subdeck list now and is folded in on the next write of the course).
+ */
+export function declaredSubdecks(course: Pick<StudyCourse, "subdecks" | "topics">): string[] {
+	const out = [...(course.subdecks ?? [])];
+	for (const t of course.topics ?? []) if (!out.includes(t)) out.push(t);
+	return out;
+}
+
+/**
  * The course's subdecks, in the order their first card appears in the ledger, then the ones created ahead of any card.
  * Counts include suspended-free cards only; `reviewsByCard` tells which cards were never answered.
  */
@@ -54,8 +64,13 @@ export function courseSubdecks(
 		const reviews = reviewsByCard.get(card.id);
 		if (!reviews || reviews.length === 0) r.unseen++;
 	}
-	for (const name of course.subdecks ?? []) row(name);
+	for (const name of declaredSubdecks(course)) row(name);
 	return [...rows.values()];
+}
+
+/** The names of the course's subdecks: the one list the PDF focus, the sorting of drafts, the notes and the lessons work from. */
+export function subdeckNames(course: StudyCourse, cards: readonly StudyCard[]): string[] {
+	return courseSubdecks(course, cards, new Map()).map((s) => s.name);
 }
 
 /** The existing subdeck called `name` (any letter case), or undefined. */
