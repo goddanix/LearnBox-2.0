@@ -72,6 +72,8 @@ export * from "./study-render.ts"; // study: card → script-free HTML for the r
 export * from "./study-engine.ts"; // study: the queue + answer + card faces over a StudyStore (shared by the Mac and the phone)
 export * from "./study-link.ts"; // study ↔ lessons: weak spots, plain card faces, the study-context marker
 export * from "./subdecks.ts"; // study: which subdecks of a course are on, the subdeck list, name rules
+export * from "./course-color.ts"; // study: the eight course colours
+export * from "./today.ts"; // study: the Today plan and the course page's data shape
 export * from "./graph-course.ts"; // the graph seen through one course's lessons
 export * from "./create.ts"; // create: model-answer parsing + draft rules (PDF → study material)
 export * from "./mobile.ts"; // phone access: gateway route rules, pairing codes, Tailscale status

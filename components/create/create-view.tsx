@@ -60,7 +60,7 @@ function ViewSwitch({ view, onView }: { view: "pdfs" | "courses"; onView: (view:
 	);
 }
 
-export function CreateView({ lesson, nodes }: { lesson?: string; nodes?: string[] } = {}) {
+export function CreateView({ lesson, nodes, job }: { lesson?: string; nodes?: string[]; job?: string } = {}) {
 	const [lectures, setLectures] = useState<LectureSource[] | null>(null);
 	const [jobs, setJobs] = useState<CreateJobSummary[] | null>(null);
 	const [courses, setCourses] = useState<CreateCourse[] | null>(null);
@@ -102,6 +102,16 @@ export function CreateView({ lesson, nodes }: { lesson?: string; nodes?: string[
 		void loadLectures();
 		void loadCourses();
 	}, [loadJobs, loadLectures, loadCourses]);
+
+	// A link to one job's drafts (the Today plan): open it once the list is there; an unknown id simply shows the list.
+	const jobLinked = useRef(job);
+	useEffect(() => {
+		const id = jobLinked.current;
+		if (!id || !jobs) return;
+		jobLinked.current = undefined;
+		const found = jobs.find((j) => j.id === id);
+		if (found) setOpenJob({ id: found.id, kind: found.kind });
+	}, [jobs]);
 
 	const nodeKey = (nodes ?? []).join(",");
 	useEffect(() => {
@@ -159,7 +169,7 @@ export function CreateView({ lesson, nodes }: { lesson?: string; nodes?: string[
 			<div className={`mx-auto flex w-full ${openJob?.kind === "cards" ? "max-w-6xl" : view === "courses" && !openJob ? "max-w-4xl" : "max-w-2xl"} flex-1 flex-col gap-4 overflow-y-auto px-4 pb-10`}>
 				<div className="flex items-center gap-2 pt-4 text-muted-foreground">
 					<SparklesIcon className="size-4" />
-					<h1 className="text-xs uppercase tracking-widest">Create — turn a PDF into study material</h1>
+					<h1 className="text-xs uppercase tracking-widest">Library — your PDFs and the study material made from them</h1>
 				</div>
 				{error && (
 					<p className="whitespace-pre-line rounded-md border border-red-500/40 p-3 text-sm text-red-400" role="alert">

@@ -1,20 +1,37 @@
-import { StudyInputError, updateCourseSubdecks } from "@/src/server";
+import { StudyInputError, coursePage, hasCourseSettings, updateCourseSettings, updateCourseSubdecks } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
+const fail = (err: unknown) => {
+	if (err instanceof StudyInputError) return Response.json({ error: err.message }, { status: err.status });
+	throw err;
+};
+
+/** GET /api/study/courses/[id] — everything the course page shows (settings, today's tasks, subdecks, weak spots, lessons, jobs). */
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+	const { id } = await params;
+	try {
+		return Response.json(coursePage(id));
+	} catch (err) {
+		return fail(err);
+	}
+}
+
 /**
- * PATCH /api/study/courses/[id] { inactiveTopics?: string[]; addSubdeck?: string } — switch the course's subdecks on or off
- * (`inactiveTopics` lists the ones that are OFF; every other subdeck is on) and/or create a subdeck ahead of its first card.
- * Returns { subdecks }: the course's subdecks as they stand now.
+ * PATCH /api/study/courses/[id] — change the course. The body may carry:
+ *  - the course's own settings { name?, deadline?: string | null, bufferDays?, newPerDay?: number | null, color?: string | null },
+ *  - and/or subdeck changes { inactiveTopics?: string[]; addSubdeck?: string } (`inactiveTopics` lists the ones that are OFF;
+ *    every other subdeck is on; `addSubdeck` creates a subdeck ahead of its first card).
+ * Returns { subdecks } as they stand now (and { course } when settings were given).
  */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
 	const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
 	if (!body || typeof body !== "object") return Response.json({ error: "A JSON body is required" }, { status: 400 });
 	try {
-		return Response.json({ subdecks: updateCourseSubdecks(id, body) });
+		const course = hasCourseSettings(body) ? updateCourseSettings(id, body) : undefined;
+		return Response.json({ subdecks: updateCourseSubdecks(id, body), ...(course ? { course } : {}) });
 	} catch (err) {
-		if (err instanceof StudyInputError) return Response.json({ error: err.message }, { status: err.status });
-		throw err;
+		return fail(err);
 	}
 }

@@ -18,9 +18,9 @@ export const dynamic = "force-dynamic";
 export default async function NewSessionPage({
 	searchParams,
 }: {
-	searchParams: Promise<{ mode?: string; course?: string; cards?: string }>;
+	searchParams: Promise<{ mode?: string; course?: string; cards?: string; subdeck?: string }>;
 }) {
-	const { mode, course, cards } = await searchParams;
+	const { mode, course, cards, subdeck } = await searchParams;
 	const teach = mode !== "practice";
 	// A lesson for a course, optionally from flashcards (Learnbox 2.0, Slice 9): the link names
 	// ids only; the course list (with each course's subdecks) and the cards' text are read here, from the ledgers. A stale or
@@ -36,6 +36,8 @@ export default async function NewSessionPage({
 			initialCards = [];
 		}
 	}
+	// The course page's "Lesson" button names a subdeck of the course; a name the course does not have opens the draft without one.
+	const initialSubdeck = (courses.find((c) => c.id === initialCourseId)?.subdecks ?? []).find((s) => s === subdeck) ?? "";
 	return (
 		<NewSession
 			initialConfigured={slotsConfigured(readSettingsRecord()?.models)}
@@ -44,6 +46,7 @@ export default async function NewSessionPage({
 			initialCourseId={initialCourseId}
 			initialCards={initialCards}
 			initialText={initialCards.length > 0 ? suggestedFirstMessage(initialCards.length) : ""}
+			initialSubdeck={initialSubdeck}
 		/>
 	);
 }

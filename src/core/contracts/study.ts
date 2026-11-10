@@ -42,6 +42,8 @@ export interface StudyCourse {
 	/** Subdecks created ahead of their first card (a lesson started for something new). The list a learner sees is these plus
 	 *  every topic a card of the course carries. Not sent to a phone either. */
 	subdecks?: string[];
+	/** The course's colour on the Mac's screens (core/course-color.ts); absent = the palette colour of its place in the list. Not sent to a phone. */
+	color?: string;
 	createdAt: string;
 }
 
@@ -143,6 +145,10 @@ export interface StudyCourseSummary {
 	newQuota: number;
 	/** The course's subdecks with their card counts, switched off ones included (the Mac engine always sends it). */
 	subdecks?: StudySubdeck[];
+	/** Of `total`, the cards never answered (the Mac engine always sends it): `total - unseen` are learned. */
+	unseen?: number;
+	/** The course's colour (core/course-color.ts; the Mac engine always sends it). */
+	color?: string;
 }
 
 /** The card on screen: both sides pre-rendered (script-free HTML, media inlined as data: URIs). */

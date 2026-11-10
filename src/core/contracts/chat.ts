@@ -48,6 +48,9 @@ export interface ChatRecord {
 	madeCardIds?: string[];
 	/** The session's plan tree (vision §2) — written by plan tools via saveTree. */
 	tree?: PlanTree;
+	/** When the learner marked the lesson as done (Learnbox 2.0, 2026-11): it leaves the Today plan. Absent = not marked.
+	 *  A lesson has no "finished" of its own — the plan tree carries structure only — so this is the learner's own tick. */
+	doneAt?: string;
 	/** Append-only usage log (observability, 2026-09): one entry per model
 	 * turn. DELIBERATELY a parallel log, not per-message metadata — the client
 	 * re-POSTs its message list every turn and its copies never carry
@@ -278,6 +281,11 @@ export interface ChatSummary {
 	courseId?: string;
 	cardIds?: string[];
 	madeCardIds?: string[];
+	/** The learner's "done" tick (record field, see ChatRecord). */
+	doneAt?: string;
+	/** How far the lesson's plan is: steps reached (the current one and those left behind) of all steps. Absent while the
+	 *  lesson has no plan yet (it is still probing or planning). Derived from the plan tree and the transcript. */
+	plan?: { reached: number; total: number };
 	messageCount: number;
 	/** The session's current phase, derived from the stored plan tree. */
 	phase: Phase3;

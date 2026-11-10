@@ -144,7 +144,7 @@ const LESSONS_SHOWN = 5;
  * first. Pick some (at most LESSON_CARDS_MAX) and start a lesson on them — the draft opens with
  * the course, the cards and a suggested first message; nothing is created before it is sent.
  */
-function WeakSpots({ course, cards, lessons }: { course: StudyCourseSummary; cards: StudyLinkCard[]; lessons: ChatListItem[] }) {
+export function WeakSpots({ course, cards, lessons }: { course: Pick<StudyCourseSummary, "id">; cards: StudyLinkCard[]; lessons: ReadonlyArray<{ cardIds?: string[] }> }) {
 	const [open, setOpen] = useState(false);
 	const [picked, setPicked] = useState<string[]>([]);
 	if (cards.length === 0) return null;

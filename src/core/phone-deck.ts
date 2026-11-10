@@ -45,9 +45,9 @@ export function readCourseIds(param: string | null): string[] | undefined | null
 /** The subdeck name of a card: its topic, or the empty name for a card that has none. */
 export const topicNameOf = (card: Pick<StudyCard, "topic">): string => card.topic ?? "";
 
-/** A course as the phone gets it: without the Mac-only subdeck switches, which would otherwise hide cards on the phone. */
+/** A course as the phone gets it: without the Mac-only subdeck switches, which would otherwise hide cards on the phone, and without the Mac's colour. */
 export function forPhone(course: StudyCourse): StudyCourse {
-	const { inactiveTopics: _off, subdecks: _declared, ...rest } = course;
+	const { inactiveTopics: _off, subdecks: _declared, color: _color, ...rest } = course;
 	return rest;
 }
 

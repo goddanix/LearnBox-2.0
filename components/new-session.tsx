@@ -268,6 +268,7 @@ export function NewSession({
 	initialCourseId = "",
 	initialCards = [],
 	initialText = "",
+	initialSubdeck = "",
 }: {
 	initialConfigured: boolean;
 	mode?: "teach" | "practice";
@@ -278,6 +279,8 @@ export function NewSession({
 	initialCourseId?: string;
 	initialCards?: readonly StudyLinkCard[];
 	initialText?: string;
+	/** The lesson's subdeck when the link names one of the course's subdecks (the course page's "Lesson" button). */
+	initialSubdeck?: string;
 }) {
 	const router = useRouter();
 	const [text, setText] = useState(initialText);
@@ -316,9 +319,9 @@ export function NewSession({
 	const [cards, setCards] = useState<readonly StudyLinkCard[]>(initialCards);
 	const studyRef = useRef<StudyLessonStart>({ courseId: initialCourseId, cardIds: initialCards.map((c) => c.id) });
 	// The subdeck of the lesson (2026-11): "" none, NEW_SUBDECK a new one named `subdeckName`, else an existing one of the course.
-	const [subdeckChoice, setSubdeckChoice] = useState("");
+	const [subdeckChoice, setSubdeckChoice] = useState(initialSubdeck);
 	const [subdeckName, setSubdeckName] = useState("");
-	const subdeckRef = useRef({ choice: "", name: "" });
+	const subdeckRef = useRef({ choice: initialSubdeck, name: "" });
 	const applySubdeck = (choice: string, name: string) => {
 		subdeckRef.current = { choice, name };
 		setSubdeckChoice(choice);

@@ -1,0 +1,378 @@
+/**
+ * The Today page and the course page (Learnbox 2.0, 2026-11): the course cards with colour, progress and tasks, the task
+ * links, "Mark as done", the empty state, and on the course page the settings that save, the colour swatches, the
+ * subdecks with their lesson buttons, the lessons and the weak spots. A live linkedom page with the server's answers faked.
+ * The graph field is switched off (`rendering={false}`): the canvas needs a real browser.
+ */
+import { dom } from "./helpers/linkedom-page.ts";
+import React, { act } from "react";
+(globalThis as Record<string, unknown>).React = React;
+
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { createRoot, type Root } from "react-dom/client";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { CourseView } from "../components/course/course-view.tsx";
+import { SidebarNav, type SidebarCourse } from "../components/sidebar.tsx";
+import { NewCourseForm } from "../components/study/new-course-form.tsx";
+import { TodayView } from "../components/today/today-view.tsx";
+import { daysLabel, examLabel } from "../components/today/course-style.ts";
+import type { CoursePageData, TodayCourse, TodayPlan } from "../src/core/index.ts";
+
+const originalFetch = globalThis.fetch;
+let root: Root | undefined;
+let host: HTMLDivElement | undefined;
+
+afterEach(async () => {
+	globalThis.fetch = originalFetch;
+	if (root) await act(async () => root!.unmount());
+	host?.remove();
+	root = host = undefined;
+});
+
+const $ = (testid: string, within: ParentNode = document) => within.querySelector(`[data-testid="${testid}"]`) as HTMLElement | null;
+const $$ = (testid: string, within: ParentNode = document) => [...within.querySelectorAll(`[data-testid="${testid}"]`)] as HTMLElement[];
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+const click = async (el: HTMLElement) => { await act(async () => { el.click(); }); await settle(); };
+/** Sets a field the way a person would, so React sees the change (the prototype's setter, not the instance's: React tracks the instance's value). */
+async function type(el: Element | null, value: string) {
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+		el!.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+		el!.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+	});
+	await settle();
+}
+/** Submits a form (linkedom does not turn a click on a submit button into a submit). */
+async function submit(form: Element | null) {
+	await act(async () => {
+		form!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+	});
+	await settle();
+}
+
+async function mount(node: React.ReactNode) {
+	const router = { push: () => {}, replace: () => {}, back: () => {}, forward: () => {}, refresh: () => {}, prefetch: () => {} };
+	host = document.createElement("div");
+	document.body.append(host);
+	root = createRoot(host);
+	await act(async () => root!.render(<AppRouterContext.Provider value={router as never}>{node}</AppRouterContext.Provider>));
+	await settle();
+}
+
+const course = (over: Partial<TodayCourse> = {}): TodayCourse => ({
+	id: "anat",
+	name: "Anatomy",
+	color: "orange",
+	deadline: "2026-11-12",
+	daysLeft: 2,
+	total: 612,
+	learned: 306,
+	tasks: [{ kind: "cards", due: 40, fresh: 12 }],
+	more: 0,
+	...over,
+});
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+describe("labels", () => {
+	it("says when the exam is", () => {
+		assert.equal(daysLabel(0), "today");
+		assert.equal(daysLabel(1), "tomorrow");
+		assert.equal(daysLabel(5), "in 5 days");
+		assert.match(examLabel("2026-11-12"), /Thu.*12.*Nov/);
+		assert.equal(examLabel("garbage"), "garbage");
+	});
+});
+
+describe("TodayView", () => {
+	function fakeToday(plan: TodayPlan) {
+		const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+		globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+			const url = String(input);
+			calls.push({ url, method: init?.method ?? "GET", ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+			if (url === "/api/today") return json(plan);
+			if (url.endsWith("/done")) return json({ done: true });
+			return json({ error: `unexpected ${url}` }, 404);
+		}) as typeof fetch;
+		return calls;
+	}
+
+	it("shows a coloured card per course with exam, progress and the cards task", async () => {
+		fakeToday({ courses: [course(), course({ id: "bio", name: "Biology", color: "aqua", deadline: undefined, daysLeft: null, total: 87, learned: 0 })] });
+		await mount(<TodayView rendering={false} />);
+		const cards = $$("today-course");
+		assert.equal(cards.length, 2);
+		assert.equal(cards[0]!.getAttribute("data-color"), "orange");
+		assert.equal(cards[1]!.getAttribute("data-color"), "aqua");
+		assert.match($("today-course-exam", cards[0]!)!.textContent!, /Exam .*12.* · in 2 days/);
+		assert.equal($("today-course-exam", cards[1]!)!.textContent, "No exam date");
+		assert.equal($("today-course-learned", cards[0]!)!.textContent, "306 of 612 learned");
+		assert.match($("today-course-bar", cards[0]!)!.getAttribute("style")!, /width:\s*50%/);
+		assert.match($("today-course-bar", cards[1]!)!.getAttribute("style")!, /width:\s*0%/);
+		const task = $("today-task", cards[0]!)!;
+		assert.equal(task.getAttribute("data-kind"), "cards");
+		assert.match(task.textContent!, /Study cards/);
+		assert.match(task.textContent!, /40 due · 12 new/);
+		assert.equal($("task-cards-start", task)!.getAttribute("href"), "/study?course=anat");
+		assert.equal($("today-course-head", cards[0]!)!.getAttribute("href"), "/course/anat");
+	});
+
+	it("says 'Done for today' when no card is due or new", async () => {
+		fakeToday({ courses: [course({ tasks: [{ kind: "cards", due: 0, fresh: 0 }] })] });
+		await mount(<TodayView rendering={false} />);
+		assert.match($("today-task")!.textContent!, /Done for today/);
+		assert.equal($("task-cards-start")!.textContent, "Open");
+	});
+
+	it("lists lessons, weak spots and drafts with links to where they go", async () => {
+		fakeToday({
+			courses: [
+				course({
+					tasks: [
+						{ kind: "cards", due: 1, fresh: 0 },
+						{ kind: "lesson", chatId: "c1", title: "Brachial plexus", plan: { reached: 2, total: 5 }, waiting: false },
+						{ kind: "lesson", chatId: "c2", title: "Hip joint", waiting: true },
+						{ kind: "weak", count: 7, cardIds: ["w1", "w2"] },
+						{ kind: "drafts", jobId: "j1", name: "Lecture 4.pdf", count: 12 },
+					],
+					more: 2,
+				}),
+			],
+		});
+		await mount(<TodayView rendering={false} />);
+		const rows = $$("today-task");
+		assert.deepEqual(rows.map((r) => r.getAttribute("data-kind")), ["cards", "lesson", "lesson", "weak", "drafts"]);
+		assert.match(rows[1]!.textContent!, /Continue lesson/);
+		assert.match(rows[1]!.textContent!, /Brachial plexus · step 2 of 5/);
+		assert.match(rows[2]!.textContent!, /Hip joint · a question is waiting/);
+		assert.equal($("task-lesson-continue", rows[1]!)!.getAttribute("href"), "/chat/c1");
+		assert.match(rows[3]!.textContent!, /7 cards you keep missing/);
+		assert.equal($("task-weak-start", rows[3]!)!.getAttribute("href"), "/chat/new?course=anat&cards=w1,w2");
+		assert.match(rows[4]!.textContent!, /Lecture 4\.pdf · 12 cards waiting/);
+		assert.equal($("task-drafts-review", rows[4]!)!.getAttribute("href"), "/create?job=j1");
+		assert.match($("today-course-more")!.textContent!, /\+2 more on the course page/);
+	});
+
+	it("marks a lesson as done and reads the plan again", async () => {
+		const calls = fakeToday({ courses: [course({ tasks: [{ kind: "cards", due: 1, fresh: 0 }, { kind: "lesson", chatId: "c1", title: "Hip", waiting: false }] })] });
+		await mount(<TodayView rendering={false} />);
+		await click($("task-lesson-done")!);
+		const put = calls.find((c) => c.method === "PUT");
+		assert.equal(put?.url, "/api/chats/c1/done");
+		assert.deepEqual(put?.body, { done: true });
+		assert.equal(calls.filter((c) => c.url === "/api/today").length, 2, "the plan is read again");
+	});
+
+	it("shows the empty state with a way to add the first course", async () => {
+		fakeToday({ courses: [] });
+		await mount(<TodayView rendering={false} />);
+		assert.ok($("today-empty"));
+		assert.ok($("new-course-name"));
+	});
+
+	it("shows the graph field next to the plan, with a link to the full graph", async () => {
+		fakeToday({ courses: [course()] });
+		await mount(<TodayView rendering={false} />);
+		assert.ok($("today-graph"));
+		assert.equal($("today-open-graph")!.getAttribute("href"), "/graph");
+		assert.match($("today-graph")!.textContent!, /switched off/);
+	});
+
+	it("shows the server's message when the plan cannot be read", async () => {
+		globalThis.fetch = (async () => json({ error: "disk on fire" }, 500)) as typeof fetch;
+		await mount(<TodayView rendering={false} />);
+		assert.match(document.body.textContent!, /disk on fire/);
+	});
+});
+
+describe("CourseView", () => {
+	const page = (over: Partial<CoursePageData> = {}): CoursePageData => ({
+		course: { id: "anat", name: "Anatomy", deadline: "2026-11-12", bufferDays: 0, color: "orange" },
+		today: course(),
+		newQuota: 12,
+		subdecks: [
+			{ name: "Bones", total: 10, unseen: 2, active: true },
+			{ name: "1 Upper limb", total: 20, unseen: 20, active: false },
+		],
+		weak: [{ id: "w1", front: "Brachial plexus roots", back: "C5-T1", lapses: 4 }],
+		lessons: [
+			{ id: "c1", title: "Brachial plexus", updatedAt: new Date().toISOString(), open: true, done: false, waiting: false, plan: { reached: 1, total: 4 } },
+			{ id: "c2", title: "Hip joint", updatedAt: new Date().toISOString(), open: false, done: true, waiting: false },
+		],
+		jobs: [
+			{ id: "j1", kind: "cards", name: "Lecture 4.pdf", state: "done", running: false, createdAt: "2026-11-01T10:00:00.000Z", nPages: 10, total: 10, counts: { pending: 0, running: 0, done: 10, error: 0 }, drafts: 12, adopted: 2, courseId: "anat" },
+		],
+		...over,
+	});
+
+	function fakeCourse(initial: CoursePageData) {
+		let data = initial;
+		const patches: Array<Record<string, unknown>> = [];
+		const dones: Array<{ url: string; done: boolean }> = [];
+		let failWith: string | null = null;
+		globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "/api/study/courses/anat" && init?.method === "PATCH") {
+				if (failWith) return json({ error: failWith }, 400);
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				patches.push(body);
+				if (typeof body.name === "string") data = { ...data, course: { ...data.course, name: body.name } };
+				if (typeof body.color === "string") data = { ...data, course: { ...data.course, color: body.color as never } };
+				if ("deadline" in body) {
+					const { deadline: _d, ...rest } = data.course;
+					data = { ...data, course: { ...rest, ...(body.deadline ? { deadline: String(body.deadline) } : {}) } };
+				}
+				return json({ subdecks: data.subdecks });
+			}
+			if (url === "/api/study/courses/anat") return json(data);
+			if (url === "/api/create/courses") return json({ courses: [] });
+			if (url.endsWith("/done")) {
+				dones.push({ url, done: JSON.parse(String(init?.body)).done });
+				return json({ done: true });
+			}
+			return json({ error: `unexpected ${url}` }, 404);
+		}) as typeof fetch;
+		return { patches, dones, fail: (m: string | null) => (failWith = m) };
+	}
+
+	it("shows the head with name, exam, progress and the buttons to learn", async () => {
+		fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		assert.equal($("course-name")!.textContent, "Anatomy");
+		assert.equal($("course-head")!.getAttribute("data-color"), "orange");
+		assert.equal(($("course-deadline") as HTMLInputElement).value, "2026-11-12");
+		assert.equal($("course-learned")!.textContent, "306 of 612 learned");
+		assert.equal(($("course-new-per-day") as HTMLInputElement).getAttribute("placeholder"), "auto (12)");
+		assert.equal($("course-study")!.getAttribute("href"), "/study?course=anat");
+		assert.match($("course-study")!.textContent!, /52 today/);
+		assert.equal($("course-new-lesson")!.getAttribute("href"), "/chat/new?course=anat");
+		assert.equal($("course-practice")!.getAttribute("href"), "/chat/new?mode=practice");
+		assert.equal($("course-add-pdf")!.getAttribute("href"), "/create");
+	});
+
+	it("saves a new exam date and a colour", async () => {
+		const server = fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		await type($("course-deadline"), "2026-12-01");
+		assert.deepEqual(server.patches.at(-1), { deadline: "2026-12-01" });
+		await click($("course-color-violet")!);
+		assert.deepEqual(server.patches.at(-1), { color: "violet" });
+		assert.equal($("course-head")!.getAttribute("data-color"), "violet");
+		assert.equal($("course-color-violet")!.getAttribute("aria-checked"), "true");
+	});
+
+	it("shows the server's message when a setting is refused", async () => {
+		const server = fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		server.fail("Unknown colour");
+		await click($("course-color-red")!);
+		assert.equal($("course-settings-error")!.textContent, "Unknown colour");
+	});
+
+	it("lists the subdecks with a lesson link each and a field for a new one", async () => {
+		const server = fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		const rows = $$("subdeck-row");
+		assert.equal(rows.length, 2);
+		assert.equal($("subdeck-lesson", rows[0]!)!.getAttribute("href"), "/chat/new?course=anat&subdeck=Bones");
+		assert.equal($("subdeck-lesson", rows[1]!)!.getAttribute("href"), "/chat/new?course=anat&subdeck=1%20Upper%20limb");
+		await type($("subdeck-new-name"), "Hip");
+		await submit($("subdeck-new"));
+		assert.deepEqual(server.patches.at(-1), { addSubdeck: "Hip" });
+	});
+
+	it("lists the material, the lessons and the weak spots", async () => {
+		fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		const job = $("course-job")!;
+		assert.equal(job.getAttribute("href"), "/create?job=j1");
+		assert.match(job.textContent!, /Flashcards · 10 of 10 pages · 12 drafts · 2 in your cards · 10 waiting/);
+		const lessons = $$("course-lesson");
+		assert.deepEqual(lessons.map((l) => [l.getAttribute("data-open"), l.getAttribute("data-done")]), [["true", "false"], ["false", "true"]]);
+		assert.match(lessons[0]!.textContent!, /Step 1 of 4/);
+		assert.match(lessons[1]!.textContent!, /Done/);
+		assert.equal($("course-lesson-done", lessons[0]!)!.textContent, "Mark as done");
+		assert.equal($("course-lesson-done", lessons[1]!)!.textContent, "Reopen");
+		assert.match($("course-weak")!.textContent!, /Weak spots · 1/);
+	});
+
+	it("ticks a lesson off and takes the tick back", async () => {
+		const server = fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		await click($$("course-lesson-done")[0]!);
+		assert.deepEqual(server.dones.at(-1), { url: "/api/chats/c1/done", done: true });
+		await click($$("course-lesson-done")[1]!);
+		assert.deepEqual(server.dones.at(-1), { url: "/api/chats/c2/done", done: false });
+	});
+
+	it("says so when the course does not exist", async () => {
+		globalThis.fetch = (async () => json({ error: "Unknown course" }, 404)) as typeof fetch;
+		await mount(<CourseView courseId="nope" />);
+		assert.equal($("course-error")!.textContent, "Unknown course");
+	});
+});
+
+describe("SidebarNav", () => {
+	const courses: SidebarCourse[] = [
+		{ id: "anat", name: "Anatomy", color: "orange", daysLeft: 2 },
+		{ id: "bio", name: "Biology", color: "aqua", daysLeft: null },
+	];
+	const nav = (pathname: string, adding = false, onCreated: (c: { id: string }) => void = () => {}) =>
+		mount(<SidebarNav courses={courses} pathname={pathname} adding={adding} onToggleAdd={() => {}} onCreated={onCreated} />);
+
+	it("has Today, the courses, the graph and the library — and none of the four old doors", async () => {
+		await nav("/");
+		assert.deepEqual([$("nav-today"), $("nav-graph"), $("nav-library")].map((a) => a!.getAttribute("href")), ["/", "/graph", "/create"]);
+		for (const gone of ["new-session", "new-session-practice", "open-study", "open-create"]) assert.equal($(gone), null, gone);
+		assert.equal($("nav-library")!.textContent, "Library");
+	});
+
+	it("shows each course with its colour dot and the days to its exam", async () => {
+		await nav("/");
+		const rows = $$("nav-course");
+		assert.deepEqual(rows.map((r) => r.getAttribute("href")), ["/course/anat", "/course/bio"]);
+		assert.deepEqual(rows.map((r) => r.getAttribute("data-color")), ["orange", "aqua"]);
+		assert.equal($("nav-course-days", rows[0]!)!.textContent, "2d");
+		assert.equal($("nav-course-days", rows[1]!), null, "a course without an exam shows no days");
+		assert.match(rows[0]!.innerHTML, /bg-orange-400/);
+		assert.match(rows[1]!.innerHTML, /bg-cyan-400/);
+	});
+
+	it("marks the page that is open", async () => {
+		await nav("/course/bio");
+		assert.equal($$("nav-course")[1]!.getAttribute("aria-current"), "page");
+		assert.equal($$("nav-course")[0]!.getAttribute("aria-current"), null);
+		assert.equal($("nav-today")!.getAttribute("aria-current"), null);
+	});
+
+	it("opens the new-course form on '+ Course' and hands the made course on", async () => {
+		const made: string[] = [];
+		globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+			assert.equal(String(input), "/api/study/courses");
+			assert.deepEqual(JSON.parse(String(init?.body)), { name: "Cardiology" });
+			return json({ course: { id: "cardiology", name: "Cardiology", bufferDays: 5, createdAt: "2026-11-10T00:00:00.000Z" } });
+		}) as typeof fetch;
+		await nav("/", true, (c) => made.push(c.id));
+		await type($("new-course-name"), "Cardiology");
+		await submit($("new-course-form"));
+		assert.deepEqual(made, ["cardiology"]);
+	});
+});
+
+describe("NewCourseForm", () => {
+	it("shows the server's message when the course cannot be made", async () => {
+		globalThis.fetch = (async () => json({ error: 'A course called "Anatomy" already exists' }, 400)) as typeof fetch;
+		await mount(<NewCourseForm onCreated={() => assert.fail("no course was made")} />);
+		await type($("new-course-name"), "Anatomy");
+		await submit($("new-course-form"));
+		assert.match($("new-course-error")!.textContent!, /already exists/);
+	});
+
+	it("does nothing for an empty name", async () => {
+		globalThis.fetch = (async () => assert.fail("nothing is sent")) as unknown as typeof fetch;
+		await mount(<NewCourseForm onCreated={() => assert.fail("no course was made")} />);
+		await submit($("new-course-form"));
+		assert.equal($("new-course-add")!.hasAttribute("disabled"), true);
+	});
+});

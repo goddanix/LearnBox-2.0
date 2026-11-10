@@ -13,7 +13,7 @@ import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, PlanTree, TurnUsage } from "../core/contracts.ts";
-import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
+import { CURRENT_CHAT_VERSION, planProgressLh } from "../core/contracts.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
@@ -112,6 +112,8 @@ function listChats(): ChatSummary[] {
 						// NOT record-derived — the API route merges it (ChatListItem).
 						phase: phaseAt3Lh(messages),
 						pendingQuestion: danglingQuestionOf(messages) !== null,
+						// How far the lesson's plan is (the Today plan lists lessons that are not through, 2026-11).
+						...(tree && tree.nodes.length > 0 ? { plan: planProgressLh(tree, messages) } : {}),
 					};
 				} catch (err) {
 					console.error(`[chat ${summary.id}] summary projection failed:`, err);
@@ -199,6 +201,18 @@ function setChatCourse(id: string, courseId: string | null): ChatRecord {
 	return record;
 }
 
+/** The learner's "done" tick on a lesson (2026-11): set or taken back. Like a rename it is not conversation
+ *  activity (updatedAt stays put); chats-changed announces the list shape. */
+function setChatDone(id: string, done: boolean, now: Date = new Date()): ChatRecord {
+	const record = getChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	if (done) record.doneAt = record.doneAt ?? now.toISOString();
+	else delete record.doneAt;
+	writeChat(record);
+	emit("chats-changed", {});
+	return record;
+}
+
 /** Remember flashcards made from a lesson (Slice 9c): the ids join `madeCardIds`, once each. Not
  *  conversation activity (updatedAt stays put); chats-changed announces the list shape. */
 function linkCards(id: string, cardIds: readonly string[]): ChatRecord | null {
@@ -245,6 +259,7 @@ export const chatStore: ChatStore = {
 	saveSettings,
 	renameChat,
 	setChatCourse,
+	setChatDone,
 	linkCards,
 	deleteChat,
 	appendTurnUsage,

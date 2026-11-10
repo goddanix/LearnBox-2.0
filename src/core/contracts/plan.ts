@@ -147,3 +147,12 @@ export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessag
 	const visited = new Set(runs.slice(0, -1));
 	return { current, visited };
 }
+
+/** How far a lesson is in its plan (Learnbox 2.0, 2026-11): the steps reached — the current one and those left behind —
+ *  of all steps of the tree. Position only: a step counts once the teacher asked about it, whatever the answer was. */
+export function planProgressLh(tree: PlanTree, messages: readonly LhMessage[]): { reached: number; total: number } {
+	const statuses = derivePlanStatusesLh(tree, messages);
+	const reached = new Set(statuses.visited);
+	if (statuses.current !== null) reached.add(statuses.current);
+	return { reached: reached.size, total: tree.nodes.length };
+}

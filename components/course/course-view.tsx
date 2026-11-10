@@ -1,0 +1,386 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { BookOpenIcon, CheckIcon, DumbbellIcon, FileUpIcon, GraduationCapIcon, LayersIcon, PencilIcon, SparklesIcon } from "lucide-react";
+import { CourseAudio } from "@/components/create/course-audio";
+import { CourseNotes } from "@/components/create/course-notes";
+import { SidebarToggle, timeAgo } from "@/components/sidebar";
+import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
+import { patchJson, studyApi as api } from "@/components/study/api";
+import { SubdeckList } from "@/components/study/subdeck-list";
+import { WeakSpots } from "@/components/study/study-view";
+import { COURSE_STYLE, TASK_TONE, daysLabel } from "@/components/today/course-style";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import { COURSE_COLORS } from "@/src/core";
+import type { CourseColor, CourseLesson, CoursePageData, CreateCourse, CreateJobSummary } from "@/src/core";
+
+/**
+ * The page of one course (Learnbox 2.0, 2026-11): everything that belongs to it in one place — a coloured head with the
+ * course's settings (name, exam date, buffer, new cards a day, colour), the buttons to learn, the subdecks, the material,
+ * the lessons, the weak spots, and the notes and audio summary. The Today plan links here from every course card.
+ */
+
+const KIND_LABEL: Record<CreateJobSummary["kind"], string> = { mcq: "Multiple-choice test", cards: "Flashcards", lesson: "Lesson cards" };
+
+export function CourseView({ courseId }: { courseId: string }) {
+	const [page, setPage] = useState<CoursePageData | null>(null);
+	const [createCourse, setCreateCourse] = useState<CreateCourse | null>(null);
+	const [error, setError] = useState<string | null>(null);
+
+	const load = useCallback(async () => {
+		try {
+			setPage(await api<CoursePageData>(`/api/study/courses/${encodeURIComponent(courseId)}`));
+			setError(null);
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		}
+		// The notes and the audio summary read the course in the Create shape; without it they are just left out.
+		try {
+			const out = await api<{ courses: CreateCourse[] }>("/api/create/courses");
+			setCreateCourse(out.courses.find((c) => c.id === courseId) ?? null);
+		} catch {
+			setCreateCourse(null);
+		}
+	}, [courseId]);
+
+	useEffect(() => {
+		void load();
+		const onChanged = () => void load();
+		window.addEventListener(STUDY_CHANGED, onChanged);
+		return () => window.removeEventListener(STUDY_CHANGED, onChanged);
+	}, [load]);
+
+	return (
+		<div className="flex h-dvh flex-col" data-testid="course-view">
+			<header className="flex items-center gap-2 px-3 py-2">
+				<SidebarToggle />
+			</header>
+			<main className="min-h-0 flex-1 overflow-y-auto">
+				<div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pb-10">
+					{error && (
+						<p className="rounded-md border border-red-500/40 p-3 text-sm text-red-400" role="alert" data-testid="course-error">
+							{error}
+						</p>
+					)}
+					{!page && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
+					{page && (
+						<>
+							<Head page={page} onChanged={() => void load()} />
+							<Actions page={page} />
+							<section className="overflow-hidden rounded-xl border bg-card" aria-label="Subdecks" data-testid="course-subdecks">
+								<SubdeckList courseId={page.course.id} subdecks={page.subdecks} onChanged={() => void load()} defaultOpen withLessons />
+							</section>
+							<Material jobs={page.jobs} />
+							<Lessons lessons={page.lessons} onChanged={() => void load()} />
+							<section className="overflow-hidden rounded-xl border bg-card" aria-label="Weak spots" data-testid="course-weak">
+								{page.weak.length > 0 ? (
+									<WeakSpots course={page.course} cards={page.weak} lessons={page.lessons} />
+								) : (
+									<p className="px-4 py-2 text-xs text-muted-foreground">No weak spots — cards you keep getting wrong show up here.</p>
+								)}
+							</section>
+							{createCourse && (
+								<div className="flex flex-col gap-4">
+									<CourseNotes course={createCourse} />
+									<CourseAudio course={createCourse} />
+								</div>
+							)}
+						</>
+					)}
+				</div>
+			</main>
+		</div>
+	);
+}
+
+// ─── head: name, exam, progress, settings ──────────────────────────────────
+
+/** A setting that saves when the field is left (or Enter is pressed): the draft is local, a refused value shows the server's message. */
+function useSetting(courseId: string, onChanged: () => void) {
+	const [error, setError] = useState<string | null>(null);
+	const save = useCallback(
+		async (patch: Record<string, unknown>) => {
+			try {
+				await api(`/api/study/courses/${encodeURIComponent(courseId)}`, patchJson(patch));
+				setError(null);
+				window.dispatchEvent(new Event(STUDY_CHANGED));
+				onChanged();
+				return true;
+			} catch (e) {
+				setError(e instanceof Error ? e.message : String(e));
+				return false;
+			}
+		},
+		[courseId, onChanged],
+	);
+	return { save, error };
+}
+
+function Head({ page, onChanged }: { page: CoursePageData; onChanged: () => void }) {
+	const { course, today } = page;
+	const style = COURSE_STYLE[course.color];
+	const { save, error } = useSetting(course.id, onChanged);
+	const [renaming, setRenaming] = useState(false);
+	const [name, setName] = useState(course.name);
+	const pct = today.total > 0 ? Math.round((today.learned / today.total) * 100) : 0;
+
+	async function rename() {
+		const clean = name.trim();
+		if (!clean || clean === course.name) {
+			setName(course.name);
+			setRenaming(false);
+			return;
+		}
+		if (await save({ name: clean })) setRenaming(false);
+	}
+
+	return (
+		<section className="overflow-hidden rounded-xl border bg-card" data-testid="course-head" data-color={course.color}>
+			<div className={cn("flex flex-col gap-3 border-b px-4 py-4", style.head)}>
+				<div className="flex items-center gap-2">
+					{renaming ? (
+						<form
+							className="flex min-w-0 flex-1 items-center gap-2"
+							onSubmit={(e) => {
+								e.preventDefault();
+								void rename();
+							}}
+						>
+							<Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} aria-label="Course name" autoFocus data-testid="course-name-input" onBlur={() => void rename()} />
+						</form>
+					) : (
+						<>
+							<h1 className="min-w-0 flex-1 truncate text-xl font-medium" data-testid="course-name">
+								{course.name}
+							</h1>
+							<button
+								type="button"
+								aria-label="Rename the course"
+								data-testid="course-rename"
+								onClick={() => {
+									setName(course.name);
+									setRenaming(true);
+								}}
+								className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<PencilIcon className="size-4" />
+							</button>
+						</>
+					)}
+				</div>
+				<div className="flex flex-wrap items-end gap-x-5 gap-y-3 text-xs text-muted-foreground">
+					<label className="flex flex-col gap-1">
+						Exam date
+						<span className="flex items-center gap-2">
+							<Input
+								type="date"
+								value={course.deadline ?? ""}
+								onChange={(e) => void save({ deadline: e.target.value || null })}
+								className="h-8 w-40 text-sm"
+								data-testid="course-deadline"
+							/>
+							{course.deadline && today.daysLeft !== null && <span className={style.text}>{daysLabel(today.daysLeft)}</span>}
+						</span>
+					</label>
+					<NumberSetting label="Buffer days" value={course.bufferDays} min={0} max={60} testid="course-buffer" hint="Days before the exam to keep free of new cards" onSave={(v) => save({ bufferDays: v ?? 0 })} />
+					<NumberSetting
+						label="New cards a day"
+						value={course.newPerDay}
+						min={1}
+						max={500}
+						placeholder={`auto (${page.newQuota})`}
+						testid="course-new-per-day"
+						hint="Empty = spread the new cards evenly up to the exam"
+						onSave={(v) => save({ newPerDay: v ?? null })}
+					/>
+				</div>
+				<div className="flex items-center gap-2" role="radiogroup" aria-label="Course colour" data-testid="course-colors">
+					{COURSE_COLORS.map((c) => (
+						<button
+							key={c}
+							type="button"
+							role="radio"
+							aria-checked={course.color === c}
+							aria-label={c}
+							title={c}
+							data-testid={`course-color-${c}`}
+							onClick={() => void save({ color: c })}
+							className={cn("size-5 rounded-full ring-offset-2 ring-offset-card transition", COURSE_STYLE[c].dot, course.color === c ? cn("ring-2", COURSE_STYLE[c].ring) : "opacity-70 hover:opacity-100")}
+						/>
+					))}
+				</div>
+				{error && (
+					<p className="text-xs text-red-400" role="alert" data-testid="course-settings-error">
+						{error}
+					</p>
+				)}
+			</div>
+			<div className="flex items-center gap-3 px-4 py-2.5 text-xs text-muted-foreground">
+				<div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={today.total} aria-valuenow={today.learned} aria-label="Cards learned">
+					<div className={cn("h-full", style.bar)} style={{ width: `${pct}%` }} />
+				</div>
+				<span className="tabular-nums" data-testid="course-learned">
+					{today.learned} of {today.total} learned
+				</span>
+			</div>
+		</section>
+	);
+}
+
+/** A whole-number field that saves when it is left; empty is "none" (`onSave(undefined)`). */
+function NumberSetting({
+	label,
+	value,
+	min,
+	max,
+	placeholder,
+	hint,
+	testid,
+	onSave,
+}: {
+	label: string;
+	value: number | undefined;
+	min: number;
+	max: number;
+	placeholder?: string;
+	hint: string;
+	testid: string;
+	onSave: (value: number | undefined) => Promise<boolean>;
+}) {
+	const [draft, setDraft] = useState(value === undefined ? "" : String(value));
+	useEffect(() => setDraft(value === undefined ? "" : String(value)), [value]);
+	const commit = async () => {
+		const trimmed = draft.trim();
+		const next = trimmed === "" ? undefined : Number(trimmed);
+		if (next === value) return;
+		if (next !== undefined && !Number.isFinite(next)) return setDraft(value === undefined ? "" : String(value));
+		if (!(await onSave(next))) setDraft(value === undefined ? "" : String(value));
+	};
+	return (
+		<label className="flex flex-col gap-1" title={hint}>
+			{label}
+			<Input
+				type="number"
+				inputMode="numeric"
+				min={min}
+				max={max}
+				value={draft}
+				placeholder={placeholder}
+				onChange={(e) => setDraft(e.target.value)}
+				onBlur={() => void commit()}
+				onKeyDown={(e) => {
+					if (e.key === "Enter") {
+						e.preventDefault();
+						void commit();
+					}
+				}}
+				className="h-8 w-32 text-sm"
+				data-testid={testid}
+			/>
+		</label>
+	);
+}
+
+// ─── the buttons ───────────────────────────────────────────────────────────
+
+const BUTTON = "flex items-center gap-2 rounded-lg border bg-card px-3.5 py-2 text-sm transition-colors hover:bg-accent";
+
+function Actions({ page }: { page: CoursePageData }) {
+	const id = encodeURIComponent(page.course.id);
+	const cards = page.today.tasks.find((t) => t.kind === "cards");
+	const left = cards && cards.kind === "cards" ? cards.due + cards.fresh : 0;
+	return (
+		<nav className="flex flex-wrap gap-2" aria-label="Learn" data-testid="course-actions">
+			<Link href={`/study?course=${id}`} data-testid="course-study" className={BUTTON}>
+				<span className={cn("flex size-6 items-center justify-center rounded-md", TASK_TONE.cards)}>
+					<LayersIcon className="size-3.5" />
+				</span>
+				Study cards
+				{left > 0 && <span className="tabular-nums text-xs text-muted-foreground">{left} today</span>}
+			</Link>
+			<Link href={`/chat/new?course=${id}`} data-testid="course-new-lesson" className={BUTTON}>
+				<span className={cn("flex size-6 items-center justify-center rounded-md", TASK_TONE.lesson)}>
+					<GraduationCapIcon className="size-3.5" />
+				</span>
+				New lesson
+			</Link>
+			<Link href="/chat/new?mode=practice" data-testid="course-practice" className={BUTTON}>
+				<span className={cn("flex size-6 items-center justify-center rounded-md", TASK_TONE.exam)}>
+					<DumbbellIcon className="size-3.5" />
+				</span>
+				Practice
+			</Link>
+			<Link href="/create" data-testid="course-add-pdf" className={BUTTON}>
+				<span className={cn("flex size-6 items-center justify-center rounded-md", TASK_TONE.material)}>
+					<FileUpIcon className="size-3.5" />
+				</span>
+				Add PDF
+			</Link>
+		</nav>
+	);
+}
+
+// ─── material and lessons ──────────────────────────────────────────────────
+
+function Material({ jobs }: { jobs: CreateJobSummary[] }) {
+	return (
+		<section className="flex flex-col gap-1.5" aria-label="Material" data-testid="course-material">
+			<h2 className="flex items-center gap-2 text-xs uppercase tracking-widest text-muted-foreground/70">
+				<SparklesIcon aria-hidden="true" className="size-3.5" /> Material
+			</h2>
+			{jobs.length === 0 && <p className="text-sm text-muted-foreground">No PDFs for this course yet. Add one, make flashcards from it and choose this course.</p>}
+			{jobs.map((j) => (
+				<Link key={j.id} href={`/create?job=${encodeURIComponent(j.id)}`} data-testid="course-job" className="flex flex-col gap-0.5 rounded-lg border bg-card px-4 py-2.5 text-sm transition-colors hover:bg-accent">
+					<span className="truncate">{j.name}</span>
+					<span className="text-xs text-muted-foreground">
+						{KIND_LABEL[j.kind]} · {j.counts.done} of {j.total} {j.kind === "lesson" ? "statements" : "pages"} · {j.drafts} drafts · {j.adopted} in your cards
+						{j.drafts - j.adopted > 0 && !j.running && <span className="text-emerald-300"> · {j.drafts - j.adopted} waiting</span>}
+					</span>
+				</Link>
+			))}
+		</section>
+	);
+}
+
+function Lessons({ lessons, onChanged }: { lessons: CourseLesson[]; onChanged: () => void }) {
+	const [busy, setBusy] = useState<string | null>(null);
+	async function setDone(l: CourseLesson, done: boolean) {
+		setBusy(l.id);
+		try {
+			await api(`/api/chats/${encodeURIComponent(l.id)}/done`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ done }) });
+			onChanged();
+		} finally {
+			setBusy(null);
+		}
+	}
+	return (
+		<section className="flex flex-col gap-1.5" aria-label="Lessons" data-testid="course-lessons">
+			<h2 className="flex items-center gap-2 text-xs uppercase tracking-widest text-muted-foreground/70">
+				<BookOpenIcon aria-hidden="true" className="size-3.5" /> Lessons
+			</h2>
+			{lessons.length === 0 && <p className="text-sm text-muted-foreground">No lessons yet. Start one from the buttons above, or from a subdeck.</p>}
+			{lessons.map((l) => (
+				<div key={l.id} data-testid="course-lesson" data-open={l.open ? "true" : "false"} data-done={l.done ? "true" : "false"} className="flex items-center gap-3 rounded-lg border bg-card px-4 py-2.5">
+					<Link href={`/chat/${l.id}`} className="flex min-w-0 flex-1 flex-col text-sm transition-colors hover:text-foreground">
+						<span className="truncate">{l.title}</span>
+						<span className="text-xs text-muted-foreground">
+							{l.done ? "Done" : l.waiting ? "A question is waiting" : l.plan ? (l.open ? `Step ${Math.max(1, l.plan.reached)} of ${l.plan.total}` : "Plan through") : "Planning"} · {timeAgo(l.updatedAt)}
+						</span>
+					</Link>
+					<button
+						type="button"
+						disabled={busy === l.id}
+						data-testid="course-lesson-done"
+						onClick={() => void setDone(l, !l.done)}
+						className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+					>
+						{l.done && <CheckIcon aria-hidden="true" className="size-3" />}
+						{l.done ? "Reopen" : "Mark as done"}
+					</button>
+				</div>
+			))}
+		</section>
+	);
+}

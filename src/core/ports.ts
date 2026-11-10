@@ -72,6 +72,8 @@ export interface ChatStore {
 	/** Set (or clear, with null) the study course a session belongs to. Like a
 	 *  rename it is NOT conversation activity: updatedAt stays put. */
 	setChatCourse(id: string, courseId: string | null): ChatRecord;
+	/** Set or take back the learner's "done" tick on a lesson (it leaves the Today plan). Not conversation activity: updatedAt stays put. */
+	setChatDone(id: string, done: boolean): ChatRecord;
 	/** Remember flashcards made from this lesson (ids added to `madeCardIds`, once each; Slice 9c).
 	 *  Like a rename it is not conversation activity: updatedAt stays put. Null for an unknown id. */
 	linkCards(id: string, cardIds: readonly string[]): ChatRecord | null;

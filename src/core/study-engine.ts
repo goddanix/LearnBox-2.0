@@ -13,6 +13,7 @@
 
 import type { StudyCard, StudyCardView, StudyCourseSummary, StudyGrade, StudyNextResult } from "./contracts/study.ts";
 import type { StudyStore } from "./ports.ts";
+import { courseColor } from "./course-color.ts";
 import { effectiveReviews } from "./fsrs.ts";
 import {
 	addDays,
@@ -53,7 +54,7 @@ export function studyCourses(now: Date, deps: StudyEngineDeps): StudyCourseSumma
 		deps.store.readReviews(),
 		clockAt(now),
 	);
-	return overviews.map((o) => ({
+	return overviews.map((o, index) => ({
 		id: o.course.id,
 		name: o.course.name,
 		deadline: o.course.deadline,
@@ -62,6 +63,8 @@ export function studyCourses(now: Date, deps: StudyEngineDeps): StudyCourseSumma
 		counts: o.counts,
 		newQuota: o.newQuota,
 		subdecks: o.subdecks,
+		unseen: o.unseen,
+		color: courseColor(o.course, index),
 	}));
 }
 

@@ -254,6 +254,8 @@ export interface CourseOverview {
 	total: number;
 	newQuota: number;
 	daysLeft: number | null;
+	/** Of `total`, the cards never answered. */
+	unseen: number;
 	/** Every subdeck of the course with its card counts, the switched-off ones too. */
 	subdecks: StudySubdeck[];
 }
@@ -268,7 +270,7 @@ export function courseOverviews(
 	const byCard = groupReviews(reviews);
 	return courses.map((course) => {
 		const q = buildQueue(course, cards, byCard, clock);
-		return { course, counts: q.counts, total: q.total, newQuota: q.newQuota, daysLeft: q.daysLeft, subdecks: courseSubdecks(course, cards, byCard) };
+		return { course, counts: q.counts, total: q.total, newQuota: q.newQuota, daysLeft: q.daysLeft, unseen: q.unseen, subdecks: courseSubdecks(course, cards, byCard) };
 	});
 }
 

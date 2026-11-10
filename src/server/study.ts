@@ -22,6 +22,7 @@ import {
 	type StudyEngineDeps,
 } from "../core/study-engine.ts";
 import type { MediaResolver } from "../core/study-render.ts";
+import { isCourseColor } from "../core/course-color.ts";
 import { groupReviews } from "../core/study-queue.ts";
 import { SUBDECKS_MAX, cleanSubdeckName, courseSubdecks, findSubdeck } from "../core/subdecks.ts";
 import { studyStore } from "../store/study.ts";
@@ -80,6 +81,15 @@ export function mediaResolver(mediaDir: string): MediaResolver {
 	};
 }
 
+/** A deadline from a request: empty / null / absent = none; anything else must be a real calendar day. */
+function parseDeadline(raw: unknown): string | undefined {
+	if (raw === undefined || raw === null || raw === "") return undefined;
+	const day = typeof raw === "string" ? raw : "";
+	const real = /^\d{4}-\d{2}-\d{2}$/.test(day) && new Date(`${day}T00:00:00Z`).toISOString().startsWith(day);
+	if (!real) throw new StudyInputError("The deadline must be a calendar date (YYYY-MM-DD)", 400);
+	return day;
+}
+
 /** Add a course (Fach) by name; its id is the name's slug. A name that is taken, or a
  *  date that is not a real calendar day, is refused. */
 export function createStudyCourse(
@@ -89,13 +99,7 @@ export function createStudyCourse(
 ): StudyCourse {
 	const name = typeof input.name === "string" ? input.name.trim().replace(/\s+/g, " ") : "";
 	if (name.length === 0 || name.length > 80) throw new StudyInputError("A course needs a name of 1-80 characters", 400);
-	let deadline: string | undefined;
-	if (input.deadline !== undefined && input.deadline !== null && input.deadline !== "") {
-		const day = typeof input.deadline === "string" ? input.deadline : "";
-		const real = /^\d{4}-\d{2}-\d{2}$/.test(day) && new Date(`${day}T00:00:00Z`).toISOString().startsWith(day);
-		if (!real) throw new StudyInputError("The deadline must be a calendar date (YYYY-MM-DD)", 400);
-		deadline = day;
-	}
+	const deadline = parseDeadline(input.deadline);
 	const buffer = typeof input.bufferDays === "number" && Number.isFinite(input.bufferDays) ? Math.trunc(input.bufferDays) : 5;
 	const id = courseSlug(name);
 	if (deps.store.readCourses().some((c) => c.id === id || c.name.toLowerCase() === name.toLowerCase())) {
@@ -110,6 +114,66 @@ export function createStudyCourse(
 	};
 	deps.store.upsertCourse(course);
 	return course;
+}
+
+/** What the course page may change about a course. A field that is absent stays; `deadline`, `newPerDay` and `color` may be null (= none / automatic). */
+export interface CourseSettingsInput {
+	name?: unknown;
+	deadline?: unknown;
+	bufferDays?: unknown;
+	newPerDay?: unknown;
+	color?: unknown;
+}
+
+/** The fields of the body that are course settings (the rest of a PATCH body is about subdecks). */
+export function hasCourseSettings(input: Record<string, unknown>): boolean {
+	return ["name", "deadline", "bufferDays", "newPerDay", "color"].some((k) => k in input);
+}
+
+/**
+ * Change a course's own settings: name, exam date, buffer days, new cards a day (null = automatic) and colour (null = the
+ * automatic one). The id stays, so everything that points at the course keeps working. A name that another course has, a
+ * date that is not a real day, a number out of range or a colour outside the palette is a 400; an unknown course a 404.
+ */
+export function updateCourseSettings(courseId: string, input: CourseSettingsInput, deps: StudyDeps = defaultDeps()): StudyCourse {
+	const course = requireCourse(courseId, deps);
+	const { deadline: _deadline, newPerDay: _newPerDay, color: _color, ...rest } = course;
+	let name = course.name;
+	if (input.name !== undefined) {
+		name = typeof input.name === "string" ? input.name.trim().replace(/\s+/g, " ") : "";
+		if (name.length === 0 || name.length > 80) throw new StudyInputError("A course needs a name of 1-80 characters", 400);
+		if (deps.store.readCourses().some((c) => c.id !== courseId && c.name.toLowerCase() === name.toLowerCase())) {
+			throw new StudyInputError(`A course called "${name}" already exists`, 400);
+		}
+	}
+	const deadline = input.deadline === undefined ? course.deadline : parseDeadline(input.deadline);
+	let bufferDays = course.bufferDays;
+	if (input.bufferDays !== undefined) {
+		if (typeof input.bufferDays !== "number" || !Number.isFinite(input.bufferDays)) throw new StudyInputError("bufferDays must be a number", 400);
+		bufferDays = Math.min(60, Math.max(0, Math.trunc(input.bufferDays)));
+	}
+	let newPerDay = course.newPerDay;
+	if (input.newPerDay !== undefined) {
+		if (input.newPerDay === null) newPerDay = undefined;
+		else if (typeof input.newPerDay === "number" && Number.isFinite(input.newPerDay) && input.newPerDay >= 1) newPerDay = Math.min(500, Math.trunc(input.newPerDay));
+		else throw new StudyInputError("newPerDay must be a number of at least 1, or null for automatic", 400);
+	}
+	let color = course.color;
+	if (input.color !== undefined) {
+		if (input.color === null) color = undefined;
+		else if (isCourseColor(input.color)) color = input.color;
+		else throw new StudyInputError("Unknown colour", 400);
+	}
+	const next: StudyCourse = {
+		...rest,
+		name,
+		bufferDays,
+		...(deadline ? { deadline } : {}),
+		...(newPerDay !== undefined ? { newPerDay } : {}),
+		...(color ? { color } : {}),
+	};
+	deps.store.upsertCourse(next);
+	return next;
 }
 
 /** A course by id, or a 404. */

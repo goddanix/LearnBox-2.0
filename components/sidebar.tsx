@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode } from "@/src/core";
-import { DumbbellIcon, GraduationCapIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, SparklesIcon } from "lucide-react";
+import { CalendarCheckIcon, DumbbellIcon, LibraryIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -16,10 +16,14 @@ import { SettingsDialogProvider, useSettingsDialog } from "@/components/settings
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
+import { NewCourseForm } from "@/components/study/new-course-form";
+import { COURSE_STYLE } from "@/components/today/course-style";
 import { cn } from "@/lib/utils";
 import { fuzzyScore } from "@/src/core";
 import { useServerEvent, useServerResync } from "@/components/server-events";
-import type { ChatListItem } from "@/src/core";
+import type { ChatListItem, CourseColor, StudyCourseSummary } from "@/src/core";
+import { isCourseColor } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
 
@@ -394,13 +398,122 @@ const KIND_FILTER_KEY = "lh:session-kind-filter";
 /** The course filter (Learnbox 2.0, Slice 9): "" = every course, "none" = lessons without one, else a course id. */
 const COURSE_FILTER_KEY = "lh:session-course-filter";
 
+export interface SidebarCourse {
+	id: string;
+	name: string;
+	color: CourseColor;
+	daysLeft: number | null;
+}
+
+/** The nearest exam first, courses without one after them in their own order (the Today plan's order). */
+function sortByExam(courses: SidebarCourse[]): SidebarCourse[] {
+	const rank = (c: SidebarCourse) => (c.daysLeft === null ? Number.POSITIVE_INFINITY : c.daysLeft);
+	return [...courses].sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) < rank(b) ? -1 : 1));
+}
+
+/** One row of the main navigation. */
+function NavLink({ href, active, testid, icon, children }: { href: string; active: boolean; testid: string; icon: React.ReactNode; children: React.ReactNode }) {
+	return (
+		<Link
+			href={href}
+			data-testid={testid}
+			aria-current={active ? "page" : undefined}
+			className={cn(
+				"flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider transition-colors hover:bg-accent hover:text-foreground",
+				active ? "bg-accent text-foreground" : "text-muted-foreground",
+			)}
+		>
+			{icon}
+			{children}
+		</Link>
+	);
+}
+
+/**
+ * The way around (Learnbox 2.0, 2026-11): Today, the courses (each with its colour and the days to its exam), the whole
+ * knowledge graph, and the library of PDFs. The four doors (Teaching, Practice, Study, Create) are gone: a lesson,
+ * practice or the cards start from the course they belong to; a free lesson starts on the graph page.
+ */
+export function SidebarNav({
+	courses,
+	pathname,
+	adding,
+	onToggleAdd,
+	onCreated,
+}: {
+	courses: readonly SidebarCourse[];
+	pathname: string | null;
+	/** The "+ Course" form is open. */
+	adding: boolean;
+	onToggleAdd: () => void;
+	onCreated: (course: { id: string }) => void;
+}) {
+	return (
+		<nav className="mx-3 mb-2 flex flex-col gap-0.5" aria-label="Main" data-testid="sidebar-nav">
+			<NavLink href="/" active={pathname === "/"} testid="nav-today" icon={<CalendarCheckIcon className="size-3.5" />}>
+				Today
+			</NavLink>
+			<div className="mt-1 flex items-center gap-2 px-2 pt-1">
+				<span className="flex-1 text-xs uppercase tracking-widest text-muted-foreground/70">Courses</span>
+				<button
+					type="button"
+					aria-label="Add a course"
+					aria-expanded={adding}
+					data-testid="nav-course-add"
+					onClick={onToggleAdd}
+					className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+				>
+					<PlusIcon className="size-3" /> Course
+				</button>
+			</div>
+			{adding && (
+				<div className="px-2 pb-1">
+					<NewCourseForm autoFocus onCreated={onCreated} />
+				</div>
+			)}
+			{courses.map((c) => (
+				<Link
+					key={c.id}
+					href={`/course/${encodeURIComponent(c.id)}`}
+					data-testid="nav-course"
+					data-color={c.color}
+					aria-current={pathname === `/course/${c.id}` ? "page" : undefined}
+					className={cn(
+						"flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-accent hover:text-foreground",
+						pathname === `/course/${c.id}` ? "bg-accent text-foreground" : "text-muted-foreground",
+					)}
+				>
+					<span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", COURSE_STYLE[c.color].dot)} />
+					<span className="min-w-0 flex-1 truncate">{c.name}</span>
+					{c.daysLeft !== null && (
+						<span className="shrink-0 tabular-nums text-muted-foreground/70" title="Days to the exam" data-testid="nav-course-days">
+							{c.daysLeft}d
+						</span>
+					)}
+				</Link>
+			))}
+			<div className="mt-1 flex flex-col gap-0.5">
+				<Hint label="Knowledge graph" action="jump-graph" side="right">
+					<NavLink href="/graph" active={pathname === "/graph"} testid="nav-graph" icon={<WaypointsIcon className="size-3.5" />}>
+						Knowledge graph
+					</NavLink>
+				</Hint>
+				<NavLink href="/create" active={pathname === "/create"} testid="nav-library" icon={<LibraryIcon className="size-3.5" />}>
+					Library
+				</NavLink>
+			</div>
+		</nav>
+	);
+}
+
 function SessionsSidebar() {
 	const { open, toggle } = useSidebar();
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
 	const [courseFilter, setCourseFilter] = useState("");
-	const [courses, setCourses] = useState<Array<{ id: string; name: string }>>([]);
+	const [courses, setCourses] = useState<SidebarCourse[]>([]);
+	const [addingCourse, setAddingCourse] = useState(false);
 	useEffect(() => {
 		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
 		if (stored === "teach" || stored === "all" || stored === "practice") setKindFilter(stored);
@@ -416,26 +529,26 @@ function SessionsSidebar() {
 	}, []);
 	const loadCourses = useCallback(() => {
 		void fetch("/api/study/courses")
-			.then((r) => r.json() as Promise<{ courses?: Array<{ id: string; name: string }> }>)
-			.then((j) => setCourses((j.courses ?? []).map((c) => ({ id: c.id, name: c.name }))))
+			.then((r) => r.json() as Promise<{ courses?: StudyCourseSummary[] }>)
+			.then((j) => setCourses(sortByExam((j.courses ?? []).map((c) => ({ id: c.id, name: c.name, color: isCourseColor(c.color) ? c.color : "orange", daysLeft: c.daysLeft })))))
 			.catch(() => {
 				/* no course list: the marks and the filter stay out */
 			});
 	}, []);
 	useEffect(() => loadCourses(), [loadCourses]);
+	// A course was added, renamed, recoloured or dated somewhere (the course page, Settings, the Anki import).
+	useEffect(() => {
+		window.addEventListener(STUDY_CHANGED, loadCourses);
+		return () => window.removeEventListener(STUDY_CHANGED, loadCourses);
+	}, [loadCourses]);
 	const courseNames = useMemo(() => new Map(courses.map((c) => [c.id, c.name])), [courses]);
 	const pathname = usePathname();
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
 
-	/* New session (owner, 2026-09-13): NO POST — the button opens the
-	   sessionless draft view; the session is created only when the first
-	   message is sent (and that message becomes its title). Search: a
-	   client-side filter over the poll snapshot — no server round trip. */
-	const newSession = useCallback(() => {
-		router.push("/chat/new");
-	}, [router]);
-
+	/* Search: a client-side filter over the poll snapshot — no server round trip.
+	   (A new session starts from a course page, the graph page, or ⌘N: NO POST — the
+	   draft view creates the session only when the first message is sent.) */
 	/* FUZZY (owner round 8, 2026-10-05): subsequence match ranked by
 	 * fuzzyScore — prefix beats word-boundary beats scattered. Empty query
 	 * keeps the natural list order (scores are all 0, sort is stable). */
@@ -690,16 +803,14 @@ function SessionsSidebar() {
 					    same size-9 chip geometry, same hover:bg-accent treatment. */}
 					<Hint
 						// Kept (owner, subtlety round 2026-09-25) but to the RIGHT
-						// of the logo, carrying its real shortcut: ⌘G jumps to
-						// the graph view (keyboard-shortcuts routes it to "/",
-						// the same destination as this logo).
-						label="Home"
-						action="jump-graph"
+						// of the logo. The logo is the way home — the Today page
+						// (2026-11); ⌘G now belongs to the graph row below.
+						label="Today"
 						side="right"
 					>
 						<Link
 							href="/"
-							aria-label="Home"
+							aria-label="Today"
 							className="lh-no-drag flex size-9 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50"
 						>
 							<LhMark className="size-6" />
@@ -718,52 +829,17 @@ function SessionsSidebar() {
 					</Hint>
 				</div>
 
-				{/* Two doors, STACKED (owner round 8, 2026-10-05 — was a
-				    half/half row): full-width rows read cleaner and give the
-				    labels room; teaching keeps the original draft route,
-				    practice carries its mode. */}
-				<div className="mx-3 mb-2 flex flex-col gap-1.5">
-					<button
-						type="button"
-						data-testid="new-session"
-						onClick={() => void newSession()}
-						className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<PlusIcon className="size-3" />
-						Teaching
-						<span className="sr-only">create a new teaching session</span>
-					</button>
-					<button
-						type="button"
-						data-testid="new-session-practice"
-						onClick={() => router.push("/chat/new?mode=practice")}
-						className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<DumbbellIcon className="size-3" />
-						Practice
-						<span className="sr-only">create a new practice session</span>
-					</button>
-					<button
-						type="button"
-						data-testid="open-study"
-						onClick={() => router.push("/study")}
-						className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<GraduationCapIcon className="size-3" />
-						Study
-						<span className="sr-only">review flashcards</span>
-					</button>
-					<button
-						type="button"
-						data-testid="open-create"
-						onClick={() => router.push("/create")}
-						className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<SparklesIcon className="size-3" />
-						Create
-						<span className="sr-only">turn a PDF into study material</span>
-					</button>
-				</div>
+				<SidebarNav
+					courses={courses}
+					pathname={pathname}
+					adding={addingCourse}
+					onToggleAdd={() => setAddingCourse((v) => !v)}
+					onCreated={(c) => {
+						setAddingCourse(false);
+						loadCourses();
+						router.push(`/course/${encodeURIComponent(c.id)}`);
+					}}
+				/>
 
 				<div className="mx-3 mb-2 flex items-center gap-2">
 					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>

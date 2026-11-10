@@ -963,7 +963,11 @@ export function GraphView({
 	practiceSelection,
 	onPracticeSelectionChange,
 	onChainSelectClose,
+	compact = false,
 }: {
+	/** The graph as a field next to other things (the Today page, 2026-11): the canvas with zoom, drag and the node card, and
+	 *  none of the page chrome — no search, import, settings, course filter, cost, chain table or node delete menu. */
+	compact?: boolean;
 	/** PRACTICE SELECT (owner vision, 2026-10-04): the LIFTED, persistent
 	 *  pick set — every check/clear in the chain table (however opened)
 	 *  reports the full node list up immediately; the composer-side chip
@@ -1564,7 +1568,7 @@ export function GraphView({
 			    (the same MenuShell discipline as the sidebar's session menu —
 			    placement, focus, arrow cycling; the dismissal effect above owns
 			    the contract). */}
-			{ctxNode !== null && (
+			{ctxNode !== null && !compact && (
 				<MenuShell
 					anchorRef={ctxAnchorRef}
 					testid="node-context-menu"
@@ -1630,69 +1634,71 @@ export function GraphView({
 			    against the full-bleed parent) — the row NEVER wraps (owner
 			    rejected the two-row fold); in narrow windows the search is
 			    the flexible element and shrinks instead. */}
-			<div className="lh-no-drag lh-wco-floating absolute right-2 top-2 z-10 flex max-w-[calc(100%-5.5rem)] flex-col items-end gap-2">
-			{/* z-20 (2026-09-20): the row paints above the cost number below
-			    it — without this, the later-in-DOM cost control layered over
-			    the settings/coverage dropdowns (owner report), still hoverable
-			    and clickable on top of them. The row is a stacking context, so
-			    its open dropdowns cover the number; clicks land on the panel. */}
-			<div className="relative z-20 flex min-w-0 items-start gap-2">
-				{/* The actions row (empty-graph chrome wave, owner 2026-09-25):
-				    Import Notes always — the empty graph's entry point; search +
-				    settings only when nodes exist, fading in on their mount. */}
-				<GraphChromeRow
-					isEmpty={isEmpty}
-					query={query}
-					onQuery={setQuery}
-					noMatch={snapshot !== null && visibleIds.size === 0 && query.trim() !== ""}
-					importing={importing}
-					searchInputRef={searchInputRef}
-					fileInputRef={fileInputRef}
-					onImportFiles={onImportFiles}
-					settings={settings}
-					changeSettings={changeSettings}
-					onOpenChains={() => setChainsOpen(true)}
-				/>
-				{/* The course filter (Learnbox 2.0, Slice 9): only the part of the graph the
-				    lessons of one course touched. Out when no course has a lesson yet. */}
-				{!isEmpty && courseOptions.length > 0 && (
-					<select
-						aria-label="Show one course"
-						data-testid="graph-course-filter"
-						value={courseFilter}
-						onChange={(e) => setCourseFilter(e.target.value)}
-						className="pointer-events-auto h-8 rounded-md border border-border/60 bg-background/80 px-2 text-xs text-muted-foreground outline-none"
-					>
-						<option value="">All courses</option>
-						{courseOptions.map((c) => (
-							<option key={c.id} value={c.id}>
-								{c.name}
-							</option>
-						))}
-					</select>
-				)}
-			</div>
-
-			<NotesImportErrors errors={notesImport.errors} />
-			{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
-			    just a number, hover-highlighted, dropdown breakdown — then
-			    the running-pipeline pills under it. Lives BELOW the actions
-			    row so narrow windows can never push it over the composer
-			    the way the old bottom-left stack did; the whole top-right
-			    cluster is one column, right-aligned. */}
-			{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}
-			{pipelineRuns.map((run) => (
-				<div
-					key={run.id}
-					className="flex items-center gap-2 rounded-full border bg-card/85 px-3 py-1.5 text-xs text-muted-foreground shadow-lg backdrop-blur"
-				>
-					<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
-					<span className="capitalize">{run.phase}</span>
-					<span className="max-w-48 truncate text-foreground">{run.title}</span>
-					<span className="tabular-nums">{Math.max(0, Math.round((Date.now() - run.startedAt) / 1000))}s</span>
+			{!compact && (
+				<div className="lh-no-drag lh-wco-floating absolute right-2 top-2 z-10 flex max-w-[calc(100%-5.5rem)] flex-col items-end gap-2">
+				{/* z-20 (2026-09-20): the row paints above the cost number below
+				    it — without this, the later-in-DOM cost control layered over
+				    the settings/coverage dropdowns (owner report), still hoverable
+				    and clickable on top of them. The row is a stacking context, so
+				    its open dropdowns cover the number; clicks land on the panel. */}
+				<div className="relative z-20 flex min-w-0 items-start gap-2">
+					{/* The actions row (empty-graph chrome wave, owner 2026-09-25):
+					    Import Notes always — the empty graph's entry point; search +
+					    settings only when nodes exist, fading in on their mount. */}
+					<GraphChromeRow
+						isEmpty={isEmpty}
+						query={query}
+						onQuery={setQuery}
+						noMatch={snapshot !== null && visibleIds.size === 0 && query.trim() !== ""}
+						importing={importing}
+						searchInputRef={searchInputRef}
+						fileInputRef={fileInputRef}
+						onImportFiles={onImportFiles}
+						settings={settings}
+						changeSettings={changeSettings}
+						onOpenChains={() => setChainsOpen(true)}
+					/>
+					{/* The course filter (Learnbox 2.0, Slice 9): only the part of the graph the
+					    lessons of one course touched. Out when no course has a lesson yet. */}
+					{!isEmpty && courseOptions.length > 0 && (
+						<select
+							aria-label="Show one course"
+							data-testid="graph-course-filter"
+							value={courseFilter}
+							onChange={(e) => setCourseFilter(e.target.value)}
+							className="pointer-events-auto h-8 rounded-md border border-border/60 bg-background/80 px-2 text-xs text-muted-foreground outline-none"
+						>
+							<option value="">All courses</option>
+							{courseOptions.map((c) => (
+								<option key={c.id} value={c.id}>
+									{c.name}
+								</option>
+							))}
+						</select>
+					)}
 				</div>
-			))}
-			</div>
+
+				<NotesImportErrors errors={notesImport.errors} />
+				{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
+				    just a number, hover-highlighted, dropdown breakdown — then
+				    the running-pipeline pills under it. Lives BELOW the actions
+				    row so narrow windows can never push it over the composer
+				    the way the old bottom-left stack did; the whole top-right
+				    cluster is one column, right-aligned. */}
+				{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}
+				{pipelineRuns.map((run) => (
+					<div
+						key={run.id}
+						className="flex items-center gap-2 rounded-full border bg-card/85 px-3 py-1.5 text-xs text-muted-foreground shadow-lg backdrop-blur"
+					>
+						<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
+						<span className="capitalize">{run.phase}</span>
+						<span className="max-w-48 truncate text-foreground">{run.title}</span>
+						<span className="tabular-nums">{Math.max(0, Math.round((Date.now() - run.startedAt) / 1000))}s</span>
+					</div>
+				))}
+				</div>
+			)}
 
 			{selected && !isEmpty && (
 				<div
@@ -1756,7 +1762,7 @@ export function GraphView({
 			    covers. (DeleteNodeDialog is body-portaled — DOM-irrelevant
 			    here.) */}
 			<ChainTableOverlay
-				open={chainsOpen && !isEmpty}
+				open={chainsOpen && !isEmpty && !compact}
 				nodes={snapshot?.propositions ?? []}
 				chains={snapshot?.chains ?? []}
 				sessions={snapshot?.sessions ?? {}}

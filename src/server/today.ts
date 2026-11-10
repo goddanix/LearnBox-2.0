@@ -1,0 +1,68 @@
+/**
+ * The Today plan and the course page, the server side (Learnbox 2.0, 2026-11). Everything is derived on each call from
+ * the study ledgers, the session records and the Create jobs: nothing here is stored. The rules (which tasks, which
+ * order) are core/today.ts.
+ */
+
+import type { ChatSummary, CreateJobSummary } from "../core/contracts.ts";
+import { courseColor } from "../core/course-color.ts";
+import { weakSpots } from "../core/study-link.ts";
+import { clockAt, groupReviews } from "../core/study-queue.ts";
+import { buildTodayPlan, courseLessons, todayCourse, type CoursePageData, type TodayPlan } from "../core/today.ts";
+import { listCreateJobs } from "./create.ts";
+import { stores } from "./stores.ts";
+import { defaultStudyDeps, StudyInputError, studyCourses, type StudyDeps } from "./study.ts";
+
+export interface TodayDeps {
+	study: StudyDeps;
+	/** Every session, newest activity first. */
+	chats: () => ChatSummary[];
+	jobs: () => CreateJobSummary[];
+}
+
+export const defaultTodayDeps = (): TodayDeps => ({
+	study: defaultStudyDeps(),
+	chats: () => stores.chatStore.listChats(),
+	jobs: () => listCreateJobs(),
+});
+
+/** Each course's weak spots, from one read of the ledgers. */
+function weakByCourse(now: Date, deps: StudyDeps) {
+	const cards = deps.store.readCards();
+	const reviews = groupReviews(deps.store.readReviews());
+	const today = clockAt(now).today;
+	return Object.fromEntries(deps.store.readCourses().map((c) => [c.id, weakSpots(c, cards, reviews, today)]));
+}
+
+/** What there is to do today, course by course. */
+export function todayPlan(now: Date = new Date(), deps: TodayDeps = defaultTodayDeps()): TodayPlan {
+	return buildTodayPlan({ courses: studyCourses(now, deps.study), weak: weakByCourse(now, deps.study), chats: deps.chats(), jobs: deps.jobs() });
+}
+
+/** Everything the page of one course shows; an unknown course is a 404. */
+export function coursePage(courseId: string, now: Date = new Date(), deps: TodayDeps = defaultTodayDeps()): CoursePageData {
+	const courses = deps.study.store.readCourses();
+	const index = courses.findIndex((c) => c.id === courseId);
+	const course = courses[index];
+	const summary = studyCourses(now, deps.study).find((c) => c.id === courseId);
+	if (!course || !summary) throw new StudyInputError("Unknown course", 404);
+	const weak = weakByCourse(now, deps.study);
+	const chats = deps.chats();
+	const jobs = deps.jobs();
+	return {
+		course: {
+			id: course.id,
+			name: course.name,
+			...(course.deadline ? { deadline: course.deadline } : {}),
+			bufferDays: course.bufferDays,
+			...(course.newPerDay !== undefined ? { newPerDay: course.newPerDay } : {}),
+			color: courseColor(course, index),
+		},
+		today: todayCourse(summary, { weak, chats, jobs }),
+		newQuota: summary.newQuota,
+		subdecks: summary.subdecks ?? [],
+		weak: [...(weak[courseId] ?? [])],
+		lessons: courseLessons(courseId, chats),
+		jobs: jobs.filter((j) => j.courseId === courseId),
+	};
+}

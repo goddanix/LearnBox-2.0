@@ -168,6 +168,12 @@ describe("subdeck names", () => {
 });
 
 describe("the phone", () => {
+	it("never gets the Mac's course colour either: forPhone drops it too", () => {
+		const sent = forPhone(course({ color: "violet", deadline: "2026-11-12" }));
+		assert.equal("color" in sent, false);
+		assert.deepEqual(sent, { id: "anatomy", name: "Anatomy", bufferDays: 3, createdAt: "2026-11-06T00:00:00.000Z", deadline: "2026-11-12" });
+	});
+
 	it("never gets the Mac's switches: forPhone drops both fields and keeps the rest", () => {
 		const c = course({ inactiveTopics: ["Bones"], subdecks: ["New"], deadline: "2026-11-12", topics: ["T"] });
 		const sent = forPhone(c);

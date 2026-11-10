@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import Link from "next/link";
+import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { patchJson, studyApi as api } from "@/components/study/api";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { inactiveAfter } from "@/src/core";
 import type { StudySubdeck, SubdeckChange } from "@/src/core";
@@ -21,16 +23,20 @@ export function SubdeckList({
 	subdecks,
 	onChanged,
 	defaultOpen = false,
+	withLessons = false,
 }: {
 	courseId: string;
 	subdecks: readonly StudySubdeck[];
 	onChanged: () => void;
 	defaultOpen?: boolean;
+	/** The course page (2026-11): a "Lesson" button on every subdeck, and a "New subdeck" field under the list. */
+	withLessons?: boolean;
 }) {
 	const [open, setOpen] = useState(defaultOpen);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	if (subdecks.length === 0) return null;
+	const [newName, setNewName] = useState("");
+	if (subdecks.length === 0 && !withLessons) return null;
 	const off = subdecks.filter((s) => !s.active).length;
 
 	async function apply(change: SubdeckChange) {
@@ -38,6 +44,22 @@ export function SubdeckList({
 		setError(null);
 		try {
 			await api(`/api/study/courses/${encodeURIComponent(courseId)}`, patchJson({ inactiveTopics: inactiveAfter(subdecks, change) }));
+			onChanged();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function addSubdeck() {
+		const name = newName.trim();
+		if (!name) return;
+		setBusy(true);
+		setError(null);
+		try {
+			await api(`/api/study/courses/${encodeURIComponent(courseId)}`, patchJson({ addSubdeck: name }));
+			setNewName("");
 			onChanged();
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
@@ -97,6 +119,16 @@ export function SubdeckList({
 									{s.total} {s.total === 1 ? "card" : "cards"}
 									{s.unseen > 0 && ` · ${s.unseen} new`}
 								</span>
+								{withLessons && (
+									<Link
+										href={`/chat/new?course=${encodeURIComponent(courseId)}&subdeck=${encodeURIComponent(s.name)}`}
+										data-testid="subdeck-lesson"
+										title="Start a lesson on this subdeck"
+										className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+									>
+										Lesson
+									</Link>
+								)}
 								<button
 									type="button"
 									data-testid="subdeck-only"
@@ -110,6 +142,21 @@ export function SubdeckList({
 							</li>
 						))}
 					</ul>
+					{withLessons && (
+						<form
+							className="flex items-center gap-2 pt-1"
+							data-testid="subdeck-new"
+							onSubmit={(e) => {
+								e.preventDefault();
+								void addSubdeck();
+							}}
+						>
+							<Input type="text" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New subdeck" maxLength={80} aria-label="Name of the new subdeck" className="h-7 text-xs" data-testid="subdeck-new-name" />
+							<button type="submit" disabled={busy || !newName.trim()} data-testid="subdeck-new-add" className="flex shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40">
+								<PlusIcon aria-hidden="true" className="size-3" /> Add
+							</button>
+						</form>
+					)}
 					<span className="text-muted-foreground/70">Switched-off subdecks keep their cards; they are just left out of what you learn here. Your phone has its own choice.</span>
 				</>
 			)}
