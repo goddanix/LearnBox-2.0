@@ -58,6 +58,7 @@ export function studyCourses(now: Date, deps: StudyEngineDeps): StudyCourseSumma
 		id: o.course.id,
 		name: o.course.name,
 		deadline: o.course.deadline,
+		bufferDays: o.course.bufferDays,
 		daysLeft: o.daysLeft,
 		total: o.total,
 		counts: o.counts,

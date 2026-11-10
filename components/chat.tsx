@@ -59,6 +59,7 @@ import { LectureContextCard } from "@/components/lecture-context-card";
 import { StudyContextCard } from "@/components/study-context-card";
 import { SessionCourseChip } from "@/components/session-course-chip";
 import { LessonCardsButton } from "@/components/lesson-cards-button";
+import { LessonNextSteps } from "@/components/lesson-next-steps";
 import { TopBar } from "@/components/top-bar";
 import type { ArtifactPartProps, JobRecord, LectureContextData, Phase3, QuestionAnswerData, QuestionFormDraft, StudyContextData, TurnUsage, SessionPricing } from "@/src/core";
 import type { LhViewMessage } from "@/src/core";
@@ -75,6 +76,7 @@ import {
 	findPendingToolCall,
 	phaseAt3,
 	phaseTimeline,
+	planProgressLh,
 	teachStepIndex,
 	toolQuestionKind,
 	questionNeedsReveal,
@@ -208,12 +210,15 @@ export function Chat({
 	initialConfigured = false,
 	kind = "teach",
 	courseId = null,
+	done = false,
 }: {
 	chatId: string;
 	title: string;
 	initialMessages: LhMessage[];
 	/** The study course the lesson belongs to (Learnbox 2.0, Slice 9); null = none. */
 	courseId?: string | null;
+	/** The learner ticked the lesson off (Today's "Mark as done"); with a plan that is through, it makes the lesson finished. */
+	done?: boolean;
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
 	/** The session kind (practice sessions, owner 2026-10-04): practice
@@ -853,6 +858,14 @@ export function Chat({
 	// The session's live plan (drives the top-bar chip; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
+	// A lesson of a course is FINISHED when the learner ticked it off, or its plan is through (every step reached) with no question
+	// waiting — the same test as Today's "open lesson" (core/today.ts lessonIsOpen). Then the transcript ends with the next steps.
+	const lessonFinished = useMemo(() => {
+		if (done) return true;
+		if (!planTree || planTree.nodes.length === 0 || pending) return false;
+		const progress = planProgressLh(planTree, nativeMessages);
+		return progress.reached >= progress.total;
+	}, [done, planTree, pending, nativeMessages]);
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -1597,6 +1610,8 @@ export function Chat({
 									Something went wrong: {error.message}
 								</div>
 							)}
+							{/* The next steps of a finished lesson of a course (workflow slice 3). */}
+							{kind !== "practice" && courseId && lessonFinished && status === "ready" && !turnInFlight && !compacting && <LessonNextSteps chatId={chatId} courseId={courseId} />}
 						</div>
 
 						{/* The dock's reserved tail (DockOverlay reports its height):

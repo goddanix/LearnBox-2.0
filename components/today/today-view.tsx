@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CheckIcon, FileTextIcon, GraduationCapIcon, LayersIcon, SparklesIcon, TargetIcon, WaypointsIcon } from "lucide-react";
+import { CheckIcon, DumbbellIcon, FileTextIcon, GraduationCapIcon, LayersIcon, SparklesIcon, TargetIcon, WaypointsIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { useNotifyHub } from "@/components/server-events";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
@@ -202,6 +202,20 @@ function TaskRow({ course, task, onChanged }: { course: TodayCourse; task: Today
 				</TaskShell>
 			);
 		}
+		case "exam":
+			return (
+				<TaskShell
+					kind="exam"
+					tone={TASK_TONE.exam}
+					icon={<DumbbellIcon className="size-4" />}
+					title="Exam practice"
+					detail={`The exam is ${daysLabel(task.daysLeft)} — try a practice quiz`}
+				>
+					<Link href={`/quiz/new?course=${encodeURIComponent(course.id)}`} data-testid="task-exam-start" className={ACTION}>
+						Start quiz
+					</Link>
+				</TaskShell>
+			);
 		case "lesson":
 			return <LessonTask task={task} onChanged={onChanged} />;
 		case "weak":

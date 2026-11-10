@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeftIcon, CheckIcon } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeftIcon, CheckIcon, LayersIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { studyApi as api, postJson } from "@/components/study/api";
@@ -86,6 +87,8 @@ export function CardsJobDetail({
 	const [courseId, setCourseId] = useState("");
 	const [newCourse, setNewCourse] = useState("");
 	const [note, setNote] = useState<string | null>(null);
+	/** The course the last adoption went to: the next step, "Study them now", links to it (cleared with the note). */
+	const [studyCourse, setStudyCourse] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [focusPage, setFocusPage] = useState<number | null>(null);
 	const [showDuplicates, setShowDuplicates] = useState(false);
@@ -120,6 +123,7 @@ export function CardsJobDetail({
 	async function act<T>(run: () => Promise<T>, then?: (out: T) => void) {
 		setBusy(true);
 		setNote(null);
+		setStudyCourse(null);
 		try {
 			const out = await run();
 			then?.(out);
@@ -161,7 +165,10 @@ export function CardsJobDetail({
 				setCourseId(target);
 				return out;
 			},
-			(out) => setNote(`${out.adopted} draft${out.adopted === 1 ? "" : "s"} added to your cards.`),
+			(out) => {
+					setNote(`${out.adopted} draft${out.adopted === 1 ? "" : "s"} added to your cards.`);
+					if (out.adopted > 0) setStudyCourse(target);
+				},
 		);
 	}
 
@@ -274,6 +281,11 @@ export function CardsJobDetail({
 						<span className="text-emerald-400" role="status" data-testid="adopt-note">
 							{note}
 						</span>
+					)}
+					{note && studyCourse && (
+						<Link href={`/study?course=${encodeURIComponent(studyCourse)}`} data-testid="adopt-study" className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-xs text-foreground transition-colors hover:bg-accent">
+							<LayersIcon aria-hidden="true" className="size-3" /> Study them now
+						</Link>
 					)}
 				</div>
 			</div>

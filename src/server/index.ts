@@ -28,6 +28,7 @@ export * from "./create-courses.ts";
 export * from "./create-notes.ts";
 export * from "./create-vault.ts";
 export * from "./create-audio.ts";
+export * from "./create-quiz.ts";
 export * from "./create-legacy.ts";
 export * from "./create-migrate.ts";
 export * from "./anki-import.ts";

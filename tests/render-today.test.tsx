@@ -176,6 +176,16 @@ describe("TodayView", () => {
 		assert.doesNotMatch(rows[2]!.textContent!, /pages/);
 	});
 
+	it("offers a practice quiz in the buffer days before the exam, right after the cards", async () => {
+		fakeToday({ courses: [course({ daysLeft: 3, tasks: [{ kind: "cards", due: 4, fresh: 0 }, { kind: "exam", daysLeft: 3 }] })] });
+		await mount(<TodayView rendering={false} />);
+		const rows = $$("today-task");
+		assert.deepEqual(rows.map((r) => r.getAttribute("data-kind")), ["cards", "exam"]);
+		assert.match(rows[1]!.textContent!, /Exam practice/);
+		assert.match(rows[1]!.textContent!, /The exam is in 3 days — try a practice quiz/);
+		assert.equal($("task-exam-start", rows[1]!)!.getAttribute("href"), "/quiz/new?course=anat");
+	});
+
 	it("marks a lesson as done and reads the plan again", async () => {
 		const calls = fakeToday({ courses: [course({ tasks: [{ kind: "cards", due: 1, fresh: 0 }, { kind: "lesson", chatId: "c1", title: "Hip", waiting: false }] })] });
 		await mount(<TodayView rendering={false} />);
@@ -226,6 +236,7 @@ describe("CourseView", () => {
 			{ id: "j1", kind: "cards", name: "Lecture 4.pdf", state: "done", running: false, createdAt: "2026-11-01T10:00:00.000Z", nPages: 10, total: 10, counts: { pending: 0, running: 0, done: 10, error: 0 }, drafts: 12, adopted: 2, courseId: "anat" },
 		],
 		lectures: [],
+		quizzes: [],
 		...over,
 	});
 
@@ -270,7 +281,8 @@ describe("CourseView", () => {
 		assert.equal($("course-study")!.getAttribute("href"), "/study?course=anat");
 		assert.match($("course-study")!.textContent!, /52 today/);
 		assert.equal($("course-new-lesson")!.getAttribute("href"), "/chat/new?course=anat");
-		assert.equal($("course-practice")!.getAttribute("href"), "/chat/new?mode=practice");
+		assert.equal($("course-practice")!.getAttribute("href"), "/quiz/new?course=anat", "practice is the practice quiz, for this course");
+		assert.match($("course-practice")!.textContent!, /Practice quiz/);
 		assert.equal($("course-add-pdf")!.tagName.toLowerCase(), "button", "uploads on the page, into this course");
 	});
 
@@ -343,6 +355,52 @@ describe("CourseView", () => {
 		assert.equal($("course-lesson-done", lessons[0]!)!.textContent, "Mark as done");
 		assert.equal($("course-lesson-done", lessons[1]!)!.textContent, "Reopen");
 		assert.match($("course-weak")!.textContent!, /Weak spots · 1/);
+	});
+
+	it("lists the practice quizzes of the course, each linking to its run", async () => {
+		fakeCourse(
+			page({
+				quizzes: [
+					{ id: "r2", createdAt: "2026-11-09T10:00:00.000Z", scope: { kind: "course" }, state: "ready", asked: 20, answered: 5, right: 4, finished: false },
+					{ id: "r1", createdAt: "2026-11-08T10:00:00.000Z", scope: { kind: "weak" }, state: "ready", asked: 10, answered: 10, right: 8, finished: true },
+				],
+			}),
+		);
+		await mount(<CourseView courseId="anat" />);
+		assert.deepEqual($$("quiz-run").map((a) => a.getAttribute("href")), ["/quiz/r2", "/quiz/r1"]);
+		assert.deepEqual($$("quiz-run-score").map((a) => a.textContent), ["5 of 20 answered", "8 of 10 right"]);
+	});
+
+	it("shows no quiz list for a course without runs", async () => {
+		fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		assert.equal($("quiz-runs"), null);
+	});
+
+	it("offers to make flashcards from the PDFs just added, with the course pre-filled", async () => {
+		fakeCourse(page());
+		const base = globalThis.fetch;
+		const puts: Array<{ url: string; body: unknown }> = [];
+		globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "/api/library" && init?.method === "POST") {
+				return json({ results: [{ fileName: "slides.pdf", ok: true, source: { id: "L 1", title: "Slides" } }, { fileName: "bad.pdf", ok: false, error: "Not a PDF" }] });
+			}
+			if (url.startsWith("/api/library/") && init?.method === "PATCH") {
+				puts.push({ url, body: JSON.parse(String(init.body)) });
+				return json({});
+			}
+			return base(input as string, init);
+		}) as typeof fetch;
+		await mount(<CourseView courseId="anat" />);
+		const input = $("course-add-pdf-input")!;
+		Object.defineProperty(input, "files", { value: [new File(["%PDF"], "slides.pdf", { type: "application/pdf" })], configurable: true });
+		await act(async () => { input.dispatchEvent(new dom.window.Event("change", { bubbles: true })); });
+		await settle();
+		assert.deepEqual(puts, [{ url: "/api/library/L%201", body: { courseId: "anat" } }], "the PDF is put into this course");
+		assert.match($("course-upload-next")!.textContent!, /PDF added to this course/);
+		assert.equal($("course-upload-cards")!.getAttribute("href"), "/create?lecture=L%201&course=anat");
+		assert.match($("course-upload-error")!.textContent!, /bad\.pdf: Not a PDF/, "a PDF that failed is named, the other one still gets its step");
 	});
 
 	it("ticks a lesson off and takes the tick back", async () => {

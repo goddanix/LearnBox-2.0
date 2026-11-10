@@ -1,0 +1,196 @@
+/**
+ * The practice quiz, the pure part (Learnbox 2.0, 2026-11, workflow slice 3): what a run is about (scope, length), which cards the
+ * questions are written from and how they are split into batches, how a written question is checked and numbered, how an answer
+ * is judged, the score, and what becomes an MC card. The runs, Claude and the files are server/create-quiz.ts; the prompt is
+ * agent/create/quiz-prompts.ts; the contracts are contracts/create-quiz.ts.
+ */
+
+import type { McqLetter } from "./contracts/create.ts";
+import {
+	DEFAULT_QUIZ_LENGTH,
+	QUIZ_BATCH_CARDS,
+	QUIZ_BATCH_QUESTIONS,
+	QUIZ_LENGTHS,
+	type QuizLength,
+	type QuizProgress,
+	type QuizQuestion,
+	type QuizRun,
+	type QuizRunSummary,
+	type QuizScope,
+} from "./contracts/create-quiz.ts";
+import { mcqCardFields, validateMcqQuestion } from "./create.ts";
+
+// ─── the request ─────────────────────────────────────────────────────────────
+
+/** The scope a request names, checked (the body is untrusted); null when it is none of the three. */
+export function cleanQuizScope(raw: unknown): QuizScope | null {
+	if (typeof raw !== "object" || raw === null) return null;
+	const r = raw as Record<string, unknown>;
+	if (r.kind === "weak") return { kind: "weak" };
+	if (r.kind === "course") return { kind: "course" };
+	if (r.kind === "subdeck" && typeof r.subdeck === "string" && r.subdeck.trim().length > 0) return { kind: "subdeck", subdeck: r.subdeck };
+	return null;
+}
+
+/** One of the offered lengths; anything else is the default. */
+export function cleanQuizLength(raw: unknown): QuizLength {
+	return (QUIZ_LENGTHS as readonly unknown[]).includes(raw) ? (raw as QuizLength) : DEFAULT_QUIZ_LENGTH;
+}
+
+/** A scope in words, for the list of runs and the quiz screen. */
+export function scopeLabel(scope: QuizScope): string {
+	return scope.kind === "weak" ? "Weak spots" : scope.kind === "course" ? "Whole course" : `Subdeck: ${scope.subdeck}`;
+}
+
+// ─── which cards, in which batches ───────────────────────────────────────────
+
+/** A card the questions may be written from. */
+export interface QuizPoolCard {
+	id: string;
+	/** The subdeck; absent for a card without one. */
+	topic?: string;
+	/** Times the learner has lapsed it (0 for a card never failed). */
+	lapses: number;
+}
+
+/** One batch: the cards a call to Claude is given and the questions it is asked for. */
+export interface QuizBatch {
+	cardIds: string[];
+	questions: number;
+}
+
+function shuffled<T>(items: readonly T[], rng: () => number): T[] {
+	const out = [...items];
+	for (let i = out.length - 1; i > 0; i--) {
+		const j = Math.floor(rng() * (i + 1));
+		[out[i], out[j]] = [out[j]!, out[i]!];
+	}
+	return out;
+}
+
+/**
+ * Split a run into batches. The cards of the scope come weak ones first (most lapses first, equal ones in random order, so a second
+ * run asks about other cards); a batch takes `QUIZ_BATCH_CARDS` of them and is asked for `QUIZ_BATCH_QUESTIONS` questions (two
+ * positive/negative pairs). Too few cards for the length: fewer batches, never the same card in two of them; a batch asks for at most
+ * two questions per card. The chosen cards are grouped by subdeck before they are cut into batches, so one batch is about one area.
+ * No card at all: no batch.
+ */
+export function planQuiz(pool: readonly QuizPoolCard[], length: number, rng: () => number = Math.random): QuizBatch[] {
+	if (pool.length === 0 || length <= 0) return [];
+	const wanted = Math.ceil(length / QUIZ_BATCH_QUESTIONS);
+	const ranked = shuffled(pool, rng).sort((a, b) => b.lapses - a.lapses);
+	const taken = ranked.slice(0, wanted * QUIZ_BATCH_CARDS);
+	const batches = Math.min(wanted, Math.ceil(taken.length / QUIZ_BATCH_CARDS));
+	const grouped = [...taken].sort((a, b) => (a.topic ?? "\uffff").localeCompare(b.topic ?? "\uffff") || a.id.localeCompare(b.id));
+
+	const out: QuizBatch[] = [];
+	let left = Math.min(length, batches * QUIZ_BATCH_QUESTIONS);
+	for (let b = 0; b < batches; b++) {
+		const from = Math.floor((b * grouped.length) / batches);
+		const to = Math.floor(((b + 1) * grouped.length) / batches);
+		const cardIds = grouped.slice(from, to).map((c) => c.id);
+		const questions = Math.min(QUIZ_BATCH_QUESTIONS, left, cardIds.length * 2);
+		left -= questions;
+		if (cardIds.length > 0 && questions > 0) out.push({ cardIds, questions });
+	}
+	return out;
+}
+
+/** The subdeck most of the cards come from (the first one named on a tie); undefined when none has a subdeck. */
+export function dominantTopic(topics: ReadonlyArray<string | undefined>): string | undefined {
+	const counts = new Map<string, number>();
+	for (const t of topics) if (t) counts.set(t, (counts.get(t) ?? 0) + 1);
+	let best: string | undefined;
+	let most = 0;
+	for (const [t, n] of counts) {
+		if (n > most) {
+			best = t;
+			most = n;
+		}
+	}
+	return best;
+}
+
+// ─── what Claude wrote ───────────────────────────────────────────────────────
+
+const questionIdOf = (n: number): string => `q${String(n).padStart(2, "0")}`;
+
+/**
+ * The questions of one batch from Claude's JSON answer: each checked like the PDF generator's (four options, one to three correct,
+ * an explanation — a broken one is dropped), tied to the batch's cards it names (all of them when it names none valid), at most
+ * the number asked for, and none that repeats a question text already in the run. Numbered from `after` (the questions already in the run).
+ */
+export function questionsFromAnswer(
+	raw: unknown,
+	batch: QuizBatch,
+	topicOf: (cardId: string) => string | undefined,
+	existing: readonly Pick<QuizQuestion, "question">[],
+): Array<Omit<QuizQuestion, "id">> {
+	const list = typeof raw === "object" && raw !== null && Array.isArray((raw as { questions?: unknown }).questions) ? ((raw as { questions: unknown[] }).questions) : [];
+	const seen = new Set(existing.map((q) => q.question.trim().toLowerCase()));
+	const inBatch = new Set(batch.cardIds);
+	const out: Array<Omit<QuizQuestion, "id">> = [];
+	for (const item of list) {
+		if (out.length >= batch.questions) break;
+		const draft = validateMcqQuestion(item);
+		if (!draft) continue;
+		const key = draft.question.trim().toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const named = Array.isArray((item as { cards?: unknown }).cards) ? ((item as { cards: unknown[] }).cards.filter((c): c is string => typeof c === "string" && inBatch.has(c))) : [];
+		const cardIds = named.length > 0 ? [...new Set(named)] : [...batch.cardIds];
+		const topic = dominantTopic(cardIds.map(topicOf));
+		out.push({ ...draft, ...(topic ? { topic } : {}), cardIds });
+	}
+	return out;
+}
+
+/** Number `fresh` questions after the `count` already in a run. */
+export function numbered(fresh: ReadonlyArray<Omit<QuizQuestion, "id">>, count: number): QuizQuestion[] {
+	return fresh.map((q, i) => ({ ...q, id: questionIdOf(count + i + 1) }));
+}
+
+// ─── answering and the score ─────────────────────────────────────────────────
+
+/** Right means exactly the correct letters: no missing one, no extra one. */
+export function judgeMcq(correct: readonly McqLetter[], picked: readonly McqLetter[]): boolean {
+	const want = new Set(correct);
+	const got = new Set(picked);
+	return want.size === got.size && [...want].every((l) => got.has(l));
+}
+
+export function quizProgress(run: Pick<QuizRun, "questions" | "state" | "planned">): QuizProgress {
+	const asked = run.questions.length;
+	const answered = run.questions.filter((q) => q.answer).length;
+	const right = run.questions.filter((q) => q.answer?.right).length;
+	// A run that is still being written is not finished however many it has answered; a failed or short run is finished with its last answer.
+	const finished = run.state !== "writing" && asked > 0 && answered === asked;
+	return { asked, answered, right, wrong: answered - right, finished };
+}
+
+export function summarizeRun(run: QuizRun): QuizRunSummary {
+	const p = quizProgress(run);
+	return { id: run.id, createdAt: run.createdAt, scope: run.scope, state: run.state, asked: p.asked, answered: p.answered, right: p.right, finished: p.finished };
+}
+
+/** The topics the learner got wrong most, for the end screen: subdeck and how many wrong answers, most first (at most five). */
+export function weakTopics(run: Pick<QuizRun, "questions">): Array<{ topic: string; wrong: number }> {
+	const counts = new Map<string, number>();
+	for (const q of run.questions) if (q.answer && !q.answer.right && q.topic) counts.set(q.topic, (counts.get(q.topic) ?? 0) + 1);
+	return [...counts].map(([topic, wrong]) => ({ topic, wrong })).sort((a, b) => b.wrong - a.wrong || a.topic.localeCompare(b.topic)).slice(0, 5);
+}
+
+// ─── becoming a card ─────────────────────────────────────────────────────────
+
+/** The id of the card a question becomes: derived from run + question, so adding it twice can never make two cards. */
+export const quizCardId = (runId: string, questionId: string): string => `quiz_${runId}_${questionId}`;
+
+/** The wrong, answered questions not yet cards (the ones the end screen offers to keep). */
+export function adoptableQuestions(run: Pick<QuizRun, "questions">): QuizQuestion[] {
+	return run.questions.filter((q) => q.answer && !q.answer.right && !q.adopted);
+}
+
+/** The study fields of a question as an MC card. */
+export function quizCardFields(q: QuizQuestion, courseName: string): Record<string, string> {
+	return mcqCardFields(q, `Practice quiz · ${courseName}`);
+}

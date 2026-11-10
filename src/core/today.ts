@@ -13,6 +13,7 @@
 
 import type { ChatSummary } from "./contracts/chat.ts";
 import type { CreateJobSummary } from "./contracts/create.ts";
+import type { QuizRunSummary } from "./contracts/create-quiz.ts";
 import type { LectureSource } from "./contracts/library.ts";
 import type { StudyCourseSummary, StudySubdeck } from "./contracts/study.ts";
 import { LESSON_CARDS_MAX, type StudyLinkCard } from "./contracts/study-link.ts";
@@ -31,6 +32,8 @@ export const TODAY_DRAFTS_MAX = 3;
 export type TodayTask =
 	/** The course's flashcards for today: `due` are the reviews and the cards in learning, `fresh` the new ones. Always the first task. */
 	| { kind: "cards"; due: number; fresh: number }
+	/** Exam practice: the exam is within the course's review-only buffer days (`daysLeft` 0 = today), so a practice quiz is offered. */
+	| { kind: "exam"; daysLeft: number }
 	/** A lesson that is not through: its plan has steps left (or it has none yet), or a question waits for the learner. */
 	| { kind: "lesson"; chatId: string; title: string; plan?: { reached: number; total: number }; waiting: boolean }
 	/** Weak spots no lesson covers yet: `cardIds` are the ones a lesson would start from (most lapses first, at most LESSON_CARDS_MAX). */
@@ -87,6 +90,8 @@ export interface CoursePageData {
 	jobs: CreateJobSummary[];
 	/** The course's PDFs (library), with the subdeck each is for and whether flashcards were made from it. */
 	lectures: CourseLecture[];
+	/** The practice quizzes of the course so far, newest first. */
+	quizzes: QuizRunSummary[];
 }
 
 export interface TodayPlan {
@@ -119,6 +124,11 @@ export interface TodayInput {
 export function courseTasks(course: StudyCourseSummary, input: Omit<TodayInput, "courses">): { tasks: TodayTask[]; more: number } {
 	const tasks: TodayTask[] = [{ kind: "cards", due: course.counts.learning + course.counts.review, fresh: course.counts.new }];
 	let more = 0;
+
+	// In the buffer days before the exam (no new cards then) the plan offers a practice quiz, right after the cards.
+	if (course.daysLeft !== null && course.daysLeft >= 0 && course.bufferDays !== undefined && course.total > 0 && course.daysLeft <= course.bufferDays) {
+		tasks.push({ kind: "exam", daysLeft: course.daysLeft });
+	}
 
 	const lessons = input.chats.filter((c) => c.courseId === course.id && lessonIsOpen(c));
 	for (const l of lessons.slice(0, TODAY_LESSONS_MAX)) {

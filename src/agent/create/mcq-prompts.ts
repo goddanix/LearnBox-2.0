@@ -11,7 +11,7 @@ import { LANGUAGE_HINTS } from "./language.ts";
  * no figure or legend sections (the layout probe adds those).
  */
 
-const SYSTEM = `\
+const HEAD = `\
 Du bist Medizindidaktiker:in und erstellst aus EINER Seite eines Medizin-Skripts oder Foliensatzes \
 Multiple-Choice-Prüfungsfragen im Stil einer echten (Mock-)Klausur, für Medizinstudierende (Ziel: Klausuren \
 und Staatsexamen).
@@ -27,6 +27,12 @@ Werbung, rein dekorativ): gib "questions": [] zurück.
 3. Erstelle sonst {nQuestions} Fragen zu den wichtigsten, prüfungsrelevanten Inhalten der Seite. Jede \
 Frage hat GENAU 4 Antwortoptionen (A-D).
 
+`;
+
+/** The page generator's question format: every topic is asked TWICE with the same four statements (a positive and a negative question). The
+ *  practice quiz does not use it (a pair's explanation gives the other question away): it has its own single-question format
+ *  (agent/create/quiz-prompts.ts) and shares only MCQ_STYLE_REST. */
+export const MCQ_PAIR_FORMAT = `\
 # Format der Fragen (wie in echten Klausuren) - Paare aus positiv + negativ formulierten Fragen
 WICHTIG, keine Ausnahme: Du testest jedes Thema ZWEIMAL mit DENSELBEN vier Aussagen, nur umgekehrt \
 gefragt - das ist eine ausdrückliche Vorgabe, keine Stilfreiheit. Die Wörter "TRUE" und "FALSE" dürfen \
@@ -50,7 +56,11 @@ Optionen sind dann Fortsetzungen des Stamms statt eigenständiger Aussagen - zä
 Frage zusätzlich zu den Paaren, ersetzt kein Paar.
 Jede Option ist eine vollständige, in sich prüfbare Aussage (bzw. bei der Satzvervollständigung ein \
 vollständiges Satzfragment) – kein bloßes Stichwort, genau wie bei einer echten Klausurfrage.
+`;
 
+/** The rest of the question-style rules (several correct answers, the evidence rule, the JSON format): shared by the page generator and the
+ *  practice quiz (agent/create/quiz-prompts.ts), so both ask in the same, tuned exam style. */
+export const MCQ_STYLE_REST = `
 # Mehrfachantworten BEWUSST einsetzen – kein Raten möglich
 WICHTIG, nicht nur gelegentlich: Bei MINDESTENS der Hälfte aller Fragen sind 2 oder 3 der 4 Optionen \
 richtig (nicht nur eine) – das ist eine ausdrückliche Vorgabe, keine Ausnahme, über die ganze Seite \
@@ -89,6 +99,11 @@ Antworte AUSSCHLIESSLICH mit einem JSON-Objekt (kein Text davor oder danach):
 "correct": Liste der Buchstaben ALLER richtigen Optionen (mindestens 1, höchstens 3 – nie alle 4, sonst \
 ist die Frage trivial). Keine prüfbare Seite: {"questions": []}.
 `;
+
+/** The page generator's whole style block: the pair format plus the shared rest (unchanged from the tuned original). */
+export const MCQ_STYLE = MCQ_PAIR_FORMAT + MCQ_STYLE_REST;
+
+const SYSTEM = HEAD + MCQ_STYLE;
 
 export function mcqSystemPrompt(language: CreateLanguage, questionsPerPage: number): string {
 	return SYSTEM.replaceAll("{language}", LANGUAGE_HINTS[language] ?? LANGUAGE_HINTS.auto).replaceAll("{nQuestions}", String(questionsPerPage));

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeftIcon, BookOpenIcon, CalendarClockIcon, ChevronRightIcon, GraduationCapIcon, PauseIcon, PencilIcon, PlusIcon, Undo2Icon } from "lucide-react";
+import { ArrowLeftIcon, BookOpenIcon, CalendarClockIcon, ChevronRightIcon, GraduationCapIcon, HouseIcon, LayersIcon, PauseIcon, PencilIcon, PlusIcon, Undo2Icon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
 import { SidebarToggle, timeAgo } from "@/components/sidebar";
@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { CardFrame } from "@/components/study/card-frame";
 import { SubdeckList } from "@/components/study/subdeck-list";
-import { LESSON_CARDS_MAX, mcqCorrect, mcqSuggestedGrade } from "@/src/core";
+import { LESSON_CARDS_MAX, lessonOnMistakesHref, mcqCorrect, mcqSuggestedGrade, missedCards, nextCourseToStudy } from "@/src/core";
 import type {
 	ChatListItem,
 	StudyCardView,
@@ -100,7 +100,10 @@ export function StudyView({ initialCourseId, initialCardId }: { initialCourseId?
 		<div className="flex h-dvh flex-col" data-testid="study-view">
 			{active ? (
 				<Session
+					key={active.id}
 					course={active}
+					courses={courses ?? []}
+					onSwitch={setActive}
 					lessons={lessons}
 					openCardId={linked.current.course === active.id ? linked.current.card : undefined}
 					onExit={() => {
@@ -341,11 +344,16 @@ interface UndoEntry {
 
 function Session({
 	course,
+	courses,
+	onSwitch,
 	lessons,
 	openCardId,
 	onExit,
 }: {
 	course: StudyCourseSummary;
+	/** Every course (the end of the session offers the next one with cards waiting) and the way to go on with it. */
+	courses: readonly StudyCourseSummary[];
+	onSwitch: (course: StudyCourseSummary) => void;
 	/** Lessons tied to cards: the card on screen lists the ones that started from it. */
 	lessons: ChatListItem[];
 	/** The card to show first (a link from a lesson); the queue takes over after it. */
@@ -364,6 +372,8 @@ function Session({
 	const [error, setError] = useState<string | null>(null);
 	const shownAt = useRef(0);
 	const answered = useRef(0);
+	/** Every answer of this session in order (an undone one is taken out): "Again" ones start the lesson on the mistakes. */
+	const answers = useRef<{ cardId: string; grade: number }[]>([]);
 
 	/** Put a (new) card on screen, front side up. */
 	const show = useCallback((next: StudyNextResult) => {
@@ -437,6 +447,7 @@ function Session({
 					),
 				(next) => {
 					answered.current += 1;
+					answers.current.push({ cardId: entry.cardId, grade });
 					setUndoStack((s) => [...s, entry]);
 					show(next);
 				},
@@ -486,7 +497,11 @@ function Session({
 						);
 		setUndoStack((s) => s.slice(0, -1));
 		void act(call, (next) => {
-			if (entry.kind === "review") answered.current = Math.max(0, answered.current - 1);
+			if (entry.kind === "review") {
+				answered.current = Math.max(0, answered.current - 1);
+				const at = answers.current.map((a) => a.cardId).lastIndexOf(entry.cardId);
+				if (at >= 0) answers.current.splice(at, 1);
+			}
 			show(next);
 		});
 	}, [undoStack, busy, course.id, act, show]);
@@ -604,9 +619,7 @@ function Session({
 						{answered.current > 0 ? `${answered.current} card${answered.current === 1 ? "" : "s"} answered. ` : ""}
 						Nothing else is due in {course.name}.
 					</p>
-					<Button variant="outline" onClick={onExit}>
-						Back to courses
-					</Button>
+					<SessionNextSteps course={course} courses={courses} missed={missedCards(answers.current)} onSwitch={onSwitch} onExit={onExit} />
 				</div>
 			)}
 
@@ -675,6 +688,46 @@ function Session({
 }
 
 /** Edit a card's fields as HTML. Saves go to every card of the same Anki note. */
+/** What the end of a session offers (workflow slice 3): a lesson on the cards missed, the next course with cards waiting, Today. */
+function SessionNextSteps({
+	course,
+	courses,
+	missed,
+	onSwitch,
+	onExit,
+}: {
+	course: StudyCourseSummary;
+	courses: readonly StudyCourseSummary[];
+	/** The cards answered "Again" in this session. */
+	missed: readonly string[];
+	onSwitch: (course: StudyCourseSummary) => void;
+	onExit: () => void;
+}) {
+	const lesson = lessonOnMistakesHref(course.id, missed);
+	const next = nextCourseToStudy(courses, course.id);
+	const step = "inline-flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm transition-colors hover:bg-accent";
+	return (
+		<div className="flex flex-wrap items-center justify-center gap-2" data-testid="study-next-steps">
+			{lesson && (
+				<Link href={lesson} data-testid="study-next-lesson" className={step}>
+					<GraduationCapIcon aria-hidden="true" className="size-4" /> Lesson on your mistakes
+				</Link>
+			)}
+			{next && (
+				<button type="button" data-testid="study-next-course" onClick={() => onSwitch(next)} className={step}>
+					<LayersIcon aria-hidden="true" className="size-4" /> Next: {next.name}
+				</button>
+			)}
+			<Link href="/" data-testid="study-next-today" className={step}>
+				<HouseIcon aria-hidden="true" className="size-4" /> Back to Today
+			</Link>
+			<Button variant="ghost" onClick={onExit}>
+				Back to courses
+			</Button>
+		</div>
+	);
+}
+
 function CardEditor({
 	card,
 	busy,

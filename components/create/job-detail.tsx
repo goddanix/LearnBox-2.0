@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeftIcon, CheckIcon, PlusIcon, SquareIcon, Undo2Icon, XIcon } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeftIcon, CheckIcon, LayersIcon, PlusIcon, SquareIcon, Undo2Icon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { studyApi as api, postJson } from "@/components/study/api";
@@ -39,6 +40,8 @@ export function JobDetail({
 	const [courseId, setCourseId] = useState(remembered);
 	const [newCourse, setNewCourse] = useState("");
 	const [note, setNote] = useState<string | null>(null);
+	/** The course the last adoption went to: the next step, "Study them now", links to it (cleared with the note). */
+	const [studyCourse, setStudyCourse] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 
 	const load = useCallback(async () => {
@@ -72,6 +75,7 @@ export function JobDetail({
 	async function act<T>(run: () => Promise<T>, then?: (out: T) => void) {
 		setBusy(true);
 		setNote(null);
+		setStudyCourse(null);
 		try {
 			const out = await run();
 			then?.(out);
@@ -113,7 +117,10 @@ export function JobDetail({
 				setCourseId(target);
 				return out;
 			},
-			(out) => setNote(`${out.adopted} question${out.adopted === 1 ? "" : "s"} added to your cards.`),
+			(out) => {
+				setNote(`${out.adopted} question${out.adopted === 1 ? "" : "s"} added to your cards.`);
+				if (out.adopted > 0) setStudyCourse(target);
+			},
 		);
 	}
 
@@ -199,8 +206,13 @@ export function JobDetail({
 					<CheckIcon /> Add {chosen.length} to my cards
 				</Button>
 				{note && (
-					<p className="w-full text-xs text-emerald-400" role="status" data-testid="adopt-note">
+					<p className="flex w-full flex-wrap items-center gap-2 text-xs text-emerald-400" role="status" data-testid="adopt-note">
 						{note}
+						{studyCourse && (
+							<Link href={`/study?course=${encodeURIComponent(studyCourse)}`} data-testid="adopt-study" className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-foreground transition-colors hover:bg-accent">
+								<LayersIcon aria-hidden="true" className="size-3" /> Study them now
+							</Link>
+						)}
 					</p>
 				)}
 			</div>

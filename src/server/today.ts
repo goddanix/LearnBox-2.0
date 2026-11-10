@@ -11,6 +11,9 @@ import { weakSpots } from "../core/study-link.ts";
 import { clockAt, groupReviews } from "../core/study-queue.ts";
 import { buildTodayPlan, courseLessons, todayCourse, type CoursePageData, type TodayPlan } from "../core/today.ts";
 import { listCreateJobs } from "./create.ts";
+import type { QuizRunSummary } from "../core/contracts/create-quiz.ts";
+import { quizRuns } from "./create-quiz.ts";
+import { quizStore } from "../store/quizzes.ts";
 import { listLecturesWithCourses } from "./library-course.ts";
 import { stores } from "./stores.ts";
 import { defaultStudyDeps, StudyInputError, studyCourses, type StudyDeps } from "./study.ts";
@@ -22,6 +25,8 @@ export interface TodayDeps {
 	jobs: () => CreateJobSummary[];
 	/** The library's PDFs, each with its course. */
 	lectures: () => LectureSource[];
+	/** The practice quizzes of a course, newest first. */
+	quizzes: (courseId: string) => QuizRunSummary[];
 }
 
 export const defaultTodayDeps = (): TodayDeps => ({
@@ -29,6 +34,7 @@ export const defaultTodayDeps = (): TodayDeps => ({
 	chats: () => stores.chatStore.listChats(),
 	jobs: () => listCreateJobs(),
 	lectures: () => listLecturesWithCourses(),
+	quizzes: (courseId) => quizRuns(courseId, { quizzes: quizStore }),
 });
 
 /** Each course's weak spots, from one read of the ledgers. */
@@ -71,5 +77,6 @@ export function coursePage(courseId: string, now: Date = new Date(), deps: Today
 		lessons: courseLessons(courseId, chats),
 		jobs: jobs.filter((j) => j.courseId === courseId),
 		lectures: courseLectures(courseId, lectures, jobs),
+		quizzes: deps.quizzes(courseId),
 	};
 }

@@ -8,6 +8,7 @@ import { CourseNotes } from "@/components/create/course-notes";
 import { SidebarToggle, timeAgo } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
 import { patchJson, studyApi as api } from "@/components/study/api";
+import { Runs } from "@/components/quiz/quiz-start";
 import { SubdeckTools } from "@/components/course/subdeck-tools";
 import { SubdeckList } from "@/components/study/subdeck-list";
 import { WeakSpots } from "@/components/study/study-view";
@@ -76,6 +77,7 @@ export function CourseView({ courseId }: { courseId: string }) {
 							{createCourse && <SubdeckTools course={createCourse} onChanged={() => void load()} />}
 							<Material courseId={page.course.id} jobs={page.jobs} lectures={page.lectures} />
 							<Lessons lessons={page.lessons} onChanged={() => void load()} />
+							{page.quizzes.length > 0 && <Runs runs={page.quizzes} title="Practice quizzes" />}
 							<section className="overflow-hidden rounded-xl border bg-card" aria-label="Weak spots" data-testid="course-weak">
 								{page.weak.length > 0 ? (
 									<WeakSpots course={page.course} cards={page.weak} lessons={page.lessons} />
@@ -294,12 +296,15 @@ function Actions({ page, onChanged }: { page: CoursePageData; onChanged: () => v
 	const fileInput = useRef<HTMLInputElement>(null);
 	const [uploading, setUploading] = useState(false);
 	const [uploadError, setUploadError] = useState<string | null>(null);
+	/** The PDFs the last upload put into this course: the next step is making flashcards from them. */
+	const [added, setAdded] = useState<{ id: string; title: string }[]>([]);
 
 	/** PDFs added here go into the library and into this course (a PDF that is in the library already is just put into the course). */
 	async function upload(files: FileList | null) {
 		if (!files || files.length === 0) return;
 		setUploading(true);
 		setUploadError(null);
+		setAdded([]);
 		try {
 			const form = new FormData();
 			for (const file of files) form.append("files", file);
@@ -307,15 +312,18 @@ function Actions({ page, onChanged }: { page: CoursePageData; onChanged: () => v
 			const body = (await res.json().catch(() => null)) as { results?: { fileName: string; ok: boolean; source?: LectureSource; error?: string }[]; error?: string } | null;
 			const results = body?.results ?? [];
 			const failed: string[] = results.filter((r) => !r.ok).map((r) => `${r.fileName}: ${r.error ?? "failed"}`);
+			const put: { id: string; title: string }[] = [];
 			for (const r of results) {
 				if (!r.ok || !r.source) continue;
 				try {
 					await api(`/api/library/${encodeURIComponent(r.source.id)}`, patchJson({ courseId: page.course.id }));
+					put.push({ id: r.source.id, title: r.source.title });
 				} catch (e) {
 					failed.push(`${r.fileName}: ${e instanceof Error ? e.message : String(e)}`);
 				}
 			}
 			setUploadError(failed.length > 0 ? failed.join("\n") : !res.ok ? (body?.error ?? "Upload failed") : null);
+			setAdded(put);
 			onChanged();
 		} finally {
 			setUploading(false);
@@ -339,11 +347,11 @@ function Actions({ page, onChanged }: { page: CoursePageData; onChanged: () => v
 				</span>
 				New lesson
 			</Link>
-			<Link href="/chat/new?mode=practice" data-testid="course-practice" className={BUTTON}>
+			<Link href={`/quiz/new?course=${id}`} data-testid="course-practice" className={BUTTON}>
 				<span className={cn("flex size-6 items-center justify-center rounded-md", TASK_TONE.exam)}>
 					<DumbbellIcon className="size-3.5" />
 				</span>
-				Practice
+				Practice quiz
 			</Link>
 			<input ref={fileInput} type="file" accept="application/pdf" multiple hidden data-testid="course-add-pdf-input" onChange={(e) => void upload(e.target.files)} />
 			<button type="button" data-testid="course-add-pdf" disabled={uploading} onClick={() => fileInput.current?.click()} className={cn(BUTTON, "disabled:opacity-60")}>
@@ -352,6 +360,16 @@ function Actions({ page, onChanged }: { page: CoursePageData; onChanged: () => v
 				</span>
 				{uploading ? "Adding…" : "Add PDF"}
 			</button>
+			{added.length > 0 && (
+				<div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground" role="status" data-testid="course-upload-next">
+					<span className="text-emerald-400">{added.length === 1 ? "PDF added to this course." : `${added.length} PDFs added to this course.`}</span>
+					{added.slice(0, 3).map((a) => (
+						<Link key={a.id} href={`/create?lecture=${encodeURIComponent(a.id)}&course=${id}`} data-testid="course-upload-cards" className="inline-flex max-w-xs items-center gap-1.5 rounded-md border bg-card px-2 py-1 text-foreground transition-colors hover:bg-accent">
+							<LayersIcon aria-hidden="true" className="size-3" /> <span className="truncate">Make flashcards{added.length > 1 ? `: ${a.title}` : ""}</span>
+						</Link>
+					))}
+				</div>
+			)}
 			{uploadError && (
 				<p className="w-full whitespace-pre-line rounded-md border border-red-500/40 p-2 text-xs text-red-400" role="alert" data-testid="course-upload-error">
 					{uploadError}

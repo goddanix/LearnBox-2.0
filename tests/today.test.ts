@@ -170,6 +170,34 @@ describe("courseTasks", () => {
 	});
 });
 
+describe("exam practice", () => {
+	const inBuffer = (over: Partial<StudyCourseSummary> = {}) => course("anat", { deadline: "2026-11-12", bufferDays: 5, daysLeft: 4, ...over });
+
+	it("offers a practice quiz right after the cards once the exam is within the buffer days", () => {
+		const { tasks } = courseTasks(inBuffer(), NO_INPUT);
+		assert.deepEqual(tasks, [{ kind: "cards", due: 7, fresh: 10 }, { kind: "exam", daysLeft: 4 }]);
+	});
+
+	it("also offers it on the day of the exam and on the first buffer day, not a day earlier", () => {
+		assert.equal(courseTasks(inBuffer({ daysLeft: 0 }), NO_INPUT).tasks.at(-1)?.kind, "exam");
+		assert.equal(courseTasks(inBuffer({ daysLeft: 5 }), NO_INPUT).tasks.at(-1)?.kind, "exam");
+		assert.ok(!courseTasks(inBuffer({ daysLeft: 6 }), NO_INPUT).tasks.some((t) => t.kind === "exam"));
+	});
+
+	it("does not offer it without an exam, without buffer days, after the exam, or for an empty course", () => {
+		assert.ok(!courseTasks(course("anat"), NO_INPUT).tasks.some((t) => t.kind === "exam"));
+		assert.ok(!courseTasks(inBuffer({ bufferDays: undefined }), NO_INPUT).tasks.some((t) => t.kind === "exam"));
+		assert.ok(!courseTasks(inBuffer({ daysLeft: null }), NO_INPUT).tasks.some((t) => t.kind === "exam"));
+		assert.ok(!courseTasks(inBuffer({ daysLeft: -1 }), NO_INPUT).tasks.some((t) => t.kind === "exam"));
+		assert.ok(!courseTasks(inBuffer({ total: 0 }), NO_INPUT).tasks.some((t) => t.kind === "exam"));
+	});
+
+	it("stands before the lessons", () => {
+		const { tasks } = courseTasks(inBuffer(), { ...NO_INPUT, chats: [chat("c1", { courseId: "anat" })] });
+		assert.deepEqual(tasks.map((t) => t.kind), ["cards", "exam", "lesson"]);
+	});
+});
+
 describe("PDFs without cards", () => {
 	it("suggests making cards from a PDF of the course that no cards job was made from, with its subdeck", () => {
 		const lectures = [lecture("l1", { subdeck: "Bones" }), lecture("l2"), lecture("done"), lecture("elsewhere", { courseId: "bio" }), lecture("none", { courseId: null }), lecture("undecided", { courseId: undefined })];

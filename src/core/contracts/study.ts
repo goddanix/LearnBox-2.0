@@ -139,6 +139,8 @@ export interface StudyCourseSummary {
 	id: string;
 	name: string;
 	deadline?: string;
+	/** The course's review-only days before the exam (the Mac engine always sends it); Today suggests a practice quiz in them. */
+	bufferDays?: number;
 	/** Days to the deadline while it is active (buffer included), else null. */
 	daysLeft: number | null;
 	/** Live cards of the subdecks that are switched on (and of cards without a subdeck). */
