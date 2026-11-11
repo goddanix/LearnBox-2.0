@@ -334,7 +334,7 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 			);
 		} else if (role === "custom") {
 			const marker = m as LhMarkerMessage;
-			if (marker.customType === "plan-block") continue; // UI-only
+			if (marker.customType === "plan-block" || marker.customType === "question-nudge") continue; // UI-only (the nudge is scaffolding of one run)
 			lines.push(`[SYSTEM NOTE] ${marker.content}`);
 		}
 	}

@@ -205,6 +205,16 @@ export const HANDOFF_TEXT =
 	"Take your time here and really think this through. " +
 	"When it's genuinely reasoned out, call plan_init and present the plan; I'll accept it or ask for changes.";
 
+/** The question nudge (owner, 2026-11-11: "ich möchte die Frage immer als Fragemodul mit Anklicken haben"): the model-facing text
+ *  of the hidden `question-nudge` marker. A teach turn that ends without any tool call while the lesson is mid-plan gets this ONE
+ *  more call (at most twice per run — see core/question-guard.ts): a question written as text can never be answered in the dock.
+ *  Scaffolding, not speech — the UI renders nothing for the marker. */
+export const QUESTION_NUDGE_TEXT =
+	"Your last reply ended the turn without a question tool call, so the learner has no question module to answer — " +
+	"a question written as text cannot be answered. If you meant to ask something, call quiz (or ask_user_question) now " +
+	"with that question and its options, tagged with the nodeId; do not repeat the teaching text. " +
+	"If the lesson has nothing left to ask, end the turn without further text.";
+
 // ─── Practice sessions (owner, 2026-10-04) — marker + ack texts ──────────────
 // Single-sourced here per the marker law: the model-facing text of every
 // custom marker lives in core/contracts, never in the flattening seam.

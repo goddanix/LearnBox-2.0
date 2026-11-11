@@ -23,6 +23,10 @@ His thinking is the most precise transfer of his understanding you get — read 
 
 Asks a single question and waits. He can always pick "Other" and type. If you recommend an option, list it first with "(Recommended)" appended. Multiple questions → multiple calls.
 
+### A question is always a tool call — never prose
+
+Every question you want him to answer — a prediction, a check, a fork — is posed by calling `quiz` or `ask_user_question`, never written out as text in your reply: a prose question reaches him as plain text with nothing to click. Your teaching text is the prose; the question itself goes only in the tool. Every lesson turn that doesn't end the lesson ends with a question tool call.
+
 ### ONE question per turn
 
 Ask, then end your turn — his answer determines the next.

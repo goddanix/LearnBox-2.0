@@ -465,6 +465,9 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			});
 			return;
 		}
+		case "question-nudge":
+			// UI-only (owner, 2026-11-11): the hidden re-ask hint — the model reads it, the learner never sees a card or a line.
+			return;
 		case "problem-dismissed":
 			// UI-only (the ask-style dismissal): the synthesized conclude
 			// pair — which rides the NEXT input — carries the record's face.

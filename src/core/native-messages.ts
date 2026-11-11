@@ -40,6 +40,7 @@ import {
 	CONCLUDE_ACK_TEXT,
 	HANDOFF_TEXT,
 	NEXT_PROBLEM_TEXT,
+	QUESTION_NUDGE_TEXT,
 	THINKING_LABEL,
 } from "./contracts/chat.ts";
 import { LECTURE_DEPTHS, LECTURE_DEPTH_GUIDE, type LectureContextData, type SessionLecture } from "./contracts/library.ts";
@@ -77,6 +78,7 @@ export interface LhMarkerMessage {
 		| "practice-thinking"
 		| "practice-next"
 		| "problem-dismissed"
+		| "question-nudge"
 		| "compaction";
 	/** The model-facing text ("" for plan blocks — UI-only). */
 	content: string;
@@ -214,6 +216,21 @@ export function newHandoffMessage(chatId: string): LhMarkerMessage {
 		content: HANDOFF_TEXT,
 		display: true,
 		details: { chatId },
+		timestamp: Date.now(),
+	};
+}
+
+/** The hidden question nudge (owner, 2026-11-11): a teach turn that ended without a question tool call mid-lesson gets one more call
+ *  with this marker — the model reads QUESTION_NUDGE_TEXT, the UI renders nothing (projectMarker has no card for it). Random id:
+ *  every nudge is its own record entry (at most two per run). */
+export function newQuestionNudgeMessage(): LhMarkerMessage {
+	return {
+		id: `nudge_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
+		role: "custom",
+		customType: "question-nudge",
+		content: QUESTION_NUDGE_TEXT,
+		display: false,
+		details: null,
 		timestamp: Date.now(),
 	};
 }
@@ -771,7 +788,7 @@ export function nativeInputCause(message: AgentMessage, history: readonly AgentM
 	if (message.role === "custom") {
 		if (["probe-handoff", "subagent-steer", "subagent-abort"].includes(message.customType)) return "automatic";
 		if (["practice-thinking", "practice-next"].includes(message.customType)) return "learner";
-		return ["graph-context", "lecture-context", "study-context", "plan-block", "problem-dismissed", "compaction"].includes(message.customType) ? "neutral" : "unrecognizable";
+		return ["graph-context", "lecture-context", "study-context", "plan-block", "problem-dismissed", "question-nudge", "compaction"].includes(message.customType) ? "neutral" : "unrecognizable";
 	}
 	if (message.role === "toolResult") {
 		if (!(QUESTION_TOOLS as readonly string[]).includes(message.toolName) || message.isError || message.details == null || (message.details as { dismissed?: boolean }).dismissed) return "neutral";

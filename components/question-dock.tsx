@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
-import { useEnterSubmits } from "@/components/enter-submits";
+import { buttonKeepsNativeEnter, useEnterSubmits } from "@/components/enter-submits";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { cn } from "@/lib/utils";
 import {
@@ -251,6 +251,15 @@ export function QuestionDockBar({
 	);
 }
 
+/** The digit that picks a row (owner, 2026-11-11): a quiet mono hint at the row's right edge. */
+function KeyHint({ n }: { n: number }) {
+	return (
+		<span aria-hidden data-testid="key-hint" className="ml-auto shrink-0 self-start pl-2 pt-0.5 font-mono text-xs text-muted-foreground/60">
+			{n}
+		</span>
+	);
+}
+
 /** The expanded question: label, question, options, and the unified bottom row. */
 function QuestionDockForm({
 	toolName,
@@ -426,9 +435,14 @@ function QuestionDockForm({
 	   ↑/↓ walk EVERY answerable row in order — options first, then the
 	   quiz's "I don't know" or the ask's "Other…" (whichever exists) —
 	   CLAMPED at the ends, no wrap (owner: faster to navigate when the
-	   walk stops at the last row). Space acts on the walked row exactly
-	   like a click (multi toggles, single displaces; Other also focuses
-	   its input for typing), Enter submits once an answer exists.
+	   walk stops at the last row). The DIGITS 1–9 pick a row directly
+	   (owner, 2026-11-11: "1, 2, 3 oder 4 wählt die Antwort"): 1… are the
+	   options in display order, the next digit is the trailing row (quiz
+	   "I don't know", ask "Other…"); a digit acts exactly like a click
+	   (multi toggles, single displaces; Other also focuses its input for
+	   typing). SPACE SUBMITS once an answer exists — walked or not — and
+	   Enter keeps submitting (useEnterSubmits); before any answer exists
+	   Space keeps its old job: it acts on the walked row like a click.
 	   Tab toggles FOCUS between the thinking field and the answer rows
 	   (owner round 3) — nothing else; Shift+Tab is NOT ours (the global
 	   thinking-level cycle owns it). Two guards keep native behavior
@@ -439,6 +453,7 @@ function QuestionDockForm({
 	   expanded — collapsed, the bar's native Enter expands it. */
 	const [kbdIdx, setKbdIdx] = useState<number | null>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
+	const spaceHandled = useRef(false);
 	const otherInputRef = useRef<HTMLInputElement>(null);
 	const thinkingRef = useRef<HTMLTextAreaElement>(null);
 	// One row past the options is the trailing row: quiz → don't-know,
@@ -537,18 +552,50 @@ function QuestionDockForm({
 						Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)),
 					),
 				);
-			} else if (e.key === " ") {
-				if (kbdIdx === null) return; // plain Space keeps scrolling the page
+			} else if (/^[1-9]$/.test(e.key)) {
+				// Direct pick (owner, 2026-11-11): the digit IS the row — options
+				// first, then the trailing row. A digit past the last row is not
+				// ours (it stays inert, no beep, no scroll).
+				const idx = Number(e.key) - 1;
+				if (idx >= rowCount) return;
 				e.preventDefault();
-				kbdAct(kbdIdx);
+				setKbdIdx(idx);
+				kbdAct(idx);
+			} else if (e.key === " ") {
+				if (canSubmit) {
+					// Space submits once an answer exists (owner, 2026-11-11) — except
+					// on a keyboard-focused button OUTSIDE the answer rows (a menu
+					// walked with arrows keeps its native Space). Rides submit() so the
+					// dictation-flush law is shared with Enter and the button.
+					if (t?.tagName === "BUTTON" && !t.closest("[data-kbdrow]") && buttonKeepsNativeEnter(t)) return;
+					e.preventDefault();
+					spaceHandled.current = true;
+					submit();
+				} else if (kbdIdx !== null) {
+					// No answer yet: Space is still a click on the walked row.
+					e.preventDefault();
+					spaceHandled.current = true;
+					kbdAct(kbdIdx);
+				}
+				// else: plain Space keeps scrolling the page
 			} else if (e.key === "Enter") {
 				if (kbdIdx === null || !canSubmit) return;
 				e.preventDefault();
 				submit();
 			}
 		};
+		// A button activates on Space's KEYUP in some engines: a Space we consumed on keydown must not also click whatever holds focus.
+		const onKeyUp = (e: KeyboardEvent) => {
+			if (e.key !== " " || !spaceHandled.current) return;
+			spaceHandled.current = false;
+			e.preventDefault();
+		};
 		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
+		document.addEventListener("keyup", onKeyUp);
+		return () => {
+			document.removeEventListener("keydown", onKeyDown);
+			document.removeEventListener("keyup", onKeyUp);
+		};
 	});
 
 	// Keep the walked row visible (the question area scrolls internally).
@@ -634,6 +681,7 @@ function QuestionDockForm({
 											</ToolContentResponse>
 										)}
 									</span>
+									{i < 9 && <KeyHint n={i + 1} />}
 								</button>
 							);
 						})}
@@ -665,6 +713,7 @@ function QuestionDockForm({
 									{sel.dontKnow && <span className="size-1.5 rounded-full bg-current" />}
 								</span>
 								<span>I don't know</span>
+								{optionCount < 9 && <KeyHint n={optionCount + 1} />}
 							</button>
 						)}
 
@@ -734,6 +783,7 @@ function QuestionDockForm({
 									className="lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
 									onClick={(e) => e.stopPropagation()}
 								/>
+								{optionCount < 9 && <KeyHint n={optionCount + 1} />}
 							</div>
 						)}
 					</div>
@@ -916,7 +966,11 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+								{compactionRunning
+								? "compacting session…"
+								: qd.mode === "text"
+									? "↵ submits · ⇧↵ newline"
+									: `${optionCount > 1 ? `1–${Math.min(optionCount, 9)}` : "1"} choose · space/↵ submits · ⇧↵ newline`}
 						</span>
 						<Button
 							type="submit"

@@ -19,7 +19,9 @@ import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserTool } from "./tools/send-to-user.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, type EnabledTools } from "../core/pending.ts";
-import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
+import { toLlmMessages, nativeInputCause, newQuestionNudgeMessage, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
+import { needsQuestionNudge } from "../core/question-guard.ts";
+import type { PlanTree } from "../core/contracts/plan.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 
@@ -174,7 +176,10 @@ function makeQuestionStopper(kind: AgentKind) {
 	};
 }
 
-function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[]) {
+/** What the question guard reads of the chat when a turn ends (the teacher passes it; absent = no guard). */
+type QuestionGuardSource = () => { tree: PlanTree | null; done: boolean };
+
+function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], questionGuard?: QuestionGuardSource) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
 	// the session's conversation engine — practice rides the same
 	// conversation-spec resolution as teaching); the cast keeps AgentKind
@@ -189,6 +194,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	// the normal no-observer path (tests, env-off).
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, kind) : undefined;
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
+	// THE QUESTION GUARD (owner, 2026-11-11): hints sent in THIS run (a fresh agent per turn, so the budget resets per learner turn).
+	let questionNudges = 0;
 	const agent = new Agent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -215,7 +222,19 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn) => (stopper(turn) ? { action: "end" } : undefined),
+		finishTurn: (turn) => {
+			if (stopper(turn)) return { action: "end" };
+			// A teach turn that ends with no tool call mid-lesson wrote its question as TEXT (nothing to click): hand the model a hidden
+			// marker through the steering queue — the loop polls it right after this hook, so it rides ONE more call of this very run.
+			if (questionGuard) {
+				const lesson = questionGuard();
+				if (needsQuestionNudge({ turn, ...lesson, nudges: questionNudges, queued: agent.hasQueuedMessages() })) {
+					questionNudges++;
+					agent.steer(newQuestionNudgeMessage());
+				}
+			}
+			return undefined;
+		},
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
@@ -289,7 +308,14 @@ export function createTeacherAgent(
 	opts: AgentBuildOptions = {},
 ) {
 	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
-	return baseAgentOptions("teacher", opts, Object.values(tools));
+	// The question guard needs the chat record (the saved plan tree, the done tick): only with the storage wiring.
+	const guard: QuestionGuardSource | undefined = ctx
+		? () => {
+				const record = ctx.chatStore.getChat(ctx.chatId);
+				return { tree: record?.tree ?? null, done: Boolean(record?.doneAt) };
+			}
+		: undefined;
+	return baseAgentOptions("teacher", opts, Object.values(tools), guard);
 }
 
 /** The bare teach question set (tests, bare agents): quiz with the shared
