@@ -14,7 +14,8 @@ import { CardsView } from "../components/cards/cards-view.tsx";
 import { cardChanges } from "../components/cards/card-editor-panel.tsx";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { StudyInputError } from "../src/core/study-engine.ts";
-import { cardCounters, editCard, readCard, searchCards, type BrowseDeps } from "../src/server/cards.ts";
+import { bulkNotice } from "../components/cards/bulk-text.ts";
+import { bulkCards, cardCounters, editCard, readCard, searchCards, type BrowseDeps } from "../src/server/cards.ts";
 import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS } from "./helpers/card-fixtures.ts";
 
 const originalFetch = globalThis.fetch;
@@ -49,6 +50,12 @@ beforeEach(() => {
 				posts.push(body);
 				clock += 60_000;
 				return json(editCard(body, new Date(clock), deps));
+			}
+			if (url.pathname === "/api/cards/bulk" && init?.method === "POST") {
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				posts.push(body);
+				clock += 60_000;
+				return json(bulkCards(body, new Date(clock), deps));
 			}
 			if (url.pathname === "/api/cards") return json(searchCards({ q: url.searchParams.get("q"), sort: url.searchParams.get("sort"), dir: url.searchParams.get("dir") }, NOW, deps));
 			const one = /^\/api\/cards\/([^/]+)$/.exec(url.pathname);
@@ -500,5 +507,229 @@ describe("what the editor sends", () => {
 
 	it("the tag list counts as changed by its order and spelling", () => {
 		assert.deepEqual(cardChanges(detail(), draft({ tags: ["create::lecture_1::s004"] })), { tags: ["create::lecture_1::s004"] });
+	});
+});
+
+// ─── many cards at once ──────────────────────────────────────────────────────
+
+const dialog = () => $("cards-delete-dialog");
+const selectRows = async (...cardIds: string[]) => {
+	await selectCard(cardIds[0]!);
+	for (const id of cardIds.slice(1)) await click($$("cards-row").find((r) => r.dataset.id === id)!, { metaKey: true });
+};
+const live = (id: string) => deps.store.readCards().find((c) => c.id === id);
+
+describe("actions on many cards", () => {
+	it("the bar says how many are selected; without a selection it is there but its buttons are off", async () => {
+		await mount();
+		assert.match($("cards-bulk")!.textContent!, /No cards selected/);
+		for (const id of ["cards-bulk-move", "cards-bulk-tags", "cards-bulk-status", "cards-bulk-importance", "cards-bulk-delete"]) assert.equal(($(id) as HTMLButtonElement).disabled, true, id);
+		await selectRows("c1", "c2", "c5");
+		assert.match($("cards-bulk")!.textContent!, /3 cards:/);
+		assert.equal(($("cards-bulk-delete") as HTMLButtonElement).disabled, false);
+		await key($("cards-table"), "Escape");
+		assert.match($("cards-bulk")!.textContent!, /No cards selected/);
+		await selectCard("c1");
+		assert.match($("cards-bulk")!.textContent!, /1 card:/, "one card gets the bar too");
+		assert.ok($("card-editor"), "and the editor");
+	});
+
+	it("pauses and resumes the selection from the Status menu", async () => {
+		await mount();
+		await selectRows("c1", "c5");
+		await click($("cards-bulk-status"));
+		await click($("cards-bulk-suspend"));
+		await settle(60);
+		assert.deepEqual(posts.at(-1), { action: "suspend", ids: ["c1", "c5"] });
+		assert.equal(live("c1")!.suspended, true);
+		assert.equal(live("c5")!.suspended, true);
+		assert.match($("cards-notice")!.textContent!, /Paused 2 cards\./);
+		assert.match(rowText("c1"), /Paused/, "the table shows it");
+		await click($("cards-bulk-status"));
+		await click($("cards-bulk-unsuspend"));
+		await settle(60);
+		assert.equal(live("c1")!.suspended, undefined);
+		assert.match($("cards-notice")!.textContent!, /Resumed 2 cards\./);
+	});
+
+	it("buries until tomorrow and unburies", async () => {
+		await mount();
+		await selectRows("c1", "c2");
+		await click($("cards-bulk-status"));
+		await click($("cards-bulk-bury"));
+		await settle(60);
+		assert.match($("cards-notice")!.textContent!, /Buried 2 cards until tomorrow/);
+		assert.equal(live("c1")!.buriedUntil, "2026-11-13");
+		await click($("cards-bulk-status"));
+		await click($("cards-bulk-unbury"));
+		await settle(60);
+		assert.equal(live("c1")!.buriedUntil, undefined);
+	});
+
+	it("sets the importance of the selection to one of the four", async () => {
+		await mount();
+		await selectRows("c1", "c5");
+		await click($("cards-bulk-importance"));
+		assert.deepEqual([...document.querySelectorAll('[data-testid^="cards-bulk-importance-"]')].map((b) => b.getAttribute("data-testid")), ["cards-bulk-importance-core", "cards-bulk-importance-good", "cards-bulk-importance-detail", "cards-bulk-importance-none"]);
+		await click($("cards-bulk-importance-detail"));
+		await settle(60);
+		assert.deepEqual(posts.at(-1), { action: "importance", importance: "detail", ids: ["c1", "c5"] });
+		assert.deepEqual([live("c1")!.tier, live("c1")!.core, live("c5")!.tier], [3, false, 3]);
+		assert.match($("cards-notice")!.textContent!, /Changed the importance of 2 cards/);
+	});
+
+	it("adds tags to the selection and takes them away again", async () => {
+		await mount();
+		await selectRows("c1", "c5");
+		await click($("cards-bulk-tags"));
+		const input = $("card-tag-input");
+		await type(input, "Revise");
+		await key(input, "Enter");
+		await click($("cards-bulk-tags-add"));
+		await settle(60);
+		assert.deepEqual(posts.at(-1), { action: "tags-add", tags: ["Revise"], ids: ["c1", "c5"] });
+		assert.deepEqual(live("c5")!.tags, ["Revise"]);
+		assert.ok(live("c1")!.tags.includes("Revise"));
+		assert.equal($("cards-bulk-tags-panel"), null, "the panel closes after the action");
+		await click($("cards-bulk-tags"));
+		await type($("card-tag-input"), "Revise");
+		await key($("card-tag-input"), "Enter");
+		await click($("cards-bulk-tags-remove"));
+		await settle(60);
+		assert.deepEqual(live("c5")!.tags, []);
+		assert.match($("cards-notice")!.textContent!, /Removed tags from 2 cards/);
+	});
+
+	it("moves the selection to a course and a subdeck", async () => {
+		await mount();
+		await selectRows("c1", "c2");
+		await click($("cards-bulk-move"));
+		assert.equal(chosen($("cards-bulk-course")), "anatomy", "it starts at the course of the first selected card");
+		await choose($("cards-bulk-course"), "physio");
+		await type($("cards-bulk-subdeck"), "Kidney");
+		await click($("cards-bulk-move-go"));
+		await settle(60);
+		assert.deepEqual(posts.at(-1), { action: "move", course: "physio", subdeck: "Kidney", ids: ["c1", "c2"] });
+		assert.deepEqual([live("c1")!.courseId, live("c1")!.topic, live("c2")!.courseId], ["physio", "Kidney", "physio"]);
+		assert.match($("cards-notice")!.textContent!, /Moved 2 cards\./);
+		assert.match(rowText("c1"), /Physiology/);
+	});
+
+	it("a menu closes on Escape, and the selection stays", async () => {
+		await mount();
+		await selectRows("c1", "c2");
+		await click($("cards-bulk-status"));
+		assert.ok($("cards-bulk-suspend"));
+		await act(async () => {
+			document.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" }));
+		});
+		assert.equal($("cards-bulk-suspend"), null);
+		assert.match($("cards-count")!.textContent!, /2 selected/);
+	});
+
+	it("Delete asks first, says how many, and Cancel changes nothing", async () => {
+		await mount();
+		await selectRows("c1", "c2", "c5");
+		await click($("cards-bulk-delete"));
+		assert.match($("cards-delete-title")!.textContent!, /Delete 3 cards\?/);
+		assert.match(dialog()!.textContent!, /review history stays/);
+		assert.match(dialog()!.textContent!, /phone drops them/);
+		await click($("cards-delete-cancel"));
+		assert.equal(dialog(), null);
+		assert.equal(posts.length, 0);
+		assert.equal(deps.store.readCards().length, CARDS.length);
+	});
+
+	it("Escape closes the dialog and goes no further; the selection is still there", async () => {
+		await mount();
+		await selectRows("c1", "c2");
+		await click($("cards-bulk-delete"));
+		await act(async () => {
+			document.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" }));
+		});
+		assert.equal(dialog(), null);
+		assert.match($("cards-count")!.textContent!, /2 selected/);
+	});
+
+	it("deletes after the confirmation, says so, and Undo brings the cards back with their history", async () => {
+		await mount();
+		await selectRows("c1", "c2", "c5");
+		await click($("cards-bulk-delete"));
+		await click($("cards-delete-confirm"));
+		await settle(80);
+		assert.deepEqual(posts.at(-1), { action: "delete", ids: ["c1", "c2", "c5"] });
+		assert.equal(dialog(), null);
+		assert.equal(deps.store.readCards().length, CARDS.length - 3);
+		assert.deepEqual(rowIds().sort(), ["c3", "c4", "c6", "c7"], "gone from the table");
+		assert.match($("cards-notice")!.textContent!, /Deleted 3 cards\./);
+		assert.match($("cards-bulk")!.textContent!, /No cards selected/, "and nothing is selected any more");
+		assert.ok($("cards-undo"));
+		const reviews = deps.store.readReviews().length;
+		await click($("cards-undo"));
+		await settle(80);
+		assert.deepEqual(posts.at(-1), { action: "restore", ids: ["c1", "c2", "c5"] });
+		assert.equal(deps.store.readCards().length, CARDS.length);
+		assert.equal(rowIds().length, CARDS.length);
+		assert.match($("cards-notice")!.textContent!, /Brought back 3 cards\./);
+		assert.equal($("cards-undo"), null, "one Undo, once");
+		assert.equal(deps.store.readReviews().length, reviews);
+	});
+
+	it("the Delete key on the table asks too (Backspace as well)", async () => {
+		await mount();
+		await selectCard("c4");
+		await key($("cards-table"), "Delete");
+		assert.match($("cards-delete-title")!.textContent!, /Delete this card\?/);
+		await click($("cards-delete-cancel"));
+		await key($("cards-table"), "Backspace");
+		assert.ok(dialog());
+		await click($("cards-delete-confirm"));
+		await settle(80);
+		assert.equal(live("c4"), undefined);
+		assert.match($("cards-notice")!.textContent!, /Deleted 1 card\./);
+	});
+
+	it("Delete with nothing selected does nothing", async () => {
+		await mount();
+		await key($("cards-table"), "Delete");
+		assert.equal(dialog(), null);
+	});
+
+	it("a refused action shows the reason in the line and changes nothing", async () => {
+		await mount();
+		await selectRows("c1");
+		await click($("cards-bulk-move"));
+		await choose($("cards-bulk-course"), "physio");
+		await type($("cards-bulk-subdeck"), "x".repeat(81));
+		await click($("cards-bulk-move-go"));
+		await settle(60);
+		assert.match($("cards-notice")!.textContent!, /1-80 characters/);
+		assert.equal(live("c1")!.courseId, "anatomy");
+	});
+
+	it("the notice can be dismissed", async () => {
+		await mount();
+		await selectRows("c1");
+		await click($("cards-bulk-status"));
+		await click($("cards-bulk-suspend"));
+		await settle(60);
+		await click($("cards-notice-dismiss"));
+		assert.equal($("cards-notice"), null);
+	});
+});
+
+describe("what the screen says after an action", () => {
+	const r = (over: Partial<Parameters<typeof bulkNotice>[0]>) => bulkNotice({ action: "move", changed: 0, unchanged: 0, missing: 0, ...over });
+
+	it("one card or many, and why the rest did not change", () => {
+		assert.equal(r({ action: "suspend", changed: 1 }), "Paused 1 card.");
+		assert.equal(r({ action: "suspend", changed: 3, unchanged: 1 }), "Paused 3 cards. 1 was already like that.");
+		assert.equal(r({ action: "tags-add", changed: 2, unchanged: 2 }), "Added tags to 2 cards. 2 were already like that.");
+		assert.equal(r({ action: "delete", changed: 5, missing: 2 }), "Deleted 5 cards. 2 not found (the list was out of date).");
+	});
+
+	it("nothing changed says so", () => {
+		assert.equal(r({ action: "importance", unchanged: 4 }), "Nothing changed — the cards were already like that.");
+		assert.equal(r({ action: "restore" }), "Nothing to bring back.");
 	});
 });

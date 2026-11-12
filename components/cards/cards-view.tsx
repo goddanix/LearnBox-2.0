@@ -9,12 +9,15 @@ import { Button } from "@/components/ui/button";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { cn } from "@/lib/utils";
 import { EMPTY_SELECTION, clickSelect, composeQuery, moveSelect, pruneSelection, selectAll } from "@/src/core";
-import type { CardDetail, CardFacetCourse, CardFacets, CardList, CardSelection, CardSortKey } from "@/src/core";
+import type { CardBulkResult, CardDetail, CardFacetCourse, CardFacets, CardList, CardSelection, CardSortKey } from "@/src/core";
 import { CARD_COLUMNS, DEFAULT_COLUMNS, DEFAULT_SORT, loadColumns, loadSort, nextSort, saveColumns, saveSort, type CardSort } from "./card-columns";
+import { bulkNotice } from "./bulk-text";
 import { CardEditorPanel, type CardChanges } from "./card-editor-panel";
 import { CardPreview } from "./card-preview";
+import { CardsBulkBar } from "./cards-bulk-bar";
 import { CardsFilterPane } from "./cards-filter-pane";
 import { CardsTable, type RowClick } from "./cards-table";
+import { DeleteCardsDialog } from "./delete-cards-dialog";
 
 /** How long the search line rests before it is run (Enter runs it at once). */
 const SEARCH_DELAY_MS = 250;
@@ -37,6 +40,10 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 	const [detailError, setDetailError] = useState<string | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState<string | null>(null);
+	const [bulkBusy, setBulkBusy] = useState(false);
+	/** The line under the count: what the last bulk action did, with an Undo after a delete. */
+	const [notice, setNotice] = useState<{ text: string; undo: string[] | null; error?: boolean } | null>(null);
+	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [now, setNow] = useState(() => new Date());
 	const searchRef = useRef<HTMLInputElement>(null);
 	const tableRef = useRef<HTMLDivElement>(null);
@@ -150,6 +157,29 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 		}
 	};
 
+	/** One action on the selected cards. The answer says what changed; the event makes this screen (and any other that shows cards) read again. */
+	const runBulk = async (body: Record<string, unknown>, ids: string[] = [...selection.ids]) => {
+		if (ids.length === 0 || bulkBusy) return;
+		setBulkBusy(true);
+		try {
+			const result = await api<CardBulkResult>("/api/cards/bulk", postJson({ ...body, ids }));
+			setNotice({ text: bulkNotice(result), undo: result.action === "delete" && result.changed > 0 ? ids : null });
+			window.dispatchEvent(new Event(STUDY_CHANGED));
+		} catch (e) {
+			setNotice({ text: e instanceof Error ? e.message : String(e), undo: null, error: true });
+		} finally {
+			setBulkBusy(false);
+			setConfirmDelete(false);
+		}
+	};
+
+	// a message with no Undo goes by itself; one with an Undo stays until it is dismissed or the next action
+	useEffect(() => {
+		if (!notice || notice.undo) return;
+		const timer = setTimeout(() => setNotice(null), 6000);
+		return () => clearTimeout(timer);
+	}, [notice]);
+
 	/** Everything on screen is read again (the cards changed somewhere: here, in the review, in a lesson). */
 	const refresh = useCallback(() => {
 		void loadList(query, sort);
@@ -184,6 +214,10 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 		} else if (mod && e.key.toLowerCase() === "a") {
 			e.preventDefault();
 			setSelection(selectAll(order));
+		} else if ((e.key === "Delete" || e.key === "Backspace") && selection.ids.length > 0) {
+			// asks first: the dialog says how many and that it can be undone
+			e.preventDefault();
+			setConfirmDelete(true);
 		} else if (e.key === "Escape" && selection.ids.length > 0) {
 			// one Esc, one layer: it clears the selection and goes no further
 			e.preventDefault();
@@ -262,6 +296,28 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 							<span>Loading…</span>
 						)}
 					</div>
+					<CardsBulkBar
+						count={selection.ids.length}
+						courses={facets?.courses ?? []}
+						defaultCourseId={rows.find((r) => r.id === selection.ids[0])?.courseId ?? null}
+						tagSuggestions={tagNames}
+						busy={bulkBusy}
+						onRun={(body) => void runBulk(body)}
+						onDelete={() => setConfirmDelete(true)}
+					/>
+					{notice && (
+						<p role="status" data-testid="cards-notice" className={cn("flex items-center gap-2 border-b px-3 py-1 text-xs", notice.error ? "text-red-400" : "text-muted-foreground")}>
+							<span className="flex-1">{notice.text}</span>
+							{notice.undo && (
+								<Button variant="outline" size="sm" disabled={bulkBusy} data-testid="cards-undo" onClick={() => void runBulk({ action: "restore" }, notice.undo!)}>
+									Undo
+								</Button>
+							)}
+							<button type="button" aria-label="Dismiss" data-testid="cards-notice-dismiss" onClick={() => setNotice(null)} className="text-muted-foreground hover:text-foreground">
+								<XIcon className="size-3.5" />
+							</button>
+						</p>
+					)}
 					{list && rows.length === 0 ? (
 						<p className="p-6 text-sm text-muted-foreground" data-testid="cards-empty">
 							{list.all === 0 ? "There are no cards yet." : "No card matches this search."}
@@ -285,6 +341,9 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 						/>
 				</aside>
 			</div>
+			{confirmDelete && selection.ids.length > 0 && (
+				<DeleteCardsDialog count={selection.ids.length} busy={bulkBusy} onClose={() => setConfirmDelete(false)} onConfirm={() => void runBulk({ action: "delete" })} />
+			)}
 		</div>
 	);
 }
