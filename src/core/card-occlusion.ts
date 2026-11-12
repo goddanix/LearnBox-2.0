@@ -216,6 +216,38 @@ export function nearbyNumberLabel(layout: Pick<PageLayout, "lines">, box: Box): 
 }
 
 /**
+ * Does this occlusion name a label the model found as a text line (L… / O… / G… id) that holds no number? Then the NAME is what
+ * stands in the picture. A line that starts with a number is the printed digit of a numbered figure — that stays visible.
+ */
+function printedAsText(c: OcclusionCard, lines: LineIndex): boolean {
+	if (c.sourceIds.length === 0) return false; // an estimated box: could be a digit as well as a name — better not cover it
+	return c.sourceIds.every((id) => leadingNumber(lines.get(id)?.text) === "");
+}
+
+/** A label counts as standing IN the picture when at least this share of its box lies inside it. */
+const LABEL_INSIDE_RATIO = 0.9;
+/** Margin around a covered label for its marker (page-normalised, before the cut to the picture). */
+const LABEL_MARKER_PAD = 0.004;
+
+/**
+ * Where the labels printed in a picture sit, for the picture `figure` (page-normalised): the boxes to cover in the shared
+ * picture and the marker box of each gap (both figure-local 0..1). A label that does not lie inside the picture has no place.
+ */
+export function labelPlacements(
+	labelBoxes: Readonly<Record<string, Box>> | undefined,
+	figure: Box,
+): { covers: Record<string, Box>; markers: Record<string, Box> } {
+	const covers: Record<string, Box> = {};
+	const markers: Record<string, Box> = {};
+	for (const [key, box] of Object.entries(labelBoxes ?? {})) {
+		if (!validBbox(box) || bboxOverlapRatio(box, figure) < LABEL_INSIDE_RATIO) continue;
+		covers[key] = toLocal(box, figure);
+		markers[key] = toLocal(padBbox(box, LABEL_MARKER_PAD), figure);
+	}
+	return { covers, markers };
+}
+
+/**
  * The atlas mode's alternative to single occlusions: ONE cloze card with the untouched figure (always
  * visible) and its whole legend underneath — each structure its own gap, the printed number stays visible,
  * only the term is hidden. One note makes several cards (one per gap), so every structure is asked on its
@@ -239,6 +271,7 @@ export function expandWholeImage(
 	const gaps: string[] = [];
 	const markerBoxes: Record<string, Box> = {};
 	const markerNums: Record<string, string> = {};
+	const labelBoxes: Record<string, Box> = {};
 	let anyEstimated = false;
 	expanded.forEach((c, k) => {
 		const i = k + 1;
@@ -256,11 +289,19 @@ export function expandWholeImage(
 			// Figure-local to the picture SHOWN here (`fig`), not to the occlusion's figure box — they can differ.
 			markerBoxes[String(i)] = toLocal(c.markerBbox, fig);
 			markerNums[String(i)] = n;
+		} else if (printedAsText(c, lines) && c.boxes.length > 0) {
+			// The name stands in the picture as plain text (no printed number to point at): the picture is drawn with it covered and
+			// the gap's marker sits on it — otherwise the figure would show every answer and nothing says which structure is asked.
+			const box = union(c.boxes);
+			if (bboxOverlapRatio(box, fig) >= LABEL_INSIDE_RATIO) labelBoxes[String(i)] = box;
 		}
 		gaps.push(`${n ? `${n} ` : ""}{{c${i}::${c.label}}}`);
 	});
 	if (gaps.length === 0) return { cards: [], dropped: [...dropped, { reason: "No named structures for a whole-figure card", raw }] };
 
+	const placed = labelPlacements(labelBoxes, fig);
+	Object.assign(markerBoxes, placed.markers);
+	for (const key of Object.keys(placed.markers)) markerNums[key] = "";
 	const card: LegendClozeCard = {
 		...base,
 		id: "",
@@ -271,6 +312,7 @@ export function expandWholeImage(
 		legendCloze: true,
 		markerBoxes,
 		markerNums,
+		...(Object.keys(labelBoxes).length > 0 ? { labelBoxes } : {}),
 		warnings: anyEstimated ? ["Some terms are anchored on estimated boxes — please check the picture and the numbering"] : [],
 	};
 	return { cards: [card], dropped };

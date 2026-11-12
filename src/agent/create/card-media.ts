@@ -10,6 +10,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { COVER_WARNING, MASK_VERSION, MAX_COVER_RATIO, maskInputs } from "../../core/card-media.ts";
+import { labelPlacements } from "../../core/card-occlusion.ts";
 import { padBbox } from "../../core/card-util.ts";
 import type { CardDraft, CardPageResult, LegendClozeCard } from "../../core/contracts/create-cards.ts";
 import type { Box, Raster } from "../../core/contracts/page-layout.ts";
@@ -145,6 +146,14 @@ export async function drawOcclusionPair(base: Raster, card: Parameters<typeof ma
 	return { question, answer, coverRatio: covered / (base.width * base.height) };
 }
 
+/** The shared picture of a whole-figure cloze with the labels that stand in it covered grey (figure-local boxes, fitted to the glyphs). */
+export async function drawLabelCovers(base: Raster, covers: readonly Box[]): Promise<Canvas> {
+	const canvas = await canvasOf(base);
+	const ctx = canvas.getContext("2d");
+	for (const r of planMasks(base, [], covers).others) drawMask(ctx, r, MASK_INACTIVE, false);
+	return canvas;
+}
+
 /** Saves a picture as PNG or JPEG (whichever is clearly smaller) under a content-based name; returns the file name. */
 export async function saveImage(canvas: Canvas | Raster, dir: string, stem: string): Promise<string> {
 	const c = "toBuffer" in canvas ? canvas : await canvasOf(canvas);
@@ -230,17 +239,39 @@ export async function realizeMedia(result: CardPageResult, io: PageMediaIo): Pro
 /** The context picture of ONE card (a picture question, a process, a whole-figure cloze). */
 export async function realizeImage(card: CardDraft, io: PageMediaIo): Promise<void> {
 	if (!card.image) return;
-	if (card.type === "cloze" && !card.edited && Object.keys(card.markerBoxes).length > 0) {
-		const hiRes = await io.region(card.image.bbox, 2200);
-		const tmp = path.join(io.mediaDir, `.ocr_marker_${card.id}.png`);
-		try {
-			await fs.writeFile(tmp, await rasterToPng(hiRes));
-			refineMarkers(card, await io.recognize(tmp));
-		} catch {
-			// recognition is a refinement; the model's estimate stays
-		} finally {
-			await fs.rm(tmp, { force: true });
+	let covers: Box[] = [];
+	if (card.type === "cloze") {
+		// Labels printed in the picture: the shared picture is drawn with them covered, and each gap's marker follows its label
+		// (made anew at every rendering, so a picture the learner re-cuts keeps them on the right place).
+		if (card.labelBoxes) {
+			const placed = labelPlacements(card.labelBoxes, card.image.bbox);
+			for (const key of Object.keys(card.labelBoxes)) {
+				delete card.markerBoxes[key];
+				delete card.markerNums[key];
+			}
+			for (const [key, box] of Object.entries(placed.markers)) {
+				card.markerBoxes[key] = roundBox(box);
+				card.markerNums[key] = "";
+			}
+			covers = Object.values(placed.covers);
+		}
+		if (!card.edited && Object.values(card.markerNums).some((n) => n.trim() !== "")) {
+			const hiRes = await io.region(card.image.bbox, 2200);
+			const tmp = path.join(io.mediaDir, `.ocr_marker_${card.id}.png`);
+			try {
+				await fs.writeFile(tmp, await rasterToPng(hiRes));
+				refineMarkers(card, await io.recognize(tmp));
+			} catch {
+				// recognition is a refinement; the model's estimate stays
+			} finally {
+				await fs.rm(tmp, { force: true });
+			}
 		}
 	}
-	card.image.file = await saveImage(await io.region(card.image.bbox, IMAGE_PX), io.mediaDir, `img_${card.id}`);
+	const raster = await io.region(card.image.bbox, IMAGE_PX);
+	if (covers.length === 0) {
+		card.image.file = await saveImage(raster, io.mediaDir, `img_${card.id}`);
+		return;
+	}
+	card.image.file = await saveImage(await drawLabelCovers(raster, covers), io.mediaDir, `img_${card.id}`);
 }

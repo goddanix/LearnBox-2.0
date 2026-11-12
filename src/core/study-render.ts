@@ -137,7 +137,8 @@ function renderBildcloze(card: StudyCard, face: CardFace): RenderedFace {
 		if (new RegExp(`data-n="${active}"`).test(tag)) {
 			const box = /data-box="([^"]*)"/.exec(tag)?.[1];
 			const style = box ? markerStyle(box) : null;
-			if (style) mark = `<span class="legend-mark" style="${style}"></span>`;
+			// a marker on a covered label is a frame around text, not a ring around a digit
+			if (style) mark = `<span class="legend-mark"${/data-shape="box"/.test(tag) ? ' data-shape="box"' : ""} style="${style}"></span>`;
 		}
 	}
 
@@ -260,6 +261,7 @@ hr#answer { border:none; border-top:1px solid var(--rule); margin:12px 0; }
 .bcsv-imgwrap { position:relative; display:inline-block; line-height:0; max-width:100%; max-height:100%; }
 .bcsv-imgwrap img { display:block; max-width:100%; max-height:calc(100vh - 32px); width:auto; height:auto; }
 .legend-mark { position:absolute; box-sizing:border-box; border:3px solid #ff3b30; border-radius:50%; box-shadow:0 0 0 2px rgba(255,59,48,.35); pointer-events:none; }
+.legend-mark[data-shape="box"] { border-radius:6px; }
 .bcsv-text { width:50%; height:100%; overflow-y:auto; box-sizing:border-box; padding:24px 32px; display:flex; flex-direction:column; justify-content:center; }
 .bcsv-legend-grid { column-count:2; column-gap:28px; }
 .header { font-weight:600; margin-bottom:8px; }

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import type { StudyCard } from "../src/core/contracts/study.ts";
 import {
 	applyPicked,
+	CARD_CSS,
 	cardDocument,
 	mcqCorrect,
 	mcqSuggestedGrade,
@@ -100,6 +101,24 @@ describe("study card rendering", () => {
 		assert.match(front.html, /cloze">\[\.\.\.\]/); // active gap hidden
 		assert.match(front.html, /cloze-hidden">\[\.\.\.\]/); // other gap stays hidden
 		assert.doesNotMatch(front.html, /Nervus radialis|Merkhilfe/);
+	});
+
+	it("Bildcloze: a marker on a covered label keeps its box shape, a digit's marker stays a ring", () => {
+		const labelled = make({
+			kind: "cloze",
+			variant: 1,
+			fields: {
+				Text:
+					'<img src="arm.png">' +
+					'<span class="legend-mark" data-n="1" data-box="0.1,0.2,0.3,0.4"></span>' +
+					'<span class="legend-mark" data-n="2" data-box="0.5,0.5,0.75,0.9" data-shape="box"></span><br>' +
+					'1: {{c1::<span class="legend-gap" data-n="1">A</span>}}<br>2: {{c2::<span class="legend-gap" data-n="2">B</span>}}',
+				LegendCloze: "1",
+			},
+		});
+		assert.match(renderFace(labelled, "front", resolve).html, /legend-mark" data-shape="box" style="left:50%/);
+		assert.doesNotMatch(renderFace({ ...labelled, variant: 0 }, "front", resolve).html, /data-shape/);
+		assert.match(CARD_CSS, /\.legend-mark\[data-shape="box"\]/);
 	});
 
 	it("Bildcloze back reveals the active gap and the tail", () => {

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { autoMark, DUPLICATE_NOTE, findGroups, hashDistance, keepRank } from "../src/core/card-dedupe.ts";
-import { boxesForIds, expandOcclusion, expandWholeImage, indexLines, leadingNumber, mergeOcclusionGroups, nearbyNumberLabel } from "../src/core/card-occlusion.ts";
+import { boxesForIds, expandOcclusion, expandWholeImage, indexLines, labelPlacements, leadingNumber, mergeOcclusionGroups, nearbyNumberLabel } from "../src/core/card-occlusion.ts";
 import { cardId, evidenceWarnings, isEvidenceWarning, normalizePage, qualityWarnings } from "../src/core/card-normalize.ts";
 import { cleanTags, cleanText, clampBbox, clozeOk, clozePlain, jaccard, norm, resolveRegion, resolveSource, tokens, validBbox } from "../src/core/card-util.ts";
 import type { CardDraft, FrontBackCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
@@ -252,6 +252,59 @@ describe("occlusion expansion", () => {
 		assert.deepEqual(Object.keys(c.markerBoxes), ["1"]);
 		assert.deepEqual(c.markerNums, { "1": "1.1" });
 		assert.equal(c.image?.where, "front");
+		assert.equal(c.labelBoxes, undefined, "printed numbers are not covered");
+	});
+
+	describe("labels printed in the picture (atlas mode, no numbers)", () => {
+		// Names stand directly in the picture (OCR lines inside F1 = [0.1,0.1,0.9,0.7]); L4 is a numbered legend line, L9 lies outside.
+		const labelLines = indexLines(
+			layoutOf([
+				line("O1", "Scaphoid", [0.7, 0.2, 0.8, 0.23], { src: "ocr", tight: [0.7, 0.205, 0.8, 0.225] }),
+				line("O2", "Lunate", [0.7, 0.3, 0.78, 0.33], { src: "ocr", tight: [0.7, 0.305, 0.78, 0.325] }),
+				line("L4", "1.1 Intervertebral surface", [0.7, 0.4, 0.9, 0.42]),
+				line("L9", "Caption text", [0.2, 0.8, 0.6, 0.83]),
+			]),
+		);
+		const whole = (occlusions: unknown[]) => expandWholeImage({ figure: { ref: "F1" }, occlusions }, baseInit(), { figures, lines: [...labelLines.values()] }, labelLines, SETTINGS).cards[0]!;
+
+		it("remembers the label boxes and puts each gap's marker on its label", () => {
+			const c = whole([{ label: "Os scaphoideum", ids: ["O1"] }, { label: "Os lunatum", ids: ["O2"] }]);
+			assert.deepEqual(c.labelBoxes, { "1": [0.7, 0.205, 0.8, 0.225], "2": [0.7, 0.305, 0.78, 0.325] });
+			assert.deepEqual(Object.keys(c.markerBoxes), ["1", "2"]);
+			assert.deepEqual(c.markerNums, { "1": "", "2": "" });
+			// figure-local, a little larger than the label: (0.7-0.085)/0.83 … within the picture (0.085..0.915 after the margin)
+			const m = c.markerBoxes["1"]!;
+			assert.ok(m[0] < (0.7 - 0.085) / 0.83 && m[2] > (0.8 - 0.085) / 0.83, "the marker frames the label");
+			assert.equal(c.text, "{{c1::Os scaphoideum}}\n{{c2::Os lunatum}}", "the gaps carry no number");
+		});
+
+		it("covers only names: a numbered line, an estimated box and a line outside the picture stay as they are", () => {
+			const c = whole([
+				{ label: "Os scaphoideum", ids: ["O1"] },
+				{ label: "Intervertebral surface", ids: ["L4"] },
+				{ label: "Tip", bbox: [0.5, 0.5, 0.52, 0.52] },
+				{ label: "Caption", ids: ["L9"] },
+			]);
+			assert.deepEqual(Object.keys(c.labelBoxes ?? {}), ["1"]);
+			assert.equal(c.markerBoxes["2"], undefined);
+			assert.equal(c.markerBoxes["3"], undefined);
+			assert.equal(c.markerBoxes["4"], undefined);
+		});
+
+		it("a model marker box (a printed digit) wins: nothing is covered then", () => {
+			const c = whole([{ label: "Os scaphoideum", ids: ["O1"], marker_bbox: [0.5, 0.5, 0.52, 0.52] }]);
+			assert.equal(c.labelBoxes, undefined);
+			assert.deepEqual(Object.keys(c.markerBoxes), ["1"]);
+		});
+
+		it("places labels for a given picture: only those inside it, covers unpadded, markers padded", () => {
+			const boxes = { "1": [0.7, 0.2, 0.8, 0.23] as Box, "2": [0.2, 0.8, 0.6, 0.83] as Box };
+			const { covers, markers } = labelPlacements(boxes, [0.1, 0.1, 0.9, 0.7]);
+			assert.deepEqual(Object.keys(covers), ["1"]);
+			assert.deepEqual(Object.keys(markers), ["1"]);
+			assert.ok(markers["1"]![0] < covers["1"]![0] && markers["1"]![2] > covers["1"]![2]);
+			assert.deepEqual(labelPlacements(undefined, [0, 0, 1, 1]), { covers: {}, markers: {} });
+		});
 	});
 });
 

@@ -138,6 +138,11 @@ export interface LegendClozeCard extends CardBase {
 	markerBoxes: Record<string, Box>;
 	/** Gap number → the printed number it should find. */
 	markerNums: Record<string, string>;
+	/**
+	 * Gap number → page-normalised box of a label that stands IN the picture as plain text (no printed number to point at):
+	 * the shared picture is drawn with these labels covered, the asked one gets its marker from its box. Absent on older cards.
+	 */
+	labelBoxes?: Record<string, Box>;
 }
 
 /** One covered label of a labelled figure; the labels of one figure are separate cards sharing the picture. */

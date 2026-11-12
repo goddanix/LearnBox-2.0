@@ -52,12 +52,15 @@ export function fmtClozeColored(text: string | null | undefined): string {
 
 const img = (name: string | null | undefined): string => (name ? `<img src="${name}">` : "");
 
-/** The figure of a whole-figure cloze with one (hidden until its turn) marker per gap whose number stands in the picture. */
-export function legendImageHtml(file: string | null | undefined, markerBoxes: Record<string, readonly number[]>): string {
+/**
+ * The figure of a whole-figure cloze with one (hidden until its turn) marker per gap whose number stands in the picture.
+ * `coveredLabels` names the gaps whose marker sits on a covered LABEL (a box around text, not a ring around a digit).
+ */
+export function legendImageHtml(file: string | null | undefined, markerBoxes: Record<string, readonly number[]>, coveredLabels: ReadonlySet<string> = new Set()): string {
 	const picture = img(file);
 	if (!picture || Object.keys(markerBoxes).length === 0) return picture;
 	const marks = Object.entries(markerBoxes)
-		.map(([n, b]) => `<span class="legend-mark" data-n="${escapeHtml(n).replace(/"/g, "&quot;")}" data-box="${b.map((v) => v.toFixed(4)).join(",")}"></span>`)
+		.map(([n, b]) => `<span class="legend-mark" data-n="${escapeHtml(n).replace(/"/g, "&quot;")}" data-box="${b.map((v) => v.toFixed(4)).join(",")}"${coveredLabels.has(n) ? ' data-shape="box"' : ""}></span>`)
 		.join("");
 	return picture + marks;
 }
@@ -111,7 +114,7 @@ export function draftToStudyCards(c: CardDraft, ctx: AdoptContext): StudyCard[] 
 	if (c.type === "cloze") {
 		let text = fmtClozeColored(c.text);
 		if (c.image?.file) {
-			if (c.image.where === "front") text = `${legendImageHtml(c.image.file, c.markerBoxes)}<br>${text}`;
+			if (c.image.where === "front") text = `${legendImageHtml(c.image.file, c.markerBoxes, new Set(Object.keys(c.labelBoxes ?? {})))}<br>${text}`;
 			else extra += (extra ? "<br>" : "") + img(c.image.file);
 		}
 		const fields = { Text: text, Extra: extra, Source: source, LegendCloze: "1" };

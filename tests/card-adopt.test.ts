@@ -68,6 +68,13 @@ describe("text to card HTML", () => {
 		assert.equal(legendImageHtml("f.png", { "1": [0.1, 0.2, 0.15, 0.25] }), '<img src="f.png"><span class="legend-mark" data-n="1" data-box="0.1000,0.2000,0.1500,0.2500"></span>');
 	});
 
+	it("marks a marker on a covered label as a frame (box shape), a digit's marker stays a ring", () => {
+		assert.equal(
+			legendImageHtml("f.png", { "1": [0.1, 0.2, 0.15, 0.25], "2": [0.5, 0.5, 0.6, 0.55] }, new Set(["2"])),
+			'<img src="f.png"><span class="legend-mark" data-n="1" data-box="0.1000,0.2000,0.1500,0.2500"></span><span class="legend-mark" data-n="2" data-box="0.5000,0.5000,0.6000,0.5500" data-shape="box"></span>',
+		);
+	});
+
 	it("makes tag parts and card ids", () => {
 		assert.equal(tagPart("Anatomy Lecture 3.pdf"), "Anatomy_Lecture_3_pdf");
 		assert.equal(tagPart("  "), "Document");
@@ -122,6 +129,16 @@ describe("draft → study cards", () => {
 		assert.deepEqual(cards.map((c) => [c.id, c.kind, c.variant]), [["crt_crt_x_p003-c06", "cloze", 0], ["crt_crt_x_p003-c06_v1", "cloze", 1], ["crt_crt_x_p003-c06_v2", "cloze", 3]]);
 		assert.equal(cards[0]!.fields.LegendCloze, "1");
 		assert.ok(cards[0]!.fields.Text!.startsWith('<img src="img_p003-c06_aa11bb22.jpg"><span class="legend-mark" data-n="1"'));
+	});
+
+	it("a whole-figure cloze with covered labels gets frame-shaped markers for those gaps only", () => {
+		const cards = draftToStudyCards(
+			atlas({ markerBoxes: { "1": [0.1, 0.2, 0.15, 0.25], "2": [0.5, 0.5, 0.6, 0.55] }, markerNums: { "1": "1", "2": "" }, labelBoxes: { "2": [0.52, 0.51, 0.58, 0.54] } }),
+			ctx,
+		);
+		const text = cards[0]!.fields.Text!;
+		assert.match(text, /data-n="1" data-box="0\.1000,0\.2000,0\.1500,0\.2500"><\/span>/, "the digit's marker has no shape");
+		assert.match(text, /data-n="2" data-box="0\.5000,0\.5000,0\.6000,0\.5500" data-shape="box"><\/span>/);
 	});
 
 	it("makes an occlusion card from the two rendered pictures, and none before they exist", () => {

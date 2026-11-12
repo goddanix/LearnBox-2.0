@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { pngToRaster } from "../src/agent/layout/render.ts";
-import { drawOcclusionPair, realizeMedia, refineMarkers, saveImage } from "../src/agent/create/card-media.ts";
+import { drawLabelCovers, drawOcclusionPair, realizeImage, realizeMedia, refineMarkers, saveImage } from "../src/agent/create/card-media.ts";
 import { COVER_WARNING, MASK_VERSION } from "../src/core/card-media.ts";
 import type { CardPageResult, LegendClozeCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
 import type { Box, Raster } from "../src/core/contracts/page-layout.ts";
@@ -173,5 +173,90 @@ describe("marker refinement", () => {
 		const c = cloze();
 		refineMarkers(c, []);
 		assert.deepEqual(c.markerBoxes, cloze().markerBoxes);
+	});
+});
+
+describe("a whole-figure cloze with labels printed in the picture", () => {
+	const bars: Box[] = [[0.2, 0.2, 0.4, 0.25], [0.6, 0.6, 0.8, 0.65]];
+	const GREY = [110, 124, 145];
+	const cloze = (over: Partial<LegendClozeCard> = {}): LegendClozeCard => ({
+		...base,
+		id: "p003-c07",
+		type: "cloze",
+		text: "{{c1::Aorta}}\n{{c2::Vena}}",
+		legendCloze: true,
+		markerBoxes: {},
+		markerNums: {},
+		labelBoxes: { "1": bars[0]!, "2": bars[1]! },
+		image: { bbox: [0, 0, 1, 1], where: "front", file: null },
+		...over,
+	});
+	const io = (regions: Box[] = [], recognized: string[] = []) => ({
+		region: async (box: readonly number[]) => {
+			regions.push(box as Box);
+			return figure(400, 300, bars);
+		},
+		mediaDir: dir,
+		recognize: async (file: string) => {
+			recognized.push(file);
+			return [];
+		},
+	});
+	const read = async (c: LegendClozeCard) => pngToRaster(fs.readFileSync(path.join(dir, c.image!.file!)));
+	const at = (r: Raster, x: number, y: number) => [...r.data.slice((y * r.width + x) * 4, (y * r.width + x) * 4 + 3)];
+	const near = (px: number[], to: number[]) => px.every((v, i) => Math.abs(v - to[i]!) <= 6); // a JPEG is not exact
+
+	it("covers every label in the shared picture and leaves the rest of it alone", async () => {
+		const c = cloze();
+		await realizeImage(c, io());
+		const picture = await read(c);
+		assert.ok(near(at(picture, 86, 63), GREY), "the first label is covered");
+		assert.ok(near(at(picture, 280, 190), GREY), "so is the second");
+		assert.ok(near(at(picture, 20, 150), [255, 255, 255]), "the background stays");
+		assert.match(c.image!.file!, /^img_p003-c07_[0-9a-f]{8}\.(png|jpg)$/);
+	});
+
+	it("puts each gap's marker on its label, framing it, with no number to look for", async () => {
+		const c = cloze();
+		const recognized: string[] = [];
+		await realizeImage(c, io([], recognized));
+		assert.deepEqual(Object.keys(c.markerBoxes), ["1", "2"]);
+		assert.ok(c.markerBoxes["1"]![0] < bars[0]![0] && c.markerBoxes["1"]![2] > bars[0]![2]);
+		assert.deepEqual(c.markerNums, { "1": "", "2": "" });
+		assert.equal(recognized.length, 0, "no digit to find: text recognition is not run");
+	});
+
+	it("follows a picture the learner re-cut: a label outside it loses its cover and its marker", async () => {
+		const c = cloze({ image: { bbox: [0, 0, 0.5, 0.5], where: "front", file: null } });
+		await realizeImage(c, io());
+		assert.deepEqual(Object.keys(c.markerBoxes), ["1"]);
+		assert.deepEqual(Object.keys(c.markerNums), ["1"]);
+		// the first label now spans 0.4–0.8 of the cut picture's width
+		assert.ok(c.markerBoxes["1"]![0] > 0.35 && c.markerBoxes["1"]![2] < 0.85);
+	});
+
+	it("keeps refining the digit markers of the other gaps, and does not cover their numbers", async () => {
+		const c = cloze({
+			markerBoxes: { "3": [0.9, 0.1, 0.94, 0.14] },
+			markerNums: { "3": "3" },
+		});
+		const recognized: string[] = [];
+		await realizeImage(c, io([], recognized));
+		assert.equal(recognized.length, 1);
+		assert.deepEqual(Object.keys(c.markerBoxes).sort(), ["1", "2", "3"]);
+		assert.equal(c.markerNums["3"], "3");
+	});
+
+	it("a cloze without label boxes is cut as before", async () => {
+		const c = cloze({ labelBoxes: undefined });
+		await realizeImage(c, io());
+		const picture = await read(c);
+		assert.ok(near(at(picture, 86, 63), [20, 20, 20]), "the label stays visible");
+	});
+
+	it("drawLabelCovers fits the masks to the glyphs: the background just outside a label stays", async () => {
+		const r = await pngToRaster((await drawLabelCovers(figure(400, 300, bars), bars)).toBuffer("image/png"));
+		assert.deepEqual(at(r, 86, 63), GREY);
+		assert.deepEqual(at(r, 86, 40), [255, 255, 255]);
 	});
 });
