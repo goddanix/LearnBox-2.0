@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode } from "@/src/core";
-import { CalendarCheckIcon, DumbbellIcon, LibraryIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { CalendarCheckIcon, DumbbellIcon, LibraryIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, TableIcon, WaypointsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -493,6 +493,9 @@ export function SidebarNav({
 				</Link>
 			))}
 			<div className="mt-1 flex flex-col gap-0.5">
+				<NavLink href="/cards" active={pathname === "/cards"} testid="nav-cards" icon={<TableIcon className="size-3.5" />}>
+					Cards
+				</NavLink>
 				<Hint label="Knowledge graph" action="jump-graph" side="right">
 					<NavLink href="/graph" active={pathname === "/graph"} testid="nav-graph" icon={<WaypointsIcon className="size-3.5" />}>
 						Knowledge graph
