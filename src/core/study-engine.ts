@@ -218,6 +218,29 @@ export interface StudyCardChange {
 }
 
 /**
+ * The card after suspend / unsuspend / bury / unbury, stamped `editedAt`. The one place these four are decided — the review screen, the
+ * phone's queued changes and the Cards screen's bulk actions all come through here. Pure.
+ */
+export function cardAfterAction(card: StudyCard, action: Exclude<StudyCardAction, "edit">, now: Date): StudyCard {
+	const editedAt = now.toISOString();
+	switch (action) {
+		case "suspend":
+			return { ...card, suspended: true, editedAt };
+		case "unsuspend": {
+			const { suspended: _drop, ...rest } = card;
+			return { ...rest, editedAt };
+		}
+		case "bury":
+			// hidden for the rest of today's study day
+			return { ...card, buriedUntil: addDays(clockAt(now).today, 1), editedAt };
+		case "unbury": {
+			const { buriedUntil: _drop, ...rest } = card;
+			return { ...rest, editedAt };
+		}
+	}
+}
+
+/**
  * The change itself, without any screen state: the cards are rewritten in the store and stamped `editedAt: now`.
  * suspend/bury (and their takebacks) touch that card only; `edit` rewrites the named fields on the card and on every
  * other card of the same Anki note. The Mac runs a queued change from the phone through this with the phone's clock
@@ -232,22 +255,11 @@ export function applyStudyCardChange(input: StudyCardChange, now: Date, deps: St
 
 	switch (action) {
 		case "suspend":
-			deps.store.upsertCard({ ...card, suspended: true, editedAt });
-			return;
-		case "unsuspend": {
-			const { suspended: _drop, ...rest } = card;
-			deps.store.upsertCard({ ...rest, editedAt });
-			return;
-		}
+		case "unsuspend":
 		case "bury":
-			// hidden for the rest of today's study day
-			deps.store.upsertCard({ ...card, buriedUntil: addDays(clockAt(now).today, 1), editedAt });
+		case "unbury":
+			deps.store.upsertCard(cardAfterAction(card, action, now));
 			return;
-		case "unbury": {
-			const { buriedUntil: _drop, ...rest } = card;
-			deps.store.upsertCard({ ...rest, editedAt });
-			return;
-		}
 		case "edit": {
 			const edits = input.fields;
 			if (typeof edits !== "object" || edits === null || Array.isArray(edits)) {

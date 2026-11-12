@@ -24,6 +24,8 @@ export function createMemoryStudyStore(init: MemoryStudyInit = {}, onChange?: (c
 	const courses = new Map<string, StudyCourse>((init.courses ?? []).map((c) => [c.id, c]));
 	const cards = new Map<string, StudyCard>((init.cards ?? []).map((c) => [c.id, c]));
 	const reviews: StudyReview[] = [...(init.reviews ?? [])];
+	/** Deleted cards, as they were: what `restoreCards` brings back (a ledger would still hold their last line). */
+	const graveyard = new Map<string, StudyCard>();
 	const tell = (change: StudyChange) => onChange?.(change);
 
 	return {
@@ -46,7 +48,23 @@ export function createMemoryStudyStore(init: MemoryStudyInit = {}, onChange?: (c
 			tell({ kind: "cards", cards: [...batch] });
 		},
 		removeCard(id) {
-			if (cards.delete(id)) tell({ kind: "card-removed", id });
+			const gone = cards.get(id);
+			if (cards.delete(id)) {
+				if (gone) graveyard.set(id, gone);
+				tell({ kind: "card-removed", id });
+			}
+		},
+		restoreCards(ids) {
+			const back = ids.flatMap((id) => {
+				const card = graveyard.get(id);
+				return card && !cards.has(id) ? [card] : [];
+			});
+			for (const card of back) {
+				cards.set(card.id, card);
+				graveyard.delete(card.id);
+			}
+			if (back.length > 0) tell({ kind: "cards", cards: [...back] });
+			return back.map((c) => c.id);
 		},
 		readCards: () => [...cards.values()],
 

@@ -17,6 +17,7 @@ let list: typeof import("../app/api/cards/route.ts");
 let facets: typeof import("../app/api/cards/facets/route.ts");
 let one: typeof import("../app/api/cards/[id]/route.ts");
 let edit: typeof import("../app/api/cards/edit/route.ts");
+let bulk: typeof import("../app/api/cards/bulk/route.ts");
 
 before(async () => {
 	const { studyStore } = await import("../src/store/study.ts");
@@ -27,6 +28,7 @@ before(async () => {
 	facets = await import("../app/api/cards/facets/route.ts");
 	one = await import("../app/api/cards/[id]/route.ts");
 	edit = await import("../app/api/cards/edit/route.ts");
+	bulk = await import("../app/api/cards/bulk/route.ts");
 });
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -90,5 +92,28 @@ describe("/api/cards/edit", () => {
 		assert.equal((await edit.POST(post({ id: "nope", tags: [] }))).status, 404);
 		assert.equal((await edit.POST(post("[1]"))).status, 400);
 		assert.equal((await edit.POST(post("not json"))).status, 400);
+	});
+});
+
+const postBulk = (body: unknown) => new Request("http://test/api/cards/bulk", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+describe("/api/cards/bulk", () => {
+	it("POST deletes cards and brings them back, answering with the counts", async () => {
+		const gone = await bulk.POST(postBulk({ action: "delete", ids: ["c7", "nope"] }));
+		assert.equal(gone.status, 200);
+		assert.deepEqual(await gone.json(), { action: "delete", changed: 1, unchanged: 0, missing: 1 });
+		const missing = await one.GET(get("/c7"), { params: Promise.resolve({ id: "c7" }) });
+		assert.equal(missing.status, 404, "it is gone from the ledger");
+		const back = await bulk.POST(postBulk({ action: "restore", ids: ["c7"] }));
+		assert.deepEqual(await back.json(), { action: "restore", changed: 1, unchanged: 0, missing: 0 });
+		const again = await one.GET(get("/c7"), { params: Promise.resolve({ id: "c7" }) });
+		assert.equal(again.status, 200);
+	});
+
+	it("POST refuses what it cannot do with a status and the reason", async () => {
+		const bad = await bulk.POST(postBulk({ action: "reset", ids: ["c1"] }));
+		assert.equal(bad.status, 400);
+		assert.match(((await bad.json()) as { error: string }).error, /Unknown action/);
+		assert.equal((await bulk.POST(postBulk({ action: "move", ids: ["c1"], course: "nope" }))).status, 404);
 	});
 });

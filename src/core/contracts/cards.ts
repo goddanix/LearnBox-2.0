@@ -135,3 +135,15 @@ export interface CardDetail {
 	createdAt: string;
 	editedAt?: string;
 }
+
+/** POST /api/cards/bulk — what happened to the cards of a request. */
+export interface CardBulkResult {
+	action: "move" | "tags-add" | "tags-remove" | "suspend" | "unsuspend" | "bury" | "unbury" | "importance" | "delete" | "restore";
+	/** Cards that were changed (deleted, brought back). */
+	changed: number;
+	/** Cards that were already as asked (already paused, already in that subdeck, still live for a restore). */
+	unchanged: number;
+	/** Ids of the request that no card has: a screen that was a little behind. */
+	missing: number;
+}
+

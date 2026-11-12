@@ -13,7 +13,8 @@
  */
 
 import type { StudyCard } from "./contracts/study.ts";
-import { StudyInputError } from "./study-engine.ts";
+import { cardAfterAction, StudyInputError } from "./study-engine.ts";
+import { addDays, clockAt } from "./study-queue.ts";
 
 export type Importance = "core" | "good" | "detail" | "none";
 
@@ -102,4 +103,49 @@ export function editTags(card: StudyCard, add: readonly string[], remove: readon
 export function withPlace(card: StudyCard, courseId: string, subdeck: string | undefined): StudyCard {
 	const { topic: _topic, ...rest } = card;
 	return { ...rest, courseId, ...(subdeck ? { topic: subdeck } : {}) };
+}
+
+// ─── bulk ────────────────────────────────────────────────────────────────────
+
+/** What the Cards screen can do to many cards at once (`restore` is the Undo of `delete`). */
+export const BULK_ACTIONS = ["move", "tags-add", "tags-remove", "suspend", "unsuspend", "bury", "unbury", "importance", "delete", "restore"] as const;
+export type BulkAction = (typeof BULK_ACTIONS)[number];
+
+export const isBulkAction = (value: unknown): value is BulkAction => typeof value === "string" && (BULK_ACTIONS as readonly string[]).includes(value);
+
+/** More cards than this in one request is a mistake, not a selection (the whole collection is a few thousand). */
+export const BULK_MAX = 20_000;
+
+/** A bulk change that is checked and ready: the part of an action that is not "which cards". */
+export type BulkEdit =
+	| { action: "move"; courseId: string; subdeck: string | undefined }
+	| { action: "tags-add" | "tags-remove"; tags: string[] }
+	| { action: "suspend" | "unsuspend" | "bury" | "unbury" }
+	| { action: "importance"; importance: Importance };
+
+/**
+ * One card after a bulk change, stamped `editedAt`; null when the card is already as asked (nothing to write). Tags, place and importance
+ * change that card only. Pure.
+ */
+export function bulkEdit(card: StudyCard, edit: BulkEdit, now: Date): StudyCard | null {
+	const editedAt = now.toISOString();
+	switch (edit.action) {
+		case "move":
+			return card.courseId === edit.courseId && card.topic === edit.subdeck ? null : { ...withPlace(card, edit.courseId, edit.subdeck), editedAt };
+		case "tags-add":
+		case "tags-remove": {
+			const next = edit.action === "tags-add" ? editTags(card, edit.tags, []) : editTags(card, [], edit.tags);
+			return next.tags.length === card.tags.length && next.tags.every((t, i) => t === card.tags[i]) ? null : { ...next, editedAt };
+		}
+		case "importance":
+			return importanceOf(card) === edit.importance ? null : { ...withImportance(card, edit.importance), editedAt };
+		case "suspend":
+			return card.suspended ? null : cardAfterAction(card, "suspend", now);
+		case "unsuspend":
+			return card.suspended ? cardAfterAction(card, "unsuspend", now) : null;
+		case "bury":
+			return card.buriedUntil === addDays(clockAt(now).today, 1) ? null : cardAfterAction(card, "bury", now);
+		case "unbury":
+			return card.buriedUntil === undefined ? null : cardAfterAction(card, "unbury", now);
+	}
 }

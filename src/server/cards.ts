@@ -8,9 +8,9 @@
 import { PATHS } from "../../config.ts";
 import { buildFacts, cardDetail, cardFacets, listCards } from "../core/card-browse.ts";
 import { parseCardQuery } from "../core/card-query.ts";
-import type { CardDetail, CardFacets, CardList, CardSortDir, CardSortKey } from "../core/contracts/cards.ts";
+import type { CardBulkResult, CardDetail, CardFacets, CardList, CardSortDir, CardSortKey } from "../core/contracts/cards.ts";
 import { CARD_SORT_KEYS } from "../core/contracts/cards.ts";
-import { isImportance, tagList, withImportance, withPlace, withTags, type Importance } from "../core/card-change.ts";
+import { BULK_MAX, bulkEdit, isBulkAction, isImportance, tagList, withImportance, withPlace, withTags, type BulkEdit, type Importance } from "../core/card-change.ts";
 import { applyStudyCardChange, StudyInputError } from "../core/study-engine.ts";
 import { clockAt, groupReviews } from "../core/study-queue.ts";
 import { createStore } from "../store/create.ts";
@@ -120,4 +120,68 @@ export function editCard(input: Record<string, unknown>, now: Date = new Date(),
 		deps.store.upsertCard({ ...next, editedAt: stamp });
 	}
 	return readCard(id, now, deps);
+}
+
+/** The ids of a bulk request: a list of strings, each once. */
+function idList(raw: unknown): string[] {
+	if (!Array.isArray(raw) || raw.length === 0) throw new StudyInputError("ids must be a list of card ids", 400);
+	if (raw.length > BULK_MAX) throw new StudyInputError(`At most ${BULK_MAX} cards at once`, 400);
+	if (!raw.every((id): id is string => typeof id === "string" && id !== "")) throw new StudyInputError("ids must be a list of card ids", 400);
+	return [...new Set(raw)];
+}
+
+/** The part of a bulk request that says what to do (checked: a refused request has changed nothing). */
+function bulkEditOf(input: Record<string, unknown>, action: BulkEdit["action"], deps: BrowseDeps): BulkEdit {
+	switch (action) {
+		case "move": {
+			const courseId = input.course;
+			if (typeof courseId !== "string" || !deps.store.readCourses().some((c) => c.id === courseId)) throw new StudyInputError("Unknown course", 404);
+			const subdeck = input.subdeck === undefined || input.subdeck === null || input.subdeck === "" ? undefined : resolveSubdeck(courseId, input.subdeck, deps);
+			return { action, courseId, subdeck };
+		}
+		case "tags-add":
+		case "tags-remove": {
+			const tags = tagList(input.tags);
+			if (tags.length === 0) throw new StudyInputError("Name at least one tag", 400);
+			return { action, tags };
+		}
+		case "importance":
+			if (!isImportance(input.importance)) throw new StudyInputError("importance must be core, good, detail or none", 400);
+			return { action, importance: input.importance };
+		default:
+			return { action };
+	}
+}
+
+/**
+ * Do one thing to many cards from the Cards screen: `{ action, ids, ... }` — move (`course`, `subdeck`), tags-add / tags-remove (`tags`),
+ * suspend / unsuspend / bury / unbury, importance (`importance`), delete, and restore (the Undo of delete). Everything is checked first,
+ * the changed cards are written in ONE write, and a card that is already as asked is left alone. An id no card has is counted as
+ * missing, not an error (the screen may be a little behind). Deleting tombstones the cards: their reviews stay, and `restore` brings
+ * them back as they were. The phone drops deleted cards at its next update; what it answered for them in the meantime is skipped and
+ * counted there (core/phone-sync.ts).
+ */
+export function bulkCards(input: Record<string, unknown>, now: Date = new Date(), deps: BrowseDeps = defaultBrowseDeps()): CardBulkResult {
+	const action = input.action;
+	if (!isBulkAction(action)) throw new StudyInputError("Unknown action", 400);
+	const ids = idList(input.ids);
+	const live = new Map(deps.store.readCards().map((c) => [c.id, c]));
+	const known = ids.filter((id) => live.has(id));
+
+	if (action === "restore") {
+		const back = deps.store.restoreCards(ids);
+		return { action, changed: back.length, unchanged: known.length, missing: ids.length - back.length - known.length };
+	}
+	if (action === "delete") {
+		for (const id of known) deps.store.removeCard(id);
+		return { action, changed: known.length, unchanged: 0, missing: ids.length - known.length };
+	}
+
+	const edit = bulkEditOf(input, action, deps);
+	const changed = known.flatMap((id) => {
+		const next = bulkEdit(live.get(id)!, edit, now);
+		return next ? [next] : [];
+	});
+	deps.store.upsertCards(changed);
+	return { action, changed: changed.length, unchanged: known.length - changed.length, missing: ids.length - known.length };
 }

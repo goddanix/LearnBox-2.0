@@ -171,6 +171,23 @@ export function createStudyStore(files: StudyFiles): StudyStore {
 		removeCard(id) {
 			appendLines(files.cards, [{ id, deleted: true } satisfies Tombstone]);
 		},
+		restoreCards(ids) {
+			const wanted = new Set(ids);
+			if (wanted.size === 0) return [];
+			// the last full record of every wanted card, and whether a tombstone came after it
+			const last = new Map<string, { card: StudyCard; deleted: boolean }>();
+			for (const line of readRawLines(files.cards)) {
+				if (isTombstone(line)) {
+					const was = last.get(line.id);
+					if (was) was.deleted = true;
+				} else if (isCard(line) && wanted.has(line.id)) {
+					last.set(line.id, { card: line, deleted: false });
+				}
+			}
+			const back = [...last.values()].filter((v) => v.deleted).map((v) => v.card);
+			appendLines(files.cards, back);
+			return back.map((c) => c.id);
+		},
 		readCards() {
 			return foldLastWins(readRawLines(files.cards), isCard);
 		},

@@ -298,6 +298,11 @@ export interface StudyStore {
 	upsertCards(cards: readonly StudyCard[]): void;
 	/** Tombstone a card. Its reviews stay in the ledger. */
 	removeCard(id: string): void;
+	/**
+	 * Take the tombstone off these cards: each comes back exactly as it was when it was deleted (its last full record), and its reviews
+	 * were never gone. A card that is live already, or that never existed, is left out. Returns the ids that came back.
+	 */
+	restoreCards(ids: readonly string[]): string[];
 	/** Every live card, folded last-wins, in first-appearance order. */
 	readCards(): StudyCard[];
 
