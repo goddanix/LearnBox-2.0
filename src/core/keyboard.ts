@@ -36,11 +36,17 @@ export type KeyAction =
 	| "question-pick-row"
 	| "question-submit"
 	| "open-settings"
-	| "toggle-user-thinking";
+	| "toggle-user-thinking"
+	| "cards-next-row"
+	| "cards-prev-row"
+	| "cards-extend-down"
+	| "cards-extend-up"
+	| "cards-select-all"
+	| "cards-delete";
 
 /** Where the cheat sheet groups an action (display only — dispatch is
  *  global; a seam that isn't mounted simply no-ops). */
-export type KeyScope = "global" | "chat" | "graph";
+export type KeyScope = "global" | "chat" | "graph" | "cards";
 
 export interface KeyActionDef {
 	id: KeyAction;
@@ -85,6 +91,16 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "question-prev-row", label: "Question · previous row", scope: "chat", binding: "arrowup", displayOnly: true },
 	{ id: "question-pick-row", label: "Question · pick row", scope: "chat", binding: "space", displayOnly: true },
 	{ id: "question-submit", label: "Question · submit", scope: "chat", binding: "enter", displayOnly: true },
+	// The Cards screen's table (2026-11) — displayOnly like the question
+	// dock: the table owns these keys while it has the focus, the registry
+	// never dispatches them (bare arrows, ⌘A and Backspace stay free
+	// everywhere else). Delete asks first; Esc clears the selection.
+	{ id: "cards-next-row", label: "Cards · next card", scope: "cards", binding: "arrowdown", displayOnly: true },
+	{ id: "cards-prev-row", label: "Cards · previous card", scope: "cards", binding: "arrowup", displayOnly: true },
+	{ id: "cards-extend-down", label: "Cards · extend the selection down", scope: "cards", binding: "shift+arrowdown", displayOnly: true },
+	{ id: "cards-extend-up", label: "Cards · extend the selection up", scope: "cards", binding: "shift+arrowup", displayOnly: true },
+	{ id: "cards-select-all", label: "Cards · select all", scope: "cards", binding: "mod+a", displayOnly: true },
+	{ id: "cards-delete", label: "Cards · delete the selection (asks first)", scope: "cards", binding: "backspace", displayOnly: true },
 ];
 
 const STORAGE_KEY = "lh:keymap";
@@ -199,6 +215,7 @@ const KEY_GLYPH: Record<string, string> = {
 	arrowleft: "←",
 	arrowright: "→",
 	enter: "↵",
+	backspace: "⌫",
 	tab: "⇥",
 	escape: "Esc",
 	space: "Space",

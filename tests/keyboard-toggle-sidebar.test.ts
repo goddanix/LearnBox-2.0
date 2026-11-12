@@ -74,3 +74,24 @@ describe("the Alt session cycle is RETIRED (owner, 2026-10-10)", () => {
 		assert.ok(!ids.includes("open-session"));
 	});
 });
+
+describe("the Cards screen's keys are listed, never dispatched (2026-11)", () => {
+	const cards = KEYBOARD_ACTIONS.filter((a) => a.scope === "cards");
+
+	it("the cheat sheet shows the table's keys: ↑/↓, ⇧↑/⇧↓, select all and Delete", () => {
+		assert.deepEqual(
+			cards.map((a) => a.id),
+			["cards-next-row", "cards-prev-row", "cards-extend-down", "cards-extend-up", "cards-select-all", "cards-delete"],
+		);
+		assert.ok(cards.every((a) => a.displayOnly === true && a.label.startsWith("Cards · ")));
+		assert.equal(formatBinding(bindingForAction("cards-delete")), "⌫");
+		assert.equal(formatBinding(bindingForAction("cards-extend-down")), IS_MAC ? "⇧↓" : "Shift+↓");
+		assert.equal(formatBinding(bindingForAction("cards-select-all")), IS_MAC ? "⌘A" : "Ctrl+A");
+	});
+
+	it("bare arrows, ⌘A and Backspace fire no action anywhere else (the table owns them)", () => {
+		for (const binding of ["arrowdown", "arrowup", "shift+arrowdown", "shift+arrowup", "mod+a", "backspace"]) {
+			assert.equal(actionForBinding(binding) ?? null, null, binding);
+		}
+	});
+});

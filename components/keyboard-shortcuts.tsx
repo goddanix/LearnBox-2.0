@@ -153,11 +153,12 @@ export function KeyboardShortcuts() {
 function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 	const backdropDismiss = useBackdropDismiss(onClose);
 	if (!open) return null;
-	const scopes = ["global", "chat", "graph"] as const;
+	const scopes = ["global", "chat", "graph", "cards"] as const;
 	const scopeLabels: Record<(typeof scopes)[number], string> = {
 		global: "Global",
 		chat: "Chat",
 		graph: "Graph view",
+		cards: "Cards screen",
 	};
 	return (
 		<div
