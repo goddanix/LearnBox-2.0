@@ -159,7 +159,7 @@ export function DuplicatesDialog({ courses, defaultCourseId, onClose }: { course
 							<p className="mb-3 text-xs text-muted-foreground" data-testid="cards-dupes-summary">
 								{result.total === 0
 									? `No duplicates among the ${result.scanned} cards of ${result.course}.`
-									: `${result.total} group${result.total === 1 ? "" : "s"} of similar cards among ${result.scanned} in ${result.course}. In each group the card to keep is marked; pick another, or keep them all.`}
+									: `${result.total} group${result.total === 1 ? "" : "s"} of similar cards among ${result.scanned} in ${result.course}. In each group the card to keep is marked; pick another, or keep them all. Highlighted words are ones the other cards of the group do not have.`}
 								{result.total > groups.length && ` Showing the first ${groups.length} — delete those and look again for the rest.`}
 							</p>
 							<ul className="flex flex-col gap-3">
@@ -210,10 +210,31 @@ export function DuplicatesDialog({ courses, defaultCourseId, onClose }: { course
 	);
 }
 
+const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** A text with the words the other cards of the group do not have marked (numbers count: "60%" against "40%" is the whole difference). */
+function Diffed({ text, others }: { text: string; others: ReadonlySet<string> }) {
+	return (
+		<>
+			{text.split(/(\s+)/).map((part, i) =>
+				wordsOf(part).some((w) => !others.has(w)) ? (
+					<mark key={i} data-testid="cards-dupes-diff" className="rounded-sm bg-amber-400/25 px-0.5 text-inherit">
+						{part}
+					</mark>
+				) : (
+					part
+				),
+			)}
+		</>
+	);
+}
+
 /** One group: its cards, a radio on each to keep it, and one to keep them all. */
 function GroupBox({ group, keeper, disabled, onChoose }: { group: CardDuplicateGroup; keeper: string; disabled: boolean; onChoose: (id: string) => void }) {
 	const name = `keep-${group.keep}`;
 	const skipped = keeper === SKIP;
+	/** The words the OTHER cards of the group use: what a card has beyond them is marked, so the learner sees what sets it apart. */
+	const othersOf = (id: string): Set<string> => new Set(group.cards.filter((o) => o.id !== id).flatMap((o) => wordsOf(`${o.question} ${o.answer}`)));
 	return (
 		<li className="rounded-lg border" data-testid="cards-dupes-group">
 			<div className="flex items-center gap-2 border-b px-3 py-1.5 text-xs text-muted-foreground">
@@ -234,17 +255,22 @@ function GroupBox({ group, keeper, disabled, onChoose }: { group: CardDuplicateG
 								Keep
 							</label>
 							<div className="min-w-0 flex-1">
-								<p className="truncate" title={c.question}>
-									{c.question}
+								<p className="line-clamp-2 break-words" title={c.question} data-testid="cards-dupes-question">
+									<Diffed text={c.question} others={othersOf(c.id)} />
 								</p>
-								<p className="truncate text-xs text-muted-foreground" title={c.answer}>
-									{c.answer}
+								<p className="line-clamp-2 break-words text-xs text-muted-foreground" title={c.answer} data-testid="cards-dupes-answer">
+									<Diffed text={c.answer} others={othersOf(c.id)} />
 								</p>
 							</div>
-							<div className="shrink-0 text-right text-xs text-muted-foreground">
-								<p>{c.subdeck === "" ? "No subdeck" : c.subdeck}</p>
+							<div className="w-56 shrink-0 text-right text-xs text-muted-foreground">
+								<p className="truncate" title={c.subdeck}>
+									{c.subdeck === "" ? "No subdeck" : c.subdeck}
+								</p>
+								<p className="truncate" title={c.source}>
+									{c.source}
+								</p>
 								<p>
-									{c.source} · {c.reps === 0 ? "never answered" : `${c.reps} review${c.reps === 1 ? "" : "s"}`}
+									{c.reps === 0 ? "never answered" : `${c.reps} review${c.reps === 1 ? "" : "s"}`}
 									{c.paused ? " · paused" : ""}
 								</p>
 							</div>

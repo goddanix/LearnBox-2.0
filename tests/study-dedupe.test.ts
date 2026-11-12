@@ -26,6 +26,13 @@ describe("finding duplicates", () => {
 		assert.deepEqual([groups[0]!.score, groups[0]!.reason], [1, "identical"]);
 	});
 
+	it("a paused card is not the keeper when an active one is there, whatever their age (reviews still count first)", () => {
+		const old = basic("old", "What pumps blood?", "Heart", { createdAt: "2026-01-01T00:00:00.000Z", suspended: true });
+		const young = basic("young", "What pumps blood?", "Heart", { createdAt: "2026-03-01T00:00:00.000Z" });
+		assert.equal(findStudyDuplicates([old, young], none)[0]!.keep, "young");
+		assert.equal(findStudyDuplicates([old, young], new Map([["old", 3]]))[0]!.keep, "old", "a history outweighs it");
+	});
+
 	it("keeps the card with the most reviews, then the older, then the lower id", () => {
 		const a = basic("a", "What pumps blood?", "Heart", { createdAt: "2026-01-02T00:00:00.000Z" });
 		const b = basic("b", "What pumps blood?", "Heart", { createdAt: "2026-01-01T00:00:00.000Z" });
@@ -100,11 +107,32 @@ describe("finding duplicates", () => {
 		assert.equal(groups[0]!.reason, "similar");
 	});
 
-	it("cards that are only pictures are the same only if it is the same picture", () => {
+	it("other pictures, other cards: the same words over another figure (or with none) are not duplicates", () => {
+		const pic = (id: string, file: string | null) => basic(id, `${file ? `<img src="${file}"><br>` : ""}Which muscles form the rotator cuff`, "Supraspinatus infraspinatus subscapularis teres minor");
+		assert.deepEqual(findStudyDuplicates([pic("a", "p132.jpg"), pic("b", "p133.jpg")], none), [], "another figure");
+		assert.deepEqual(findStudyDuplicates([pic("a", "p132.jpg"), pic("b", null)], none), [], "one has a figure, the other none");
+		assert.deepEqual(ids(findStudyDuplicates([pic("a", "p132.jpg"), pic("b", "media/p132.jpg")], none)), [["a", "b"]], "the same file, wherever it is kept");
+		assert.deepEqual(ids(findStudyDuplicates([pic("a", null), pic("b", null)], none)), [["a", "b"]], "no figures at all");
+	});
+
+	it("cloze cards with the same legend over two different pictures are not duplicates", () => {
+		const legend = (id: string, file: string, noteId: number) => cloze(id, `<img src="${file}"><br>{{c1::Musculus adductor pollicis}}<br>{{c2::Musculus abductor pollicis brevis}}<br>Thenar muscles of the hand`, 0, { origin: { kind: "anki-import", noteId } });
+		assert.deepEqual(findStudyDuplicates([legend("a", "p132.jpg", 1), legend("b", "p133.jpg", 2)], none), []);
+		assert.deepEqual(ids(findStudyDuplicates([legend("a", "p132.jpg", 1), legend("b", "p132.jpg", 2)], none)), [["a", "b"]]);
+	});
+
+	it("cards with nothing but pictures are never duplicates (there are no words to compare)", () => {
 		const pic = (id: string, q: string, a: string) => basic(id, `<img src="${q}">`, `<img src="${a}">`);
-		assert.deepEqual(findStudyDuplicates([pic("a", "x.png", "y.png"), pic("b", "z.png", "w.png")], none), [], "other pictures: other cards");
-		assert.deepEqual(findStudyDuplicates([pic("a", "x.png", "y.png"), pic("b", "x.png", "q.png")], none), [], "same question picture, another answer picture");
-		assert.deepEqual(ids(findStudyDuplicates([pic("a", "x.png", "y.png"), pic("b", "media/x.png", "y.png")], none)), [["a", "b"]], "the same files, wherever they are kept");
+		assert.deepEqual(findStudyDuplicates([pic("a", "x.png", "y.png"), pic("b", "x.png", "y.png")], none), []);
+	});
+
+	it("other numbers, other facts: stance phase 60% and swing phase 40% are not duplicates, however alike the words", () => {
+		const gait = (id: string, phase: string, pct: string) => basic(id, `Gait cycle – When does the ${phase} phase begin and end, and what percentage of the cycle does it take`, `${pct} of the gait cycle`);
+		assert.deepEqual(findStudyDuplicates([gait("a", "stance", "60%"), gait("b", "swing", "40%")], none, 0.5), []);
+		assert.deepEqual(ids(findStudyDuplicates([gait("a", "stance", "60%"), gait("b", "stance", "60 %")], none)), [["a", "b"]], "the same numbers, another spelling");
+		assert.deepEqual(findStudyDuplicates([gait("a", "stance", "60%"), gait("b", "stance", "about 60% (1–4)")], none), [], "a number only one of them has");
+		const plain = (id: string, b: string) => basic(id, "Name the nerve that moves the diaphragm", b);
+		assert.deepEqual(ids(findStudyDuplicates([plain("a", "Phrenic nerve"), plain("b", "The phrenic nerve")], none)), [["a", "b"]], "no numbers at all");
 	});
 
 	it("the most certain groups come first", () => {

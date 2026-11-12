@@ -7,8 +7,11 @@
  *  - cards of ONE note or PDF draft are never duplicates of each other (a basic card and its reverse, the gaps of one cloze sentence),
  *  - a cloze sentence with ANOTHER gap asks something else, so it is not a duplicate,
  *  - an image occlusion counts only with the very same picture AND the same label (the same label in two places stays),
- *  - cards of different kinds are never compared.
- * Groups come with a keep suggestion: the card with the most reviews (its history is the part that cannot be remade), else the older one.
+ *  - cards of different kinds are never compared,
+ *  - cards whose texts hold other numbers, or that show other pictures, are other cards (found on the real collection: "swing phase … 40%"
+ *    next to "stance phase … 60%", and one legend text over two different figures).
+ * Groups come with a keep suggestion: the card with the most reviews (its history is the part that cannot be remade), else one that is not
+ * paused (a paused card is not being learned), else the older one.
  */
 
 import type { StudyCard } from "./contracts/study.ts";
@@ -28,7 +31,7 @@ export interface DuplicateGroup {
 	/** The weakest link between two of them (1 = identical text). */
 	score: number;
 	reason: "identical" | "similar";
-	/** The card to keep: most reviews, else the older. */
+	/** The card to keep: most reviews, else not paused, else the older. */
 	keep: string;
 }
 
@@ -49,34 +52,54 @@ interface Profile {
 	gapTokens: Set<string>;
 	/** Occlusion: the picture file. */
 	image: string | null;
+	/** The numbers in the text, and the picture files the card shows. */
+	numbers: Set<string>;
+	pics: Set<string>;
 }
 
 const imageOf = (html: string | undefined): string | null => /<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/i.exec(html ?? "")?.[1] ?? null;
 
+const IMG_TAG = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']*)["'][^>]*>/gi;
+const fileOf = (src: string): string => src.split("/").pop() ?? src;
+
 /**
- * Text of a field for comparing. A picture is one word of its own (its file name), so two cards that are only pictures are the same
- * only if it is the same picture — `plainText` alone would turn every picture into "[figure]" and make all of them look alike.
+ * A field as plain words for comparing, and the pictures it shows (file names). The pictures are kept apart from the words: a card whose
+ * question is a picture is another card when the picture is another, however alike the words.
  */
-function faceText(html: string): string {
-	return plainText(html.replace(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']*)["'][^>]*>/gi, (_m, src: string) => ` pic${(src.split("/").pop() ?? "").replace(/[^\p{L}\p{N}]+/gu, "")} `));
+function face(html: string): { text: string; pics: string[] } {
+	const pics: string[] = [];
+	const text = plainText(html.replace(IMG_TAG, (_m, src: string) => (pics.push(fileOf(src)), " ")));
+	return { text, pics };
 }
+
+/** The numbers in a text: "60%" and "40%" are different facts however alike the words around them. */
+const numbersOf = (text: string): Set<string> => new Set(text.match(/\d+(?:[.,]\d+)?/g) ?? []);
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => a.size === b.size && [...a].every((x) => b.has(x));
 
 function profile(card: StudyCard): Profile {
 	const base = { card, gap: null, gapTokens: new Set<string>(), image: null };
+	const build = (text: string, pics: readonly string[], extra: Partial<Profile> = {}): Profile => ({
+		...base,
+		norm: norm(text),
+		tokens: tokens(text),
+		numbers: numbersOf(text),
+		pics: new Set(pics),
+		...extra,
+	});
 	if (card.kind === "cloze") {
 		const raw = card.fields.Text ?? "";
-		const plain = faceText(clozePlain(raw));
+		const { text, pics } = face(clozePlain(raw));
 		const active = (card.variant ?? 0) + 1;
 		const gaps = [...raw.matchAll(CLOZE_RE)].filter((m) => Number(m[1]) === active).map((m) => m[2]!);
-		return { ...base, norm: norm(plain), tokens: tokens(plain), gap: norm(gaps.join(" ")), gapTokens: tokens(gaps.join(" ")) };
+		return build(text, pics, { gap: norm(gaps.join(" ")), gapTokens: tokens(gaps.join(" ")) });
 	}
 	if (card.kind === "occlusion") {
-		const text = faceText(`${card.fields.Header ?? ""} ${card.fields.Answer ?? ""}`);
-		return { ...base, norm: norm(text), tokens: tokens(text), image: imageOf(card.fields.QuestionImage) };
+		// the picture decides (below); its answer picture is a masked copy of it
+		return build(face(`${card.fields.Header ?? ""} ${card.fields.Answer ?? ""}`).text, [], { image: imageOf(card.fields.QuestionImage) });
 	}
 	const { front, back } = cardFaces(card);
-	const text = faceText(`${front} ${back}`);
-	return { ...base, norm: norm(text), tokens: tokens(text) };
+	const { text, pics } = face(`${front} ${back}`);
+	return build(text, pics);
 }
 
 type Verdict = { score: number; reason: DuplicateGroup["reason"] } | null;
@@ -86,6 +109,8 @@ function compare(a: Profile, b: Profile, threshold: number): Verdict {
 	if (noteKeyOf(a.card) === noteKeyOf(b.card)) return null;
 	if (a.tokens.size === 0 || b.tokens.size === 0) return null;
 	if (a.card.kind === "occlusion" && (a.image === null || a.image !== b.image)) return null;
+	// other numbers, other pictures: other facts to learn, however alike the words (swing phase 40% vs stance phase 60%)
+	if (!sameSet(a.numbers, b.numbers) || !sameSet(a.pics, b.pics)) return null;
 	if (a.card.kind === "cloze") {
 		// the same sentence with another gap is another thing to learn
 		const sameGap = a.gap === b.gap;
@@ -162,7 +187,13 @@ export function findStudyDuplicates(cards: readonly StudyCard[], reviews: Readon
 		const score = weakest.get(root) ?? 1;
 		const ordered = m
 			.map((i) => profiles[i]!.card)
-			.sort((a, b) => (reviews.get(b.id) ?? 0) - (reviews.get(a.id) ?? 0) || Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
+			.sort(
+				(a, b) =>
+					(reviews.get(b.id) ?? 0) - (reviews.get(a.id) ?? 0) ||
+					Number(a.suspended === true) - Number(b.suspended === true) ||
+					Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+					a.id.localeCompare(b.id),
+			);
 		groups.push({ ids: ordered.map((c) => c.id), score, reason: score === 1 ? "identical" : "similar", keep: ordered[0]!.id });
 	}
 	return groups.sort((a, b) => b.score - a.score || b.ids.length - a.ids.length || a.keep.localeCompare(b.keep));

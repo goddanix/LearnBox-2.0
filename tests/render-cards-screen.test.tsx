@@ -771,9 +771,26 @@ describe("the duplicates dialog", () => {
 		assert.match(rows[0]!.textContent!, /What pumps blood\?/);
 		assert.equal(rows[0]!.dataset.keep, "true", "the card with the reviews is the keeper");
 		assert.equal(rows[1]!.dataset.keep, "false");
-		assert.match(rows[0]!.textContent!, /Anki · \d+ reviews/);
-		assert.match(rows[1]!.textContent!, /Manual · never answered/);
+		assert.match(rows[0]!.textContent!, /Anki.*\d+ reviews/);
+		assert.match(rows[1]!.textContent!, /Manual.*never answered/);
 		assert.match($("cards-dupes-delete")!.textContent!, /Delete the others \(1 card\)/);
+	});
+
+	it("marks the words a card has that the others of its group do not; identical cards have nothing marked", async () => {
+		deps.store.upsertCards([
+			card("n1", { fields: { Front: "Which muscles form the rotator cuff of the shoulder joint", Back: "Supraspinatus, infraspinatus, teres minor, subscapularis" } }),
+			card("n2", { fields: { Front: "Which four muscles form the rotator cuff of the shoulder", Back: "Supraspinatus, infraspinatus, teres minor, subscapularis" } }),
+		]);
+		await mount();
+		await open();
+		assert.equal(groups().length, 1);
+		assert.match(groups()[0]!.textContent!, /8\d% alike/);
+		assert.deepEqual($$("cards-dupes-diff").map((m) => m.textContent), ["joint", "four"]);
+		addDuplicates();
+		await choose($("cards-dupes-threshold"), "1");
+		await settle(80);
+		assert.equal($$("cards-dupes-diff").length, 0, "no similar groups at 100%: only the identical pair of c1 is left, and it has nothing to mark");
+		assert.equal(groups().length, 1);
 	});
 
 	it("starts on the course of the selected card", async () => {
@@ -785,7 +802,7 @@ describe("the duplicates dialog", () => {
 		assert.match(requests.at(-1)!, /course=physio/);
 		assert.match(groups()[0]!.textContent!, /Define the glomerular filtration rate/);
 		assert.equal($$("cards-dupes-card").length, 2);
-		assert.match($$("cards-dupes-card")[0]!.textContent!, /Manual · never answered/);
+		assert.match($$("cards-dupes-card")[0]!.textContent!, /Manual.*never answered/);
 		assert.equal($$("cards-dupes-card")[0]!.dataset.keep, "true", "the older card (p1) is the keeper when neither has reviews");
 		assert.equal($$("cards-dupes-card")[1]!.dataset.keep, "false");
 	});
