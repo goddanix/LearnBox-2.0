@@ -19,6 +19,7 @@ export * from "./contracts/models.ts";
 export * from "./contracts/library.ts";
 export * from "./contracts/study.ts";
 export * from "./contracts/study-link.ts";
+export * from "./contracts/cards.ts";
 export * from "./contracts/create.ts";
 export * from "./contracts/create-cards.ts";
 export * from "./contracts/create-lesson.ts";

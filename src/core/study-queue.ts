@@ -75,7 +75,7 @@ export function clockAt(now: Date): QueueClock {
 }
 
 /** The last millisecond of the study day containing `d`. */
-function endOfStudyDay(d: Date): Date {
+export function endOfStudyDay(d: Date): Date {
 	const s = studyDate(d);
 	return new Date(s.getFullYear(), s.getMonth(), s.getDate() + 1, DAY_ROLLOVER_HOUR, 0, 0, -1);
 }

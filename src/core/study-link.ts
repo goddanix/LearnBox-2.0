@@ -61,7 +61,8 @@ function clozePlain(raw: string, active: number, face: "front" | "back"): string
 
 const MCQ_KEYS = ["A", "B", "C", "D"] as const;
 
-function faces(card: StudyCard): { front: string; back: string } {
+/** The two faces of a card as HTML-ish text (the question side and the answer side), by kind. */
+export function cardFaces(card: StudyCard): { front: string; back: string } {
 	const f = card.fields;
 	switch (card.kind) {
 		case "basic": {
@@ -93,7 +94,7 @@ function faces(card: StudyCard): { front: string; back: string } {
 
 /** A card as the lessons see it. */
 export function linkCard(card: StudyCard, lapses: number): StudyLinkCard {
-	const { front, back } = faces(card);
+	const { front, back } = cardFaces(card);
 	return { id: card.id, front: cap(plainText(front)), back: cap(plainText(back)), lapses };
 }
 

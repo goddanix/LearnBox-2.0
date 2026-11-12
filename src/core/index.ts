@@ -71,6 +71,8 @@ export * from "./study-queue.ts"; // study: next-card queue (Deadline Scheduler 
 export * from "./study-render.ts"; // study: card → script-free HTML for the review screen
 export * from "./study-engine.ts"; // study: the queue + answer + card faces over a StudyStore (shared by the Mac and the phone)
 export * from "./study-link.ts"; // study ↔ lessons: weak spots, plain card faces, the study-context marker
+export * from "./card-query.ts"; // cards screen: the Anki-style search line (parse, match, terms for the left pane)
+export * from "./card-browse.ts"; // cards screen: rows, sorting, counters and the detail of a card
 export * from "./library-course.ts"; // which course a library PDF belongs to
 export * from "./next-steps.ts"; // study: what the screen offers after a study session
 export * from "./quiz.ts"; // study: the practice quiz (scope, batches, judging, score)

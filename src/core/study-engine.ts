@@ -71,7 +71,7 @@ export function studyCourses(now: Date, deps: StudyEngineDeps): StudyCourseSumma
 
 /** Cards of the same note (other than `card` itself): an Anki note, or the cards of one PDF / lesson
  *  draft (both directions, the gaps of one figure or sentence); a card without a shared note has none. */
-function siblingsOf(card: StudyCard, cards: readonly StudyCard[]): StudyCard[] {
+export function siblingsOf(card: StudyCard, cards: readonly StudyCard[]): StudyCard[] {
 	const origin = card.origin;
 	if (origin.kind === "anki-import") {
 		return cards.filter((c) => c.id !== card.id && c.origin.kind === "anki-import" && c.origin.noteId === origin.noteId);
