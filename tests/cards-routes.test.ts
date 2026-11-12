@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, before, describe, it } from "node:test";
-import type { CardDetail, CardFacets, CardList } from "../src/core/contracts/cards.ts";
+import type { CardDetail, CardDuplicates, CardFacets, CardList } from "../src/core/contracts/cards.ts";
 import { CARDS, COURSES, REVIEWS } from "./helpers/card-fixtures.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cards-routes-"));
@@ -18,6 +18,7 @@ let facets: typeof import("../app/api/cards/facets/route.ts");
 let one: typeof import("../app/api/cards/[id]/route.ts");
 let edit: typeof import("../app/api/cards/edit/route.ts");
 let bulk: typeof import("../app/api/cards/bulk/route.ts");
+let dupes: typeof import("../app/api/cards/duplicates/route.ts");
 
 before(async () => {
 	const { studyStore } = await import("../src/store/study.ts");
@@ -29,6 +30,7 @@ before(async () => {
 	one = await import("../app/api/cards/[id]/route.ts");
 	edit = await import("../app/api/cards/edit/route.ts");
 	bulk = await import("../app/api/cards/bulk/route.ts");
+	dupes = await import("../app/api/cards/duplicates/route.ts");
 });
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -92,6 +94,31 @@ describe("/api/cards/edit", () => {
 		assert.equal((await edit.POST(post({ id: "nope", tags: [] }))).status, 404);
 		assert.equal((await edit.POST(post("[1]"))).status, 400);
 		assert.equal((await edit.POST(post("not json"))).status, 400);
+	});
+});
+
+describe("/api/cards/duplicates", () => {
+	it("GET answers with the groups of one course, and a threshold is read from the query", async () => {
+		const { studyStore } = await import("../src/store/study.ts");
+		studyStore.upsertCards([
+			{ ...CARDS[0]!, id: "dupe-a", fields: { Front: "Which nerve moves the diaphragm", Back: "Phrenic" }, origin: { kind: "manual" } },
+			{ ...CARDS[0]!, id: "dupe-b", fields: { Front: "which nerve moves the diaphragm", Back: "Phrenic." }, origin: { kind: "manual" } },
+		]);
+		const res = await dupes.GET(new Request("http://test/api/cards/duplicates?course=anatomy&threshold=0.9"));
+		assert.equal(res.status, 200);
+		const out = (await res.json()) as CardDuplicates;
+		assert.deepEqual([out.courseId, out.threshold, out.total], ["anatomy", 0.9, 1]);
+		assert.deepEqual(out.groups[0]!.cards.map((c) => c.id).sort(), ["dupe-a", "dupe-b"]);
+		assert.equal(out.groups[0]!.reason, "identical");
+	});
+
+	it("GET refuses an unknown course (404) and a bad threshold (400) with the reason", async () => {
+		const none = await dupes.GET(new Request("http://test/api/cards/duplicates"));
+		assert.equal(none.status, 404);
+		assert.match(((await none.json()) as { error: string }).error, /Unknown course/);
+		const bad = await dupes.GET(new Request("http://test/api/cards/duplicates?course=anatomy&threshold=0.1"));
+		assert.equal(bad.status, 400);
+		assert.match(((await bad.json()) as { error: string }).error, /threshold/);
 	});
 });
 

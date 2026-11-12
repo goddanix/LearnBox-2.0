@@ -6,12 +6,13 @@
  */
 
 import { PATHS } from "../../config.ts";
-import { buildFacts, cardDetail, cardFacets, listCards } from "../core/card-browse.ts";
+import { buildFacts, cardDetail, cardFacets, cardRow, listCards } from "../core/card-browse.ts";
 import { parseCardQuery } from "../core/card-query.ts";
-import type { CardBulkResult, CardDetail, CardFacets, CardList, CardSortDir, CardSortKey } from "../core/contracts/cards.ts";
+import type { CardBulkResult, CardDetail, CardDuplicates, CardFacets, CardList, CardSortDir, CardSortKey } from "../core/contracts/cards.ts";
 import { CARD_SORT_KEYS } from "../core/contracts/cards.ts";
 import { BULK_MAX, bulkEdit, isBulkAction, isImportance, tagList, withImportance, withPlace, withTags, type BulkEdit, type Importance } from "../core/card-change.ts";
 import { applyStudyCardChange, StudyInputError } from "../core/study-engine.ts";
+import { DUPLICATE_DEFAULT_THRESHOLD, DUPLICATE_MIN_THRESHOLD, findStudyDuplicates } from "../core/study-dedupe.ts";
 import { clockAt, groupReviews } from "../core/study-queue.ts";
 import { createStore } from "../store/create.ts";
 import { studyStore } from "../store/study.ts";
@@ -184,4 +185,35 @@ export function bulkCards(input: Record<string, unknown>, now: Date = new Date()
 	});
 	deps.store.upsertCards(changed);
 	return { action, changed: changed.length, unchanged: known.length - changed.length, missing: ids.length - known.length };
+}
+
+/** The most groups one answer carries (the most certain first): a screen cannot review more, and a payload should stay small. */
+export const DUPLICATE_GROUPS_MAX = 300;
+
+/**
+ * Groups of duplicate / similar cards in ONE course (cards of different courses are never compared), most certain first. `threshold` is
+ * the share of words two cards have in common (0.5-1, default 0.8; 1 = the same text). Nothing is changed: the screen shows the groups, the
+ * learner picks what to keep, and deleting goes through `bulkCards`.
+ */
+export function findDuplicates(input: { course?: unknown; threshold?: unknown }, now: Date = new Date(), deps: BrowseDeps = defaultBrowseDeps()): CardDuplicates {
+	const course = typeof input.course === "string" ? deps.store.readCourses().find((c) => c.id === input.course) : undefined;
+	if (!course) throw new StudyInputError("Unknown course", 404);
+	let threshold = DUPLICATE_DEFAULT_THRESHOLD;
+	if (input.threshold !== undefined && input.threshold !== null && input.threshold !== "") {
+		threshold = Number(input.threshold);
+		if (!Number.isFinite(threshold) || threshold < DUPLICATE_MIN_THRESHOLD || threshold > 1) throw new StudyInputError(`threshold must be between ${DUPLICATE_MIN_THRESHOLD} and 1`, 400);
+	}
+	const all = facts(now, deps);
+	const mine = all.filter((f) => f.card.courseId === course.id);
+	const reps = new Map(mine.map((f) => [f.card.id, f.state?.reps ?? 0]));
+	const found = findStudyDuplicates(mine.map((f) => f.card), reps, threshold);
+	const byId = new Map(mine.map((f) => [f.card.id, f]));
+	return {
+		courseId: course.id,
+		course: course.name,
+		threshold,
+		scanned: mine.length,
+		total: found.length,
+		groups: found.slice(0, DUPLICATE_GROUPS_MAX).map((g) => ({ score: g.score, reason: g.reason, keep: g.keep, cards: g.ids.map((id) => cardRow(byId.get(id)!)) })),
+	};
 }

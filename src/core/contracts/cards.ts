@@ -147,3 +147,25 @@ export interface CardBulkResult {
 	missing: number;
 }
 
+/** One group of cards that look like the same card (GET /api/cards/duplicates). */
+export interface CardDuplicateGroup {
+	/** The weakest link inside the group, 0-1 (1 = the same text). */
+	score: number;
+	reason: "identical" | "similar";
+	/** The card to keep: most reviews, else the older. */
+	keep: string;
+	/** The cards, the suggested keeper first. */
+	cards: CardRow[];
+}
+
+export interface CardDuplicates {
+	courseId: string;
+	course: string;
+	threshold: number;
+	/** Live cards of the course that were compared. */
+	scanned: number;
+	/** Groups found; `groups` may hold fewer (the most certain first). */
+	total: number;
+	groups: CardDuplicateGroup[];
+}
+

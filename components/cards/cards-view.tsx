@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ColumnsIcon, HelpCircleIcon, SearchIcon, XIcon } from "lucide-react";
+import { ColumnsIcon, CopyIcon, HelpCircleIcon, SearchIcon, XIcon } from "lucide-react";
 import { SidebarToggle } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
 import { studyApi as api, postJson } from "@/components/study/api";
@@ -18,6 +18,7 @@ import { CardsBulkBar } from "./cards-bulk-bar";
 import { CardsFilterPane } from "./cards-filter-pane";
 import { CardsTable, type RowClick } from "./cards-table";
 import { DeleteCardsDialog } from "./delete-cards-dialog";
+import { DuplicatesDialog } from "./duplicates-dialog";
 
 /** How long the search line rests before it is run (Enter runs it at once). */
 const SEARCH_DELAY_MS = 250;
@@ -44,6 +45,7 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 	/** The line under the count: what the last bulk action did, with an Undo after a delete. */
 	const [notice, setNotice] = useState<{ text: string; undo: string[] | null; error?: boolean } | null>(null);
 	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [showDuplicates, setShowDuplicates] = useState(false);
 	const [now, setNow] = useState(() => new Date());
 	const searchRef = useRef<HTMLInputElement>(null);
 	const tableRef = useRef<HTMLDivElement>(null);
@@ -273,6 +275,9 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 					)}
 				</div>
 				<SearchHelp />
+				<Button variant="ghost" size="sm" disabled={(facets?.courses.length ?? 0) === 0} data-testid="cards-dupes-open" onClick={() => setShowDuplicates(true)}>
+					<CopyIcon className="size-4" /> Duplicates
+				</Button>
 				<ColumnsMenu columns={columns} onChange={(keys) => { setColumns(keys); saveColumns(keys); }} />
 			</header>
 			{queryError && (
@@ -343,6 +348,9 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 			</div>
 			{confirmDelete && selection.ids.length > 0 && (
 				<DeleteCardsDialog count={selection.ids.length} busy={bulkBusy} onClose={() => setConfirmDelete(false)} onConfirm={() => void runBulk({ action: "delete" })} />
+			)}
+			{showDuplicates && (
+				<DuplicatesDialog courses={facets?.courses ?? []} defaultCourseId={rows.find((r) => r.id === selection.ids[0])?.courseId ?? null} onClose={() => setShowDuplicates(false)} />
 			)}
 		</div>
 	);

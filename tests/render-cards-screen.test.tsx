@@ -15,8 +15,8 @@ import { cardChanges } from "../components/cards/card-editor-panel.tsx";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { StudyInputError } from "../src/core/study-engine.ts";
 import { bulkNotice } from "../components/cards/bulk-text.ts";
-import { bulkCards, cardCounters, editCard, readCard, searchCards, type BrowseDeps } from "../src/server/cards.ts";
-import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS } from "./helpers/card-fixtures.ts";
+import { bulkCards, cardCounters, editCard, findDuplicates, readCard, searchCards, type BrowseDeps } from "../src/server/cards.ts";
+import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS, card } from "./helpers/card-fixtures.ts";
 
 const originalFetch = globalThis.fetch;
 let root: Root | undefined;
@@ -57,6 +57,7 @@ beforeEach(() => {
 				clock += 60_000;
 				return json(bulkCards(body, new Date(clock), deps));
 			}
+			if (url.pathname === "/api/cards/duplicates") return json(findDuplicates({ course: url.searchParams.get("course"), threshold: url.searchParams.get("threshold") }, NOW, deps));
 			if (url.pathname === "/api/cards") return json(searchCards({ q: url.searchParams.get("q"), sort: url.searchParams.get("sort"), dir: url.searchParams.get("dir") }, NOW, deps));
 			const one = /^\/api\/cards\/([^/]+)$/.exec(url.pathname);
 			if (one) return json(readCard(decodeURIComponent(one[1]!), NOW, deps));
@@ -731,5 +732,181 @@ describe("what the screen says after an action", () => {
 	it("nothing changed says so", () => {
 		assert.equal(r({ action: "importance", unchanged: 4 }), "Nothing changed — the cards were already like that.");
 		assert.equal(r({ action: "restore" }), "Nothing to bring back.");
+	});
+});
+
+describe("the duplicates dialog", () => {
+	const dupes = () => $("cards-dupes-dialog");
+	const groups = () => $$("cards-dupes-group");
+	const keptIn = (group: HTMLElement) => [...group.querySelectorAll('[data-testid="cards-dupes-card"]')].filter((c) => (c as HTMLElement).dataset.keep === "true").length;
+	const esc = () =>
+		act(async () => {
+			document.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" }));
+		});
+	const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
+	/** c1 (Anki, with reviews) has the same text in another spelling, and Physiology has an identical pair of its own. */
+	const addDuplicates = () =>
+		deps.store.upsertCards([
+			card("d1", { topic: "Heart", fields: { Front: "what pumps blood", Back: "The heart." }, createdAt: daysAgo(1) }),
+			card("p1", { courseId: "physio", fields: { Front: "Define the glomerular filtration rate", Back: "Volume filtered per minute" }, createdAt: daysAgo(5) }),
+			card("p2", { courseId: "physio", fields: { Front: "Define the glomerular filtration rate", Back: "Volume filtered per minute" }, createdAt: daysAgo(2) }),
+		]);
+	const open = async () => {
+		await click($("cards-dupes-open"));
+		await settle(80);
+	};
+
+	it("opens on the first course, scans it and shows each group with the suggested card marked", async () => {
+		addDuplicates();
+		await mount();
+		await open();
+		assert.ok(dupes());
+		assert.equal(($("cards-dupes-course") as HTMLSelectElement).options.length, 2);
+		assert.match(requests.at(-1)!, /^\/api\/cards\/duplicates\?course=anatomy&threshold=0\.8$/);
+		assert.match($("cards-dupes-summary")!.textContent!, /1 group of similar cards among 6 in Anatomy/);
+		assert.equal(groups().length, 1);
+		assert.match(groups()[0]!.textContent!, /Identical.*2 cards/);
+		const rows = $$("cards-dupes-card");
+		assert.equal(rows.length, 2);
+		assert.match(rows[0]!.textContent!, /What pumps blood\?/);
+		assert.equal(rows[0]!.dataset.keep, "true", "the card with the reviews is the keeper");
+		assert.equal(rows[1]!.dataset.keep, "false");
+		assert.match(rows[0]!.textContent!, /Anki · \d+ reviews/);
+		assert.match(rows[1]!.textContent!, /Manual · never answered/);
+		assert.match($("cards-dupes-delete")!.textContent!, /Delete the others \(1 card\)/);
+	});
+
+	it("starts on the course of the selected card", async () => {
+		addDuplicates();
+		await mount();
+		await selectCard("c5");
+		await open();
+		assert.equal(($("cards-dupes-course") as HTMLSelectElement).value, "physio");
+		assert.match(requests.at(-1)!, /course=physio/);
+		assert.match(groups()[0]!.textContent!, /Define the glomerular filtration rate/);
+		assert.equal($$("cards-dupes-card").length, 2);
+		assert.match($$("cards-dupes-card")[0]!.textContent!, /Manual · never answered/);
+		assert.equal($$("cards-dupes-card")[0]!.dataset.keep, "true", "the older card (p1) is the keeper when neither has reviews");
+		assert.equal($$("cards-dupes-card")[1]!.dataset.keep, "false");
+	});
+
+	it("choosing another keeper changes which cards would go; Keep all deletes nothing", async () => {
+		addDuplicates();
+		await mount();
+		await open();
+		await click($$("cards-dupes-keep")[1]!);
+		assert.equal($$("cards-dupes-card")[1]!.dataset.keep, "true");
+		assert.equal($$("cards-dupes-card")[0]!.dataset.keep, "false");
+		assert.equal(keptIn(groups()[0]!), 1);
+		assert.match($("cards-dupes-delete")!.textContent!, /\(1 card\)/);
+		await click($("cards-dupes-keep-all"));
+		assert.equal(keptIn(groups()[0]!), 0);
+		assert.equal(($("cards-dupes-delete") as HTMLButtonElement).disabled, true);
+		assert.equal($("cards-dupes-delete")!.textContent!.trim(), "Delete the others");
+	});
+
+	it("another course or another strictness scans again", async () => {
+		addDuplicates();
+		await mount();
+		await open();
+		await choose($("cards-dupes-course"), "physio");
+		await settle(80);
+		assert.match(requests.at(-1)!, /course=physio&threshold=0\.8/);
+		assert.match($("cards-dupes-summary")!.textContent!, /1 group of similar cards among 4 in Physiology/);
+		await choose($("cards-dupes-threshold"), "1");
+		await settle(80);
+		assert.match(requests.at(-1)!, /course=physio&threshold=1/);
+		assert.equal(groups().length, 1);
+	});
+
+	it("a course with no duplicates says so and has nothing to delete", async () => {
+		await mount();
+		await open();
+		assert.equal(groups().length, 0);
+		assert.match($("cards-dupes-summary")!.textContent!, /No duplicates among the 5 cards of Anatomy\./);
+		assert.equal(($("cards-dupes-delete") as HTMLButtonElement).disabled, true);
+	});
+
+	it("deleting asks first; after the confirmation the others go, the group is gone, and Undo brings them back", async () => {
+		addDuplicates();
+		await mount();
+		await open();
+		await click($("cards-dupes-delete"));
+		assert.match($("cards-delete-title")!.textContent!, /Delete this card\?/);
+		await click($("cards-delete-cancel"));
+		assert.equal(posts.length, 0, "cancel changes nothing");
+		assert.ok(dupes(), "and the dialog stays");
+		await click($("cards-dupes-delete"));
+		await click($("cards-delete-confirm"));
+		await settle(80);
+		assert.deepEqual(posts.at(-1), { action: "delete", ids: ["d1"] });
+		assert.equal(live("d1"), undefined);
+		assert.ok(live("c1"), "the keeper stays");
+		assert.equal($("cards-delete-dialog"), null);
+		assert.equal(groups().length, 0, "scanned again: nothing left");
+		assert.match($("cards-dupes-notice")!.textContent!, /Deleted 1 card\./);
+		assert.ok(!rowIds().includes("d1"), "the table behind it read again");
+		await click($("cards-dupes-undo"));
+		await settle(80);
+		assert.deepEqual(posts.at(-1), { action: "restore", ids: ["d1"] });
+		assert.ok(live("d1"));
+		assert.equal(groups().length, 1, "back, and found again");
+		assert.match($("cards-dupes-notice")!.textContent!, /Brought back 1 card\./);
+		assert.equal($("cards-dupes-undo"), null, "one Undo, once");
+	});
+
+	it("deletes the unchosen cards of every group at once, and nothing of a group that is kept whole", async () => {
+		addDuplicates();
+		const asked = { Front: "Which vessel carries blood from the left ventricle", Back: "Aorta" };
+		deps.store.upsertCards([card("d2", { fields: asked }), card("d3", { fields: asked }), card("d4", { fields: asked })]);
+		await mount();
+		await open();
+		assert.equal(groups().length, 2);
+		assert.match(groups()[0]!.textContent!, /3 cards/, "the bigger group first");
+		assert.match($("cards-dupes-delete")!.textContent!, /\(3 cards\)/, "2 + 1");
+		await click($$("cards-dupes-keep-all")[0]!);
+		assert.match($("cards-dupes-delete")!.textContent!, /\(1 card\)/);
+		await click($("cards-dupes-delete"));
+		await click($("cards-delete-confirm"));
+		await settle(80);
+		assert.deepEqual(posts.at(-1), { action: "delete", ids: ["d1"] });
+		assert.ok(live("d2") && live("d3") && live("d4"), "the group kept whole is untouched");
+	});
+
+	it("one Escape closes the confirmation, the next closes the dialog", async () => {
+		addDuplicates();
+		await mount();
+		await open();
+		await click($("cards-dupes-delete"));
+		assert.ok($("cards-delete-dialog"));
+		await esc();
+		assert.equal($("cards-delete-dialog"), null);
+		assert.ok(dupes(), "the dialog under it stays");
+		await esc();
+		assert.equal(dupes(), null);
+		assert.equal(posts.length, 0);
+	});
+
+	it("closes with the button, and the table behind is untouched", async () => {
+		addDuplicates();
+		await mount();
+		await open();
+		await click($("cards-dupes-done"));
+		assert.equal(dupes(), null);
+		assert.equal(posts.length, 0);
+		assert.equal(rowIds().length, CARDS.length + 3);
+	});
+
+	it("a refused scan shows the reason", async () => {
+		addDuplicates();
+		await mount();
+		await open();
+		const real = globalThis.fetch;
+		globalThis.fetch = (async () => new Response(JSON.stringify({ error: "Unknown course" }), { status: 404, headers: { "Content-Type": "application/json" } })) as typeof fetch;
+		await choose($("cards-dupes-course"), "physio");
+		await settle(80);
+		globalThis.fetch = real;
+		assert.match($("cards-dupes-error")!.textContent!, /Unknown course/);
+		assert.equal(($("cards-dupes-delete") as HTMLButtonElement).disabled, true);
 	});
 });
