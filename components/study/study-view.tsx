@@ -11,6 +11,7 @@ import { studyApi as api, postJson } from "@/components/study/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { CardFrame } from "@/components/study/card-frame";
+import { changedFields, FieldsEditor } from "@/components/study/fields-editor";
 import { SubdeckList } from "@/components/study/subdeck-list";
 import { LESSON_CARDS_MAX, lessonOnMistakesHref, mcqCorrect, mcqSuggestedGrade, missedCards, nextCourseToStudy } from "@/src/core";
 import type {
@@ -740,7 +741,7 @@ function CardEditor({
 	onCancel: () => void;
 }) {
 	const [draft, setDraft] = useState<Record<string, string>>(card.fields);
-	const changed = Object.fromEntries(Object.entries(draft).filter(([k, v]) => v !== card.fields[k]));
+	const changed = changedFields(card.fields, draft);
 	const dirty = Object.keys(changed).length > 0;
 	const save = () => {
 		if (dirty && !busy) onSave(changed);
@@ -759,19 +760,7 @@ function CardEditor({
 				}
 			}}
 		>
-			{Object.keys(card.fields).map((name) => (
-				<label key={name} className="flex flex-col gap-1">
-					<span className="text-xs uppercase tracking-widest text-muted-foreground">{name}</span>
-					<textarea
-						value={draft[name] ?? ""}
-						onChange={(e) => setDraft((d) => ({ ...d, [name]: e.target.value }))}
-						rows={Math.min(12, Math.max(2, (draft[name] ?? "").split("\n").length))}
-						spellCheck={false}
-						data-testid={`study-field-${name}`}
-						className="w-full resize-y rounded-md border bg-background p-2 font-mono text-sm"
-					/>
-				</label>
-			))}
+			<FieldsEditor names={Object.keys(card.fields)} draft={draft} onChange={(name, value) => setDraft((d) => ({ ...d, [name]: value }))} testPrefix="study-field" />
 			<div className="flex items-center gap-2 pt-1">
 				<span className="flex-1 text-xs text-muted-foreground" data-testid="study-editor-note">
 					{card.siblings > 0

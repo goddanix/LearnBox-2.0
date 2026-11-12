@@ -4,13 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ColumnsIcon, HelpCircleIcon, SearchIcon, XIcon } from "lucide-react";
 import { SidebarToggle } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
-import { studyApi as api } from "@/components/study/api";
+import { studyApi as api, postJson } from "@/components/study/api";
 import { Button } from "@/components/ui/button";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { cn } from "@/lib/utils";
 import { EMPTY_SELECTION, clickSelect, composeQuery, moveSelect, pruneSelection, selectAll } from "@/src/core";
-import type { CardDetail, CardFacets, CardList, CardSelection, CardSortKey } from "@/src/core";
+import type { CardDetail, CardFacetCourse, CardFacets, CardList, CardSelection, CardSortKey } from "@/src/core";
 import { CARD_COLUMNS, DEFAULT_COLUMNS, DEFAULT_SORT, loadColumns, loadSort, nextSort, saveColumns, saveSort, type CardSort } from "./card-columns";
+import { CardEditorPanel, type CardChanges } from "./card-editor-panel";
 import { CardPreview } from "./card-preview";
 import { CardsFilterPane } from "./cards-filter-pane";
 import { CardsTable, type RowClick } from "./cards-table";
@@ -34,6 +35,8 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 	const [selection, setSelection] = useState<CardSelection>(EMPTY_SELECTION);
 	const [detail, setDetail] = useState<CardDetail | null>(null);
 	const [detailError, setDetailError] = useState<string | null>(null);
+	const [saving, setSaving] = useState(false);
+	const [saveError, setSaveError] = useState<string | null>(null);
 	const [now, setNow] = useState(() => new Date());
 	const searchRef = useRef<HTMLInputElement>(null);
 	const tableRef = useRef<HTMLDivElement>(null);
@@ -106,6 +109,7 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 	useEffect(() => setSelection((s) => pruneSelection(s, order)), [order]);
 	const selected = useMemo(() => new Set(selection.ids), [selection]);
 	const detailId = selection.ids.length === 1 ? selection.ids[0]! : null;
+	const tagNames = useMemo(() => (facets?.tags ?? []).map((t) => t.name), [facets]);
 
 	const detailSeq = useRef(0);
 	const loadDetail = useCallback(async (id: string | null) => {
@@ -128,7 +132,23 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 	}, []);
 	useEffect(() => {
 		void loadDetail(detailId);
+		setSaveError(null);
 	}, [detailId, loadDetail]);
+
+	/** Save what the editor on the right changed. The answer is the card as it is now; the event makes this screen (and any other that shows cards) read again. */
+	const saveCard = async (changes: CardChanges) => {
+		if (!detail) return;
+		setSaving(true);
+		setSaveError(null);
+		try {
+			setDetail(await api<CardDetail>("/api/cards/edit", postJson({ id: detail.id, ...changes })));
+			window.dispatchEvent(new Event(STUDY_CHANGED));
+		} catch (e) {
+			setSaveError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setSaving(false);
+		}
+	};
 
 	/** Everything on screen is read again (the cards changed somewhere: here, in the review, in a lesson). */
 	const refresh = useCallback(() => {
@@ -253,7 +273,16 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 					)}
 				</main>
 				<aside aria-label="Selected card" data-testid="cards-detail" className="flex w-[24rem] shrink-0 flex-col gap-3 overflow-y-auto border-l p-3 2xl:w-[30rem]">
-					<DetailPane count={selection.ids.length} detail={detail} error={detailError} />
+					<DetailPane
+							count={selection.ids.length}
+							detail={detail}
+							error={detailError}
+							courses={facets?.courses ?? []}
+							tagSuggestions={tagNames}
+							saving={saving}
+							saveError={saveError}
+							onSave={saveCard}
+						/>
 				</aside>
 			</div>
 		</div>
@@ -277,7 +306,25 @@ function TableSlot({ tableRef, children }: { tableRef: React.RefObject<HTMLDivEl
 	);
 }
 
-function DetailPane({ count, detail, error }: { count: number; detail: CardDetail | null; error: string | null }) {
+function DetailPane({
+	count,
+	detail,
+	error,
+	courses,
+	tagSuggestions,
+	saving,
+	saveError,
+	onSave,
+}: {
+	count: number;
+	detail: CardDetail | null;
+	error: string | null;
+	courses: readonly CardFacetCourse[];
+	tagSuggestions: readonly string[];
+	saving: boolean;
+	saveError: string | null;
+	onSave: (changes: CardChanges) => void;
+}) {
 	if (count === 0) {
 		return (
 			<p className="p-2 text-sm text-muted-foreground" data-testid="cards-detail-empty">
@@ -303,22 +350,23 @@ function DetailPane({ count, detail, error }: { count: number; detail: CardDetai
 	return (
 		<>
 			<CardPreview card={detail} />
+			{/* one editor per card and per saved version: a draft never leaks into another card, and a save starts a fresh one */}
+			<CardEditorPanel key={`${detail.id}:${detail.editedAt ?? ""}`} card={detail} courses={courses} tagSuggestions={tagSuggestions} busy={saving} error={saveError} onSave={onSave} />
 			<CardFacts card={detail} />
 		</>
 	);
 }
 
-/** What the card is and where it stands, read-only. */
+/** What the card is and where it stands, read-only (what can be changed is in the editor above). */
 function CardFacts({ card }: { card: CardDetail }) {
 	const { state } = card;
 	const rows: Array<[string, React.ReactNode]> = [
-		["Course", card.subdeck ? `${card.course} › ${card.subdeck}` : card.course],
 		["Source", card.source],
-		["Tags", card.tags.length > 0 ? card.tags.join(", ") : "—"],
 		["Status", card.paused ? "Paused" : card.buried ? "Buried" : state.status],
 		["Due", state.due ? new Date(state.due).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "—"],
 		["Reps · lapses", `${state.reps} · ${state.lapses}`],
 		["Created", new Date(card.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })],
+		...(card.editedAt ? ([["Edited", new Date(card.editedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })]] as Array<[string, React.ReactNode]>) : []),
 	];
 	return (
 		<dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-1 text-xs" data-testid="card-facts">

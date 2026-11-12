@@ -1,0 +1,105 @@
+/**
+ * The rules of the changes the Cards screen makes to a card besides its fields (Learnbox 2.0, 2026-11): where it lives (course and
+ * subdeck), its tags, and how important it is. PURE — the server applies them (src/server/cards.ts) and the screen shows the same
+ * labels. Nothing here touches a store; every function returns a new card and leaves the one it is given alone.
+ *
+ * Importance is ONE choice with four states, the way the Create focus screen and the review queue read it:
+ *   Core         tier 1 + core   (core-knowledge cards are introduced before the others)
+ *   Good to know tier 2, not core
+ *   Detail       tier 3, not core
+ *   Not set      no tier, not core
+ * A card from an older import can sit between them (core without a tier is read as Core; tier 1 without core, or core on tier 2/3, is
+ * "mixed"): the screen says so and any choice rewrites both.
+ */
+
+import type { StudyCard } from "./contracts/study.ts";
+import { StudyInputError } from "./study-engine.ts";
+
+export type Importance = "core" | "good" | "detail" | "none";
+
+export const IMPORTANCE_CHOICES: ReadonlyArray<{ value: Importance; label: string; hint: string }> = [
+	{ value: "core", label: "Core", hint: "Tier 1 · core knowledge, introduced first" },
+	{ value: "good", label: "Good to know", hint: "Tier 2" },
+	{ value: "detail", label: "Detail", hint: "Tier 3" },
+	{ value: "none", label: "Not set", hint: "No tier, not core" },
+];
+
+const IMPORTANCE_VALUES: readonly string[] = IMPORTANCE_CHOICES.map((c) => c.value);
+
+export function isImportance(value: unknown): value is Importance {
+	return typeof value === "string" && IMPORTANCE_VALUES.includes(value);
+}
+
+/** The card's importance, or "mixed" when its tier and core flag do not make one of the four (see the file header). A stored card has no tier or `undefined`; the rows and details the screen gets say `null`: both mean "not set". */
+export function importanceOf(card: { tier?: 1 | 2 | 3 | null; core: boolean }): Importance | "mixed" {
+	const tier = card.tier ?? undefined;
+	if (card.core) return tier === undefined || tier === 1 ? "core" : "mixed";
+	if (tier === undefined) return "none";
+	return tier === 2 ? "good" : tier === 3 ? "detail" : "mixed";
+}
+
+/** The card with this importance (tier and core both rewritten). */
+export function withImportance(card: StudyCard, importance: Importance): StudyCard {
+	const { tier: _tier, ...rest } = card;
+	switch (importance) {
+		case "core":
+			return { ...rest, tier: 1, core: true };
+		case "good":
+			return { ...rest, tier: 2, core: false };
+		case "detail":
+			return { ...rest, tier: 3, core: false };
+		case "none":
+			return { ...rest, core: false };
+	}
+}
+
+// ─── tags ────────────────────────────────────────────────────────────────────
+
+export const TAG_MAX_CHARS = 100;
+export const TAGS_MAX = 50;
+
+/**
+ * One tag as it is stored: trimmed, inner whitespace collapsed, no commas or control characters (a comma separates tags in the
+ * editor). `::` is the hierarchy ("Exam::Ch1") and stays. Null when nothing is left or it is too long.
+ */
+export function cleanTag(raw: unknown): string | null {
+	if (typeof raw !== "string") return null;
+	const tag = raw.replace(/[\u0000-\u001f\u007f,]/g, " ").trim().replace(/\s+/g, " ");
+	return tag.length === 0 || tag.length > TAG_MAX_CHARS ? null : tag;
+}
+
+/** Tags are case-insensitive (like Anki's): "exam" and "Exam" are one. */
+const sameTag = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** A list of tags from a request: every entry cleaned, duplicates (any letter case) dropped, the first spelling kept. A bad entry is a 400. */
+export function tagList(raw: unknown, what = "tags"): string[] {
+	if (!Array.isArray(raw)) throw new StudyInputError(`${what} must be a list of tags`, 400);
+	const out: string[] = [];
+	for (const entry of raw) {
+		const tag = cleanTag(entry);
+		if (tag === null) throw new StudyInputError(`A tag needs 1-${TAG_MAX_CHARS} characters (no commas): ${typeof entry === "string" ? JSON.stringify(entry) : String(entry)}`, 400);
+		if (!out.some((t) => sameTag(t, tag))) out.push(tag);
+	}
+	return out;
+}
+
+/** The card with exactly these tags. */
+export function withTags(card: StudyCard, tags: readonly string[]): StudyCard {
+	if (tags.length > TAGS_MAX) throw new StudyInputError(`A card can have at most ${TAGS_MAX} tags`, 400);
+	return { ...card, tags: [...tags] };
+}
+
+/** The card's tags with `add` put at the end (those it has already, in any letter case, stay as they are) and `remove` taken out (any letter case). */
+export function editTags(card: StudyCard, add: readonly string[], remove: readonly string[]): StudyCard {
+	const kept = card.tags.filter((t) => !remove.some((r) => sameTag(r, t)));
+	for (const tag of add) if (!kept.some((t) => sameTag(t, tag))) kept.push(tag);
+	return withTags(card, kept);
+}
+
+// ─── place ───────────────────────────────────────────────────────────────────
+
+/** The card in this course and subdeck (`subdeck` empty or undefined = no subdeck; the name is already resolved by the server). */
+export function withPlace(card: StudyCard, courseId: string, subdeck: string | undefined): StudyCard {
+	const { topic: _topic, ...rest } = card;
+	return { ...rest, courseId, ...(subdeck ? { topic: subdeck } : {}) };
+}

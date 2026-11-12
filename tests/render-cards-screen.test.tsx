@@ -1,7 +1,7 @@
 /**
- * The Cards screen (Learnbox 2.0, 2026-11, slice 2), in a live linkedom page with the server FAKED by the real core: the fake
- * /api/cards answers run the search line, the sort, the counters and the card detail over the small collection of
- * tests/helpers/card-fixtures.ts — so what is checked is the screen's behaviour on honest answers.
+ * The Cards screen (Learnbox 2.0, 2026-11), in a live linkedom page. The "server" is the real src/server/cards.ts over an in-memory
+ * store holding the small collection of tests/helpers/card-fixtures.ts — search, counters, card detail and edit — so what is checked is
+ * the screen's behaviour on honest answers, and an edit really lands in the ledgers the next answer is read from.
  */
 import { dom } from "./helpers/linkedom-page.ts";
 import React, { act } from "react";
@@ -11,10 +11,10 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { CardsView } from "../components/cards/cards-view.tsx";
-import { buildFacts, cardDetail, cardFacets, listCards } from "../src/core/card-browse.ts";
-import { parseCardQuery } from "../src/core/card-query.ts";
-import type { CardSortKey } from "../src/core/contracts/cards.ts";
-import { clockAt, groupReviews } from "../src/core/study-queue.ts";
+import { cardChanges } from "../components/cards/card-editor-panel.tsx";
+import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
+import { StudyInputError } from "../src/core/study-engine.ts";
+import { cardCounters, editCard, readCard, searchCards, type BrowseDeps } from "../src/server/cards.ts";
 import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS } from "./helpers/card-fixtures.ts";
 
 const originalFetch = globalThis.fetch;
@@ -23,32 +23,41 @@ let host: HTMLDivElement | undefined;
 let requests: string[] = [];
 const storage = new Map<string, string>();
 
+let deps: BrowseDeps;
+let posts: Array<Record<string, unknown>> = [];
+let clock = NOW.getTime();
+
 beforeEach(() => {
 	requests = [];
+	posts = [];
 	storage.clear();
+	deps = { store: createMemoryStudyStore({ courses: COURSES, cards: CARDS, reviews: REVIEWS }), mediaDir: "/nonexistent-media", jobNames: () => JOB_NAMES };
 	(globalThis as Record<string, unknown>).localStorage = {
 		getItem: (k: string) => storage.get(k) ?? null,
 		setItem: (k: string, v: string) => void storage.set(k, v),
 		removeItem: (k: string) => void storage.delete(k),
 	};
-	globalThis.fetch = (async (input: RequestInfo | URL) => {
+	// the real server functions over an in-memory store: what the screen shows is what the ledgers hold
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input), "http://test");
 		requests.push(url.pathname + url.search);
-		const facts = buildFacts({ courses: COURSES, cards: CARDS, reviews: REVIEWS, jobNames: JOB_NAMES, now: NOW });
 		const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-		if (url.pathname === "/api/cards/facets") return json(cardFacets(facts, COURSES));
-		if (url.pathname === "/api/cards") {
-			const q = parseCardQuery(url.searchParams.get("q") ?? "");
-			if (!q.ok) return json({ error: q.error }, 400);
-			return json(listCards(facts, q, (url.searchParams.get("sort") ?? "created") as CardSortKey, url.searchParams.get("dir") === "asc" ? "asc" : "desc", clockAt(NOW)));
+		try {
+			if (url.pathname === "/api/cards/facets") return json(cardCounters(NOW, deps));
+			if (url.pathname === "/api/cards/edit" && init?.method === "POST") {
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				posts.push(body);
+				clock += 60_000;
+				return json(editCard(body, new Date(clock), deps));
+			}
+			if (url.pathname === "/api/cards") return json(searchCards({ q: url.searchParams.get("q"), sort: url.searchParams.get("sort"), dir: url.searchParams.get("dir") }, NOW, deps));
+			const one = /^\/api\/cards\/([^/]+)$/.exec(url.pathname);
+			if (one) return json(readCard(decodeURIComponent(one[1]!), NOW, deps));
+			return json({ error: "not faked" }, 404);
+		} catch (e) {
+			if (e instanceof StudyInputError) return json({ error: e.message }, e.status);
+			throw e;
 		}
-		const one = /^\/api\/cards\/([^/]+)$/.exec(url.pathname);
-		if (one) {
-			const found = facts.find((f) => f.card.id === decodeURIComponent(one[1]!));
-			if (!found) return json({ error: "Unknown card" }, 404);
-			return json(cardDetail(found, CARDS, groupReviews(REVIEWS).get(found.card.id) ?? [], () => "data:,"));
-		}
-		return json({ error: "not faked" }, 404);
 	}) as typeof fetch;
 });
 
@@ -216,10 +225,11 @@ describe("the Cards screen", () => {
 		assert.match(back, /The <b>heart<\/b>/);
 		assert.doesNotMatch(front, /<script/, "the preview never runs a script");
 		const facts = $("card-facts")!.textContent!;
-		assert.match(facts, /Anatomy › Heart/);
 		assert.match(facts, /Anki/);
-		assert.match(facts, /Exam::Ch1/);
 		assert.match(facts, /4 · 1/, "reps and lapses");
+		assert.equal(($("card-course") as HTMLSelectElement).value, "anatomy", "where it is: the editor");
+		assert.equal(($("card-subdeck") as HTMLInputElement).value, "Heart");
+		assert.deepEqual($$("card-tag").map((t) => t.textContent), ["Anki::Cardio", "Exam::Ch1"]);
 	});
 
 	it("Shift-click and ⌘-click select several; the arrows and ⌘A work on the table", async () => {
@@ -267,5 +277,228 @@ describe("the Cards screen", () => {
 		await click($("cards-help-toggle"));
 		const help = $("cards-help")!.textContent!;
 		for (const word of ["deck:", "tag:", "is:due", "origin:pdf", "prop:lapses>2", "core"]) assert.ok(help.includes(word), word);
+	});
+});
+
+// ─── editing one card ────────────────────────────────────────────────────────
+
+const field = (name: string) => $(`card-field-${name}`) as HTMLTextAreaElement;
+/** linkedom keeps the text React first puts in a textarea in defaultValue, and what is typed later in value. */
+const textOf = (el: HTMLTextAreaElement) => el.value || el.defaultValue;
+const selectCard = async (id: string) => click($$("cards-row").find((r) => r.dataset.id === id)!);
+const saved = () => $("card-save") as HTMLButtonElement;
+/** Choose an option of a <select>. linkedom's select cannot report its value after an option is selected (React's onChange reads e.target.value), so the value is pinned on the element. */
+async function choose(el: Element | null, value: string) {
+	await act(async () => {
+		for (const o of [...(el as HTMLSelectElement).options]) o.selected = o.value === value;
+		Object.defineProperty(el, "value", { configurable: true, get: () => value });
+		el!.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+	});
+	await settle();
+}
+/** The option a <select> shows as chosen (not its value, which `choose` has pinned). */
+const chosen = (el: Element | null) => [...(el as HTMLSelectElement).options].find((o) => o.selected)?.value;
+const rowText = (id: string) => $$("cards-row").find((r) => r.dataset.id === id)!.textContent!;
+
+describe("editing one card", () => {
+	it("shows the card's fields, tags, place and importance, with nothing to save yet", async () => {
+		await mount();
+		await selectCard("c2");
+		assert.equal(textOf(field("Text")), "The {{c1::aorta}} leaves the {{c2::left ventricle}}");
+		assert.match($("card-editor-note")!.textContent!, /also change the 1 other card of this note/);
+		assert.deepEqual($$("card-tag").map((t) => t.textContent), ["Create::Lecture_1::S004"]);
+		assert.equal(($("card-importance") as HTMLSelectElement).value, "core");
+		assert.equal(saved().disabled, true);
+		assert.equal($("card-editor-state")!.textContent, "");
+		await selectCard("c5");
+		assert.match($("card-editor-note")!.textContent!, /Only this card/);
+		assert.equal(($("card-subdeck") as HTMLInputElement).value, "");
+	});
+
+	it("a changed field is saved alone, shows in the preview and the table, and the editor starts afresh", async () => {
+		await mount();
+		await selectCard("c1");
+		await type(field("Back"), "The <b>heart</b>, a muscle");
+		assert.equal($("card-editor-state")!.textContent, "Unsaved changes");
+		assert.equal(saved().disabled, false);
+		await click(saved());
+		await settle(80);
+		assert.deepEqual(posts, [{ id: "c1", fields: { Back: "The <b>heart</b>, a muscle" } }], "only what changed");
+		assert.match(faceDoc("back"), /a muscle/, "the preview shows the saved card");
+		assert.equal(textOf(field("Back")), "The <b>heart</b>, a muscle");
+		assert.equal(saved().disabled, true);
+		assert.match(rowText("c1"), /a muscle/, "and so does the table");
+		assert.equal($("card-editor-error"), null);
+	});
+
+	it("a field of a PDF sentence is saved on its sibling card too", async () => {
+		await mount();
+		await selectCard("c2");
+		await type(field("Extra"), "see p. 5");
+		await click(saved());
+		await settle(80);
+		assert.equal(deps.store.readCards().find((c) => c.id === "c3")!.fields.Extra, "see p. 5");
+	});
+
+	it("adds tags with Enter or a comma, ignores a repeat in another letter case, removes with ×, and saves the list", async () => {
+		await mount();
+		await selectCard("c1");
+		const input = $("card-tag-input");
+		await type(input, "Heart");
+		await key(input, "Enter");
+		await type(input, "exam::ch1");
+		await key(input, "Enter");
+		await type(input, "Lungs, ");
+		assert.deepEqual($$("card-tag").map((t) => t.textContent), ["Anki::Cardio", "Exam::Ch1", "Heart", "Lungs"], "the repeat is not added; the comma ended 'Lungs'");
+		await click($$("card-tag")[0]!.querySelector("button"));
+		assert.deepEqual($$("card-tag").map((t) => t.textContent), ["Exam::Ch1", "Heart", "Lungs"]);
+		await click(saved());
+		await settle(80);
+		assert.deepEqual(posts, [{ id: "c1", tags: ["Exam::Ch1", "Heart", "Lungs"] }]);
+		assert.deepEqual(deps.store.readCards().find((c) => c.id === "c1")!.tags, ["Exam::Ch1", "Heart", "Lungs"]);
+		assert.match(rowText("c1") + $("cards-count")!.textContent!, /./);
+	});
+
+	it("a tag that is typed but not yet added is added when the box loses focus, so Save never drops it", async () => {
+		await mount();
+		await selectCard("c4");
+		const input = $("card-tag-input");
+		await type(input, "Revise");
+		await act(async () => {
+			input!.dispatchEvent(new dom.window.Event("blur", { bubbles: false }));
+			input!.dispatchEvent(new dom.window.Event("focusout", { bubbles: true }));
+		});
+		assert.deepEqual($$("card-tag").map((t) => t.textContent), ["Revise"]);
+	});
+
+	it("moving to another course clears the subdeck, offers that course's own subdecks and moves the card", async () => {
+		await mount();
+		await selectCard("c1");
+		const subdeckOptions = () => [...document.getElementById($("card-subdeck")!.getAttribute("list")!)!.querySelectorAll("option")].map((o) => o.getAttribute("value"));
+		assert.deepEqual(subdeckOptions(), ["Heart", "Lungs"], "the subdecks of the card's own course");
+		await choose($("card-course"), "physio");
+		assert.equal(($("card-subdeck") as HTMLInputElement).value, "", "the old subdeck means nothing in the other course");
+		assert.deepEqual(subdeckOptions(), ["Kidney"], "and now the other course's");
+		await type($("card-subdeck"), "Kidney");
+		await click(saved());
+		await settle(80);
+		assert.deepEqual(posts, [{ id: "c1", course: "physio", subdeck: "Kidney" }]);
+		assert.match(rowText("c1"), /Physiology/);
+		assert.equal(($("card-course") as HTMLSelectElement).value, "physio");
+		assert.equal(($("card-subdeck") as HTMLInputElement).value, "Kidney");
+	});
+
+	it("moving to another course without a subdeck sends an empty one, so the card lands with none", async () => {
+		await mount();
+		await selectCard("c1");
+		await choose($("card-course"), "physio");
+		await click(saved());
+		await settle(80);
+		assert.deepEqual(posts, [{ id: "c1", course: "physio", subdeck: "" }]);
+		assert.equal(($("card-subdeck") as HTMLInputElement).value, "");
+	});
+
+	it("changing only the subdeck sends only the subdeck; going back to the course it was in brings its subdeck back", async () => {
+		await mount();
+		await selectCard("c1");
+		await type($("card-subdeck"), "  Valves ");
+		await click(saved());
+		await settle(80);
+		assert.deepEqual(posts, [{ id: "c1", subdeck: "Valves" }]);
+		await choose($("card-course"), "physio");
+		await choose($("card-course"), "anatomy");
+		assert.equal(($("card-subdeck") as HTMLInputElement).value, "Valves");
+		assert.equal(saved().disabled, true, "back where it was: nothing to save");
+	});
+
+	it("importance is one choice and is saved as such", async () => {
+		await mount();
+		await selectCard("c4");
+		assert.equal(($("card-importance") as HTMLSelectElement).value, "detail");
+		await choose($("card-importance"), "core");
+		await click(saved());
+		await settle(80);
+		assert.deepEqual(posts, [{ id: "c4", importance: "core" }]);
+		const c4 = deps.store.readCards().find((c) => c.id === "c4")!;
+		assert.deepEqual([c4.tier, c4.core], [1, true]);
+		assert.match(rowText("c4"), /★ 1/);
+	});
+
+	it("Revert and Escape take the draft back to the saved card (that Escape goes no further)", async () => {
+		await mount();
+		await selectCard("c1");
+		await type(field("Front"), "changed");
+		await choose($("card-importance"), "core");
+		await click($("card-revert"));
+		assert.equal(textOf(field("Front")), "What pumps blood?");
+		assert.equal(chosen($("card-importance")), "none");
+		assert.equal(saved().disabled, true);
+		await type(field("Front"), "changed again");
+		await key(field("Front"), "Escape");
+		assert.equal(textOf(field("Front")), "What pumps blood?");
+		assert.match($("cards-count")!.textContent!, /1 selected/, "the selection is still there");
+	});
+
+	it("⌘Enter saves", async () => {
+		await mount();
+		await selectCard("c1");
+		await type(field("Front"), "Which organ pumps blood?");
+		await key(field("Front"), "Enter", { metaKey: true });
+		await settle(80);
+		assert.equal(posts.length, 1);
+		assert.match(rowText("c1"), /Which organ pumps blood/);
+	});
+
+	it("a refused save says why and keeps what was typed", async () => {
+		await mount();
+		await selectCard("c1");
+		await type($("card-subdeck"), "x".repeat(81));
+		await click(saved());
+		await settle(80);
+		assert.match($("card-editor-error")!.textContent!, /1-80 characters/);
+		assert.equal(($("card-subdeck") as HTMLInputElement).value, "x".repeat(81), "the draft is still there");
+		assert.equal(saved().disabled, false);
+		await type($("card-subdeck"), "Valves");
+		await click(saved());
+		await settle(80);
+		assert.equal($("card-editor-error"), null, "a good save clears it");
+	});
+
+	it("a draft belongs to its card: selecting another one drops it", async () => {
+		await mount();
+		await selectCard("c1");
+		await type(field("Front"), "changed");
+		await selectCard("c5");
+		assert.equal(textOf(field("Front")), "What is the GFR?");
+		await selectCard("c1");
+		assert.equal(textOf(field("Front")), "What pumps blood?");
+		assert.equal(deps.store.readCards().find((c) => c.id === "c1")!.fields.Front, "What pumps blood?", "nothing was saved behind the learner's back");
+		assert.equal(posts.length, 0);
+	});
+
+	it("with several cards selected there is no editor", async () => {
+		await mount();
+		await selectCard("c1");
+		await click($$("cards-row")[2]!, { shiftKey: true });
+		assert.equal($("card-editor"), null);
+		assert.ok($("cards-detail-many"));
+	});
+});
+
+describe("what the editor sends", () => {
+	const detail = () => readCard("c2", NOW, { store: createMemoryStudyStore({ courses: COURSES, cards: CARDS, reviews: REVIEWS }), mediaDir: "/nonexistent-media", jobNames: () => JOB_NAMES });
+	const draft = (over: Partial<Parameters<typeof cardChanges>[1]> = {}) => ({ fields: detail().fields, tags: detail().tags, courseId: "anatomy", subdeck: "Heart", importance: "core" as const, ...over });
+
+	it("nothing when nothing changed", () => {
+		assert.equal(cardChanges(detail(), draft()), null);
+	});
+
+	it("a card with a mixed importance is not rewritten unless the learner picks one", () => {
+		assert.equal(cardChanges(detail(), draft({ importance: "mixed" })), null);
+		assert.deepEqual(cardChanges(detail(), draft({ importance: "good" })), { importance: "good" });
+	});
+
+	it("the tag list counts as changed by its order and spelling", () => {
+		assert.deepEqual(cardChanges(detail(), draft({ tags: ["create::lecture_1::s004"] })), { tags: ["create::lecture_1::s004"] });
 	});
 });

@@ -16,6 +16,7 @@ process.env.LH_DATA_DIR = dir;
 let list: typeof import("../app/api/cards/route.ts");
 let facets: typeof import("../app/api/cards/facets/route.ts");
 let one: typeof import("../app/api/cards/[id]/route.ts");
+let edit: typeof import("../app/api/cards/edit/route.ts");
 
 before(async () => {
 	const { studyStore } = await import("../src/store/study.ts");
@@ -25,6 +26,7 @@ before(async () => {
 	list = await import("../app/api/cards/route.ts");
 	facets = await import("../app/api/cards/facets/route.ts");
 	one = await import("../app/api/cards/[id]/route.ts");
+	edit = await import("../app/api/cards/edit/route.ts");
 });
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -65,5 +67,28 @@ describe("/api/cards", () => {
 		assert.equal(detail.state.status, "review");
 		const missing = await one.GET(get("/nope"), { params: Promise.resolve({ id: "nope" }) });
 		assert.equal(missing.status, 404);
+	});
+});
+
+const post = (body: unknown) => new Request("http://test/api/cards/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
+
+describe("/api/cards/edit", () => {
+	it("POST changes a card and answers with it as it is now", async () => {
+		const res = await edit.POST(post({ id: "c6", tags: ["Exam::Ch9"], importance: "good" }));
+		assert.equal(res.status, 200);
+		const detail = (await res.json()) as CardDetail;
+		assert.deepEqual([detail.id, detail.tags, detail.tier, detail.core], ["c6", ["Exam::Ch9"], 2, false]);
+		const again = (await (await one.GET(get("/c6"), { params: Promise.resolve({ id: "c6" }) })).json()) as CardDetail;
+		assert.deepEqual(again.tags, ["Exam::Ch9"], "it is in the ledger, not only in the answer");
+		assert.ok(again.editedAt);
+	});
+
+	it("POST with a refused request is a 400 or 404 with the reason, and a body that is not an object is a 400", async () => {
+		const bad = await edit.POST(post({ id: "c6", importance: "bogus" }));
+		assert.equal(bad.status, 400);
+		assert.match(((await bad.json()) as { error: string }).error, /importance/);
+		assert.equal((await edit.POST(post({ id: "nope", tags: [] }))).status, 404);
+		assert.equal((await edit.POST(post("[1]"))).status, 400);
+		assert.equal((await edit.POST(post("not json"))).status, 400);
 	});
 });

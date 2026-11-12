@@ -74,6 +74,7 @@ export * from "./study-link.ts"; // study ↔ lessons: weak spots, plain card fa
 export * from "./card-query.ts"; // cards screen: the Anki-style search line (parse, match, terms for the left pane)
 export * from "./card-browse.ts"; // cards screen: rows, sorting, counters and the detail of a card
 export * from "./card-selection.ts"; // cards screen: which rows are selected (click, ⌘-click, Shift-click, arrows, select all)
+export * from "./card-change.ts"; // cards screen: the rules for moving a card, its tags and its importance
 export * from "./library-course.ts"; // which course a library PDF belongs to
 export * from "./next-steps.ts"; // study: what the screen offers after a study session
 export * from "./quiz.ts"; // study: the practice quiz (scope, batches, judging, score)
