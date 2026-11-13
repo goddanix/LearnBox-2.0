@@ -12,6 +12,7 @@ import { after, describe, it } from "node:test";
 import { ClaudeAskError, type AskClaude, type AskClaudeRequest } from "../src/agent/claude-ask.ts";
 import type { PdfSession } from "../src/agent/create/card-media.ts";
 import { CRITIC_SYSTEM, DEDUPE_SYSTEM } from "../src/agent/create/card-prompts.ts";
+import { studyCardId } from "../src/core/card-adopt.ts";
 import { MASK_VERSION } from "../src/core/card-media.ts";
 import { CreateInputError, type LectureSource } from "../src/core/contracts.ts";
 import type { FrontBackCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
@@ -19,6 +20,7 @@ import type { Box, PageLayout, PageLine } from "../src/core/contracts/page-layou
 import type { LibraryStore } from "../src/core/ports.ts";
 import { StudyInputError } from "../src/core/study-engine.ts";
 import { getCardPage } from "../src/server/card-pages.ts";
+import { redrawMasks, undoRedraw } from "../src/server/card-redraw.ts";
 import {
 	adoptCards,
 	cardMediaFile,
@@ -954,5 +956,157 @@ describe("the page view of the Cards screen", () => {
 		refused({ job: fresh.id, page: 1 }, 404);
 		const mcq = await createMcqJob({ lectureId: "lec1", autostart: false }, deps);
 		refused({ job: mcq.id, page: 1 }, 400);
+	});
+});
+
+describe("drawing the masks again", () => {
+	const occlusions = (cards: readonly { type: string }[]) => cards.filter((c): c is OcclusionCard => c.type === "image_occlusion");
+	/** The collection's card of a draft. */
+	const studyOf = (study: ReturnType<typeof setup>["study"], jobId: string, draftId: string) => study.readCards().find((c) => c.id === studyCardId(jobId, draftId));
+
+	it("draws the page again: current mask version on every picture, a card whose picture came out the same is left alone", async () => {
+		const { deps, id, create, study } = await focusJob();
+		const page = create.readCardPage(id, 1)!;
+		const [first] = occlusions(page.cards);
+		first!.maskV = MASK_VERSION - 1;
+		create.writeCardPage(id, page);
+		adoptCards(id, { courseId: "cardio", cardIds: [first!.id] }, deps);
+		assert.equal(getCardPage({ job: id, page: 1 }, deps).outdated, 1);
+
+		const out = await redrawMasks({ job: id, page: 1 }, deps);
+		assert.deepEqual([out.pages, out.pictures, out.cards, out.busy, out.failed, out.undo], [[1], 2, 0, [], [], []], "the same drawing: nothing to point anywhere else");
+		assert.ok(occlusions(create.readCardPage(id, 1)!.cards).every((c) => c.maskV === MASK_VERSION && fileOnDisk(deps, id, c.questionFile) && fileOnDisk(deps, id, c.answerFile)));
+		const view = getCardPage({ job: id, page: 1 }, deps);
+		assert.deepEqual([view.outdated, view.jobOutdated, view.masks, view.jobMasks], [0, 0, 2, 4]);
+		assert.equal(studyOf(study, id, first!.id)!.editedAt, undefined, "an unchanged card is not touched");
+	});
+
+	it("points the cards of the collection at the new pictures, keeps the rest of them, and the old pictures stay", async () => {
+		const { deps, id, create, study, studyMediaDir } = await focusJob();
+		const [a, b] = occlusions(create.readCardPage(id, 1)!.cards);
+		adoptCards(id, { courseId: "cardio", cardIds: [a!.id, b!.id] }, deps);
+		const before = studyOf(study, id, a!.id)!;
+		study.upsertCard({ ...before, fields: { ...before.fields, Answer: "My own answer" }, tags: [...before.tags, "mine"] });
+		const oldFiles = [a!.questionFile!, a!.answerFile!];
+		const beforeB = JSON.stringify(studyOf(study, id, b!.id));
+
+		// the drawing rules changed: the mask of the first card sits elsewhere now
+		const page = create.readCardPage(id, 1)!;
+		occlusions(page.cards)[0]!.boxes[0] = [0.5, 0.55, 0.62, 0.6];
+		create.writeCardPage(id, page);
+		assert.equal(getCardPage({ job: id, page: 1 }, deps).outdated, 0, "nothing is old yet");
+
+		const out = await redrawMasks({ job: id, page: 1 }, deps);
+		assert.deepEqual([out.pages, out.pictures, out.cards, out.undo.length], [[1], 2, 1, 1]);
+		const after = studyOf(study, id, a!.id)!;
+		const fresh = occlusions(create.readCardPage(id, 1)!.cards)[0]!;
+		assert.notEqual(fresh.questionFile, oldFiles[0], "drawn differently");
+		assert.equal(after.fields.QuestionImage, `<img src="${fresh.questionFile}">`);
+		assert.equal(after.fields.AnswerImage, `<img src="${fresh.answerFile}">`);
+		assert.equal(after.fields.Answer, "My own answer", "only the two pictures change");
+		assert.ok(after.tags.includes("mine"));
+		assert.equal(after.editedAt, NOW.toISOString());
+		for (const name of [fresh.questionFile!, fresh.answerFile!, ...oldFiles]) assert.ok(fs.existsSync(path.join(studyMediaDir, name)), `${name} is in the collection's media`);
+		assert.deepEqual(out.undo[0], { id: after.id, QuestionImage: before.fields.QuestionImage, AnswerImage: before.fields.AnswerImage });
+		assert.equal(JSON.stringify(studyOf(study, id, b!.id)), beforeB, "the second card drew the same and is untouched");
+	});
+
+	it("puts the old pictures back, and the page then says the card is behind", async () => {
+		const { deps, id, create, study } = await focusJob();
+		const [a] = occlusions(create.readCardPage(id, 1)!.cards);
+		adoptCards(id, { courseId: "cardio", cardIds: [a!.id] }, deps);
+		const before = studyOf(study, id, a!.id)!;
+		const page = create.readCardPage(id, 1)!;
+		occlusions(page.cards)[0]!.boxes[0] = [0.5, 0.55, 0.62, 0.6];
+		create.writeCardPage(id, page);
+		const out = await redrawMasks({ job: id, page: 1 }, deps);
+		assert.equal(getCardPage({ job: id, page: 1 }, deps).cards[2]!.outdated, false, "the card shows the page's pictures");
+
+		const undone = undoRedraw({ cards: [...out.undo, { id: "gone", QuestionImage: "", AnswerImage: "" }] }, deps);
+		assert.deepEqual(undone, { restored: 1, missing: 1 });
+		const back = studyOf(study, id, a!.id)!;
+		assert.deepEqual([back.fields.QuestionImage, back.fields.AnswerImage], [before.fields.QuestionImage, before.fields.AnswerImage]);
+		assert.equal(back.editedAt, NOW.toISOString(), "a put-back is a change too (the phone takes the newer one)");
+		const view = getCardPage({ job: id, page: 1 }, deps);
+		assert.deepEqual([view.cards[2]!.outdated, view.outdated, view.jobOutdated], [true, 1, 1], "the page can draw it again");
+		// and drawing it again makes it right
+		assert.equal((await redrawMasks({ job: id, page: 1 }, deps)).cards, 1);
+		assert.equal(getCardPage({ job: id, page: 1 }, deps).outdated, 0);
+	});
+
+	it("draws every page that has masks when no page is named, leaves a busy page alone and goes on after one that fails", async () => {
+		const { deps, id, create } = await focusJob();
+		const all = await redrawMasks({ job: id }, deps);
+		assert.deepEqual([all.pages, all.pictures, all.busy, all.failed], [[1, 2], 4, [], []]);
+
+		create.update(id, (j) => {
+			j.pages["2"]!.status = "running";
+		});
+		const busy = await redrawMasks({ job: id }, deps);
+		assert.deepEqual([busy.pages, busy.busy, busy.pictures], [[1], [2], 2]);
+
+		create.update(id, (j) => {
+			j.pages["2"]!.status = "done";
+		});
+		let opened = 0;
+		const failing: CardsDeps = {
+			...deps,
+			openPdf: async (file) => {
+				if (++opened === 1) throw new Error("the PDF is damaged");
+				return deps.openPdf(file);
+			},
+		};
+		const part = await redrawMasks({ job: id }, failing);
+		assert.deepEqual([part.pages, part.pictures], [[2], 2]);
+		assert.equal(part.failed.length, 1);
+		assert.equal(part.failed[0]!.page, 1);
+		assert.match(part.failed[0]!.error, /damaged/);
+
+		const gone = await redrawMasks({ job: id }, { ...deps, library: { ...deps.library, pdfPath: () => null } });
+		assert.deepEqual([gone.pages, gone.failed.map((f) => f.page)], [[], [1, 2]]);
+		assert.match(gone.failed[0]!.error, /no longer in the library/);
+	});
+
+	it("does not bring back a card that was deleted from the collection, nor touch a card that is no occlusion", async () => {
+		const { deps, id, create, study } = await focusJob();
+		const cards = create.readCardPage(id, 1)!.cards;
+		adoptCards(id, { courseId: "cardio", cardIds: cards.map((c) => c.id) }, deps);
+		const [a] = occlusions(cards);
+		study.removeCard(studyCardId(id, a!.id));
+		const page = create.readCardPage(id, 1)!;
+		occlusions(page.cards)[0]!.boxes[0] = [0.5, 0.55, 0.62, 0.6];
+		create.writeCardPage(id, page);
+		const kept = study.readCards().filter((c) => c.kind !== "occlusion").map((c) => JSON.stringify(c));
+		const out = await redrawMasks({ job: id, page: 1 }, deps);
+		assert.equal(out.cards, 0);
+		assert.equal(studyOf(study, id, a!.id), undefined, "still deleted");
+		assert.deepEqual(study.readCards().filter((c) => c.kind !== "occlusion").map((c) => JSON.stringify(c)), kept);
+	});
+
+	it("refuses a missing job or page, unknown ones, a page without masks and a job that makes no cards", async () => {
+		const { deps, id, create } = await focusJob();
+		const refused = async (input: { job?: unknown; page?: unknown }, status: number) =>
+			assert.rejects(redrawMasks(input, deps), (e) => e instanceof StudyInputError && e.status === status, JSON.stringify(input));
+		await refused({}, 400);
+		await refused({ job: "" }, 400);
+		await refused({ job: "nope" }, 404);
+		await refused({ job: id, page: "x" }, 400);
+		await refused({ job: id, page: 0 }, 400);
+		await refused({ job: id, page: 9 }, 404);
+		const mcq = await createMcqJob({ lectureId: "lec1", autostart: false }, deps);
+		await refused({ job: mcq.id }, 400);
+
+		const page = create.readCardPage(id, 2)!;
+		for (const c of occlusions(page.cards)) c.deleted = true;
+		create.writeCardPage(id, page);
+		await refused({ job: id, page: 2 }, 400);
+		assert.deepEqual((await redrawMasks({ job: id }, deps)).pages, [1], "the whole job skips it");
+	});
+
+	it("refuses an undo that is not a list of cards", () => {
+		const { deps } = setup();
+		for (const cards of [undefined, [], "x", [{ id: "a" }], [{ id: "", QuestionImage: "", AnswerImage: "" }], [null]]) {
+			assert.throws(() => undoRedraw({ cards }, deps), (e) => e instanceof StudyInputError && e.status === 400, JSON.stringify(cards));
+		}
 	});
 });

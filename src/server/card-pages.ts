@@ -23,14 +23,41 @@ const oneLine = (html: string): string => {
 	return s.length > LINE_CAP ? `${s.slice(0, LINE_CAP - 1).trimEnd()}…` : s;
 };
 
+const asStudy = (err: unknown): unknown => (err instanceof CreateInputError ? new StudyInputError(err.message, err.status === 404 ? 404 : 400) : err);
+
 /** The Create area refuses with its own error; this screen answers with the Cards screen's. */
 export function asStudyError<T>(work: () => T): T {
 	try {
 		return work();
 	} catch (err) {
-		if (err instanceof CreateInputError) throw new StudyInputError(err.message, err.status === 404 ? 404 : 400);
-		throw err;
+		throw asStudy(err);
 	}
+}
+
+/** `asStudyError` for work that is async. */
+export async function asStudyErrorAsync<T>(work: () => Promise<T>): Promise<T> {
+	try {
+		return await work();
+	} catch (err) {
+		throw asStudy(err);
+	}
+}
+
+/** The same picture-card ids the study card of a draft has, found in a ledger read once. */
+export function studyCardOf(job: { id: string }, draft: CardDraft, studyById: ReadonlyMap<string, StudyCard>): StudyCard | undefined {
+	return draft.adopted ? (studyById.get(draft.adopted.cardId) ?? studyById.get(studyCardId(job.id, draft.id))) : undefined;
+}
+
+/**
+ * An occlusion whose pictures were drawn with an older mask version than today's — or whose card in the collection shows other
+ * pictures than the page has now (a redraw that was cut short, or put back). Drawing the page again fixes both.
+ */
+export function maskOutdated(job: { id: string; name: string }, draft: CardDraft, study: StudyCard | undefined): boolean {
+	if (draft.type !== "image_occlusion" || !draft.questionFile) return false;
+	if ((draft.maskV ?? 0) < MASK_VERSION) return true;
+	if (!study || study.kind !== "occlusion") return false;
+	const [fresh] = draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: study.courseId, at: "" });
+	return Boolean(fresh) && (fresh!.fields.QuestionImage !== study.fields.QuestionImage || fresh!.fields.AnswerImage !== study.fields.AnswerImage);
 }
 
 /** The two sides of a card as one line each — of the study card when there is one, else of what adopting the draft would make. */
@@ -70,10 +97,20 @@ export function getCardPage(input: { job?: unknown; page?: unknown }, deps: Crea
 		const result = deps.create.readCardPage(job.id, page);
 		const studyById = new Map(deps.study.readCards().map((c) => [c.id, c]));
 
+		let jobMasks = 0;
+		let jobOutdated = 0;
+		for (const n of pageNumbers(job)) {
+			for (const draft of deps.create.readCardPage(job.id, n)?.cards ?? []) {
+				if (draft.deleted || draft.type !== "image_occlusion") continue;
+				jobMasks++;
+				if (maskOutdated(job, draft, studyCardOf(job, draft, studyById))) jobOutdated++;
+			}
+		}
+
 		const cards: CardPageRow[] = [];
 		for (const draft of result?.cards ?? []) {
 			if (draft.deleted) continue;
-			const study = draft.adopted ? studyById.get(draft.adopted.cardId) ?? studyById.get(studyCardId(job.id, draft.id)) : undefined;
+			const study = studyCardOf(job, draft, studyById);
 			const fate: CardPageRow["fate"] = study ? "mine" : draft.adopted ? "removed" : "draft";
 			const { question, answer } = sides(draft, study, job.id, job.name);
 			const occlusion = draft.type === "image_occlusion";
@@ -89,7 +126,7 @@ export function getCardPage(input: { job?: unknown; page?: unknown }, deps: Crea
 				sourceBox: !occlusion ? (draft.sourceBbox ?? null) : null,
 				maskBox: occlusion ? (draft.boxes[0] ?? null) : null,
 				figureBox: occlusion ? draft.figureBbox : (draft.image?.bbox ?? null),
-				outdated: occlusion && Boolean(draft.questionFile) && (draft.maskV ?? 0) < MASK_VERSION,
+				outdated: maskOutdated(job, draft, study),
 			});
 		}
 		return {
@@ -102,6 +139,9 @@ export function getCardPage(input: { job?: unknown; page?: unknown }, deps: Crea
 			skipped: result?.skip ?? false,
 			cards,
 			outdated: cards.filter((c) => c.outdated).length,
+			masks: cards.filter((c) => c.type === "image_occlusion").length,
+			jobMasks,
+			jobOutdated,
 		};
 	});
 }

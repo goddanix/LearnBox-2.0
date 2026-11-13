@@ -211,5 +211,41 @@ export interface CardPageView {
 	cards: CardPageRow[];
 	/** How many of `cards` are `outdated`. */
 	outdated: number;
+	/** Picture-mask cards on this page, and in the whole job (what "Redraw" works on). */
+	masks: number;
+	jobMasks: number;
+	/** Cards of the whole job whose mask picture is `outdated`. */
+	jobOutdated: number;
+}
+
+/** What POST /api/cards/redraw undoes with: a card of the collection and the two pictures it showed before. */
+export interface CardRedrawUndo {
+	id: string;
+	QuestionImage: string;
+	AnswerImage: string;
+}
+
+/** POST /api/cards/redraw — the masks of one page (or every page) of a Create job drawn again, and the cards of the collection that now show the new pictures. */
+export interface CardRedrawResult {
+	jobId: string;
+	/** The pages that were drawn again. */
+	pages: number[];
+	/** Mask pictures drawn again (cards of the pages, whether in the collection or not). */
+	pictures: number;
+	/** Cards of the collection that were pointed at new pictures. */
+	cards: number;
+	/** Pages that were being worked on and were left alone. */
+	busy: number[];
+	/** Pages that could not be drawn (the PDF is gone, …), with the reason. */
+	failed: Array<{ page: number; error: string }>;
+	/** What it takes to put the collection's cards back (POST /api/cards/redraw/undo). */
+	undo: CardRedrawUndo[];
+}
+
+/** POST /api/cards/redraw/undo */
+export interface CardRedrawUndone {
+	restored: number;
+	/** Cards that are gone, or are no picture cards any more. */
+	missing: number;
 }
 

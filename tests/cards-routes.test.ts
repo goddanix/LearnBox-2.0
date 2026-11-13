@@ -20,6 +20,8 @@ let edit: typeof import("../app/api/cards/edit/route.ts");
 let bulk: typeof import("../app/api/cards/bulk/route.ts");
 let dupes: typeof import("../app/api/cards/duplicates/route.ts");
 let pageView: typeof import("../app/api/cards/page/route.ts");
+let redraw: typeof import("../app/api/cards/redraw/route.ts");
+let redrawUndo: typeof import("../app/api/cards/redraw/undo/route.ts");
 
 before(async () => {
 	const { studyStore } = await import("../src/store/study.ts");
@@ -33,6 +35,8 @@ before(async () => {
 	bulk = await import("../app/api/cards/bulk/route.ts");
 	dupes = await import("../app/api/cards/duplicates/route.ts");
 	pageView = await import("../app/api/cards/page/route.ts");
+	redraw = await import("../app/api/cards/redraw/route.ts");
+	redrawUndo = await import("../app/api/cards/redraw/undo/route.ts");
 });
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -135,6 +139,33 @@ describe("/api/cards/page", () => {
 		assert.match(((await noPage.json()) as { error: string }).error, /page number/);
 		const unknown = await get("?job=nope&page=1");
 		assert.equal(unknown.status, 404);
+	});
+});
+
+describe("/api/cards/redraw", () => {
+	const post = (route: { POST: (req: Request) => Promise<Response> }, body: unknown) =>
+		route.POST(new Request("http://test/api/cards/redraw", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+	const errorOf = async (res: Response) => ((await res.json()) as { error: string }).error;
+
+	it("POST refuses a missing job (400), an unknown job (404) and a body that is no object (400)", async () => {
+		const noJob = await post(redraw, {});
+		assert.equal(noJob.status, 400);
+		assert.match(await errorOf(noJob), /job id/);
+		assert.equal((await post(redraw, { job: "nope" })).status, 404);
+		const odd = await redraw.POST(new Request("http://test/api/cards/redraw", { method: "POST", body: "[1]" }));
+		assert.equal(odd.status, 400);
+	});
+
+	it("POST /undo puts old pictures back on picture cards and counts the cards that are gone; bad input is a 400", async () => {
+		const { studyStore } = await import("../src/store/study.ts");
+		studyStore.upsertCards([{ ...CARDS[0]!, id: "occ-1", kind: "occlusion", fields: { Header: "h", QuestionImage: '<img src="new_q.png">', AnswerImage: '<img src="new_a.png">', Answer: "a" }, origin: { kind: "manual" } }]);
+		const ok = await post(redrawUndo, { cards: [{ id: "occ-1", QuestionImage: '<img src="old_q.png">', AnswerImage: '<img src="old_a.png">' }, { id: "nope", QuestionImage: "", AnswerImage: "" }] });
+		assert.equal(ok.status, 200);
+		assert.deepEqual(await ok.json(), { restored: 1, missing: 1 });
+		const card = studyStore.readCards().find((c) => c.id === "occ-1")!;
+		assert.equal(card.fields.QuestionImage, '<img src="old_q.png">');
+		assert.ok(card.editedAt);
+		assert.equal((await post(redrawUndo, { cards: [] })).status, 400);
 	});
 });
 

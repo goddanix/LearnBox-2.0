@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
 import { SidebarToggle } from "@/components/sidebar";
-import { studyApi as api } from "@/components/study/api";
+import { studyApi as api, postJson } from "@/components/study/api";
 import { Button } from "@/components/ui/button";
 import { PagePicture, type Marker } from "@/components/create/page-picture";
 import { cn } from "@/lib/utils";
-import type { CardDetail, CardPageRow, CardPageView as PageView } from "@/src/core";
+import type { CardDetail, CardPageRow, CardPageView as PageView, CardRedrawResult, CardRedrawUndo, CardRedrawUndone } from "@/src/core";
 import { CardPreview } from "./card-preview";
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -24,6 +24,25 @@ const FATE_STYLE: Record<CardPageRow["fate"], string> = {
 };
 const TIER_LABEL = { 1: "Core", 2: "Good to know", 3: "Detail" } as const;
 
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+/** What a redraw did, in one sentence (plus what it could not do). */
+export function redrawNotice(out: CardRedrawResult): { text: string; problem: boolean } {
+	const where = out.pages.length === 1 ? `page ${out.pages[0]}` : `${plural(out.pages.length, "page")}`;
+	const parts: string[] = [];
+	if (out.pages.length > 0) {
+		parts.push(
+			`Drew the masks of ${where} again (${plural(out.pictures, "picture")}). ` +
+				(out.cards > 0 ? `${plural(out.cards, "card")} in your collection ${out.cards === 1 ? "shows" : "show"} the new pictures now.` : "Your cards already showed the same pictures."),
+		);
+	}
+	if (out.busy.length === 1) parts.push(`Page ${out.busy[0]} is being worked on and was left alone.`);
+	else if (out.busy.length > 1) parts.push(`Pages ${out.busy.join(", ")} are being worked on and were left alone.`);
+	for (const f of out.failed.slice(0, 2)) parts.push(`Page ${f.page} could not be drawn: ${f.error}`);
+	if (out.failed.length > 2) parts.push(`${out.failed.length - 2} more pages could not be drawn.`);
+	return { text: parts.join(" "), problem: out.busy.length > 0 || out.failed.length > 0 };
+}
+
 /**
  * One PDF page (Learnbox 2.0, 2026-11, "page view"): the rendered page with every card of it as a numbered box, and the cards beside it —
  * the ones in the collection, the drafts the run made that were never taken in, and the ones taken in and deleted since. What is on the
@@ -35,6 +54,12 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 	const [error, setError] = useState<string | null>(null);
 	const [activeId, setActiveId] = useState<string | null>(null);
 	const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+	/** Drawing the masks again: which one is running ("page" or "all") — a run can take a while. */
+	const [redrawing, setRedrawing] = useState<"page" | "all" | null>(null);
+	/** What the last redraw did, with the Undo that puts the collection's cards back. */
+	const [notice, setNotice] = useState<{ text: string; undo: CardRedrawUndo[] | null; problem: boolean } | null>(null);
+	/** Counts the changes made to the cards shown, so an opened card is read again. */
+	const [generation, setGeneration] = useState(0);
 	const seq = useRef(0);
 
 	const load = useCallback(
@@ -65,6 +90,37 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 		setOpen(new Set());
 		setPage(n);
 	}, []);
+
+	async function redraw(all: boolean) {
+		if (!view) return;
+		setRedrawing(all ? "all" : "page");
+		setNotice(null);
+		try {
+			const out = await api<CardRedrawResult>("/api/cards/redraw", postJson(all ? { job: jobId } : { job: jobId, page: view.page }));
+			const { text, problem } = redrawNotice(out);
+			setNotice({ text, problem, undo: out.undo.length > 0 ? out.undo : null });
+			setGeneration((g) => g + 1);
+			await load(page);
+		} catch (e) {
+			setNotice({ text: message(e), undo: null, problem: true });
+		} finally {
+			setRedrawing(null);
+		}
+	}
+
+	async function undoRedraw(cards: CardRedrawUndo[]) {
+		setRedrawing("page");
+		try {
+			const out = await api<CardRedrawUndone>("/api/cards/redraw/undo", postJson({ cards }));
+			setNotice({ text: `Put back the old pictures of ${plural(out.restored, "card")}.${out.missing > 0 ? ` ${plural(out.missing, "card")} no longer exist.` : ""}`, undo: null, problem: false });
+			setGeneration((g) => g + 1);
+			await load(page);
+		} catch (e) {
+			setNotice({ text: message(e), undo: null, problem: true });
+		} finally {
+			setRedrawing(null);
+		}
+	}
 
 	const at = view ? view.pages.indexOf(view.page) : -1;
 	const prev = view && at > 0 ? view.pages[at - 1]! : null;
@@ -147,6 +203,39 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 			)}
 			{!view && !error && <p className="p-4 text-sm text-muted-foreground">Loading…</p>}
 
+			{view && view.jobMasks > 0 && (
+				<div className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5 text-xs" data-testid="page-masks">
+					<span className={cn("min-w-0 flex-1", view.jobOutdated > 0 ? "text-amber-400" : "text-muted-foreground")} data-testid="page-masks-text">
+						{redrawing === "all"
+							? "Drawing the masks of every page — this can take a while…"
+							: redrawing === "page"
+								? "Drawing the masks…"
+								: view.jobOutdated > 0
+									? `${plural(view.jobOutdated, "picture card")} of this PDF ${view.jobOutdated === 1 ? "was" : "were"} drawn with an older mask version (${view.outdated} on this page).`
+									: "The masks are drawn with the current rules."}
+					</span>
+					<Button variant={view.outdated > 0 ? "default" : "outline"} size="sm" disabled={redrawing !== null || view.masks === 0} data-testid="page-redraw" onClick={() => void redraw(false)}>
+						Redraw masks of this page
+					</Button>
+					<Button variant={view.jobOutdated > view.outdated ? "default" : "outline"} size="sm" disabled={redrawing !== null} data-testid="page-redraw-all" onClick={() => void redraw(true)}>
+						Redraw all pages
+					</Button>
+				</div>
+			)}
+			{notice && (
+				<p role="status" data-testid="page-notice" className={cn("flex items-center gap-2 border-b px-3 py-1.5 text-xs", notice.problem ? "text-red-400" : "text-muted-foreground")}>
+					<span className="flex-1">{notice.text}</span>
+					{notice.undo && (
+						<Button variant="outline" size="sm" disabled={redrawing !== null} data-testid="page-undo" onClick={() => void undoRedraw(notice.undo!)}>
+							Undo
+						</Button>
+					)}
+					<button type="button" aria-label="Dismiss" data-testid="page-notice-dismiss" onClick={() => setNotice(null)} className="text-muted-foreground hover:text-foreground">
+						<XIcon className="size-3.5" />
+					</button>
+				</p>
+			)}
+
 			{view && (
 				<div className="flex min-h-0 flex-1">
 					<section aria-label="PDF page" className="min-w-0 flex-1 overflow-y-auto p-4">
@@ -179,7 +268,7 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 							)}
 							<ul>
 								{cards.map((c) => (
-									<PageRow key={c.id} row={c} active={c.id === activeId} open={open.has(c.id)} onToggle={() => toggle(c.id)} />
+									<PageRow key={c.id} row={c} active={c.id === activeId} open={open.has(c.id)} generation={generation} onToggle={() => toggle(c.id)} />
 								))}
 							</ul>
 						</div>
@@ -191,7 +280,7 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 }
 
 /** One card of the list: its line, and — opened — the card itself. */
-function PageRow({ row, active, open, onToggle }: { row: CardPageRow; active: boolean; open: boolean; onToggle: () => void }) {
+function PageRow({ row, active, open, generation, onToggle }: { row: CardPageRow; active: boolean; open: boolean; generation: number; onToggle: () => void }) {
 	return (
 		<li id={`page-row-${row.id}`} data-testid={`page-row-${row.id}`} data-fate={row.fate} data-active={active || undefined} className={cn("border-b", active && "bg-sky-400/10")}>
 			<button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-accent/40">
@@ -214,13 +303,13 @@ function PageRow({ row, active, open, onToggle }: { row: CardPageRow; active: bo
 					</span>
 				</span>
 			</button>
-			{open && <RowBody row={row} />}
+			{open && <RowBody row={row} generation={generation} />}
 		</li>
 	);
 }
 
 /** The card of a row: the real card (both faces) when it is in the collection, else the two lines of the draft. */
-function RowBody({ row }: { row: CardPageRow }) {
+function RowBody({ row, generation }: { row: CardPageRow; generation: number }) {
 	const [detail, setDetail] = useState<CardDetail | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const id = row.studyCardId;
@@ -234,7 +323,7 @@ function RowBody({ row }: { row: CardPageRow }) {
 		return () => {
 			live = false;
 		};
-	}, [id]);
+	}, [id, generation]);
 
 	return (
 		<div className="flex flex-col gap-2 px-3 pb-3" data-testid={`page-body-${row.id}`}>

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { CardPageView } from "../components/cards/card-page-view.tsx";
-import type { CardPageRow, CardPageView as PageView } from "../src/core/contracts/cards.ts";
+import type { CardPageRow, CardPageView as PageView, CardRedrawResult } from "../src/core/contracts/cards.ts";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { StudyInputError } from "../src/core/study-engine.ts";
 import { readCard, type BrowseDeps } from "../src/server/cards.ts";
@@ -22,6 +22,12 @@ let root: Root | undefined;
 let host: HTMLDivElement | undefined;
 let requests: string[] = [];
 let deps: BrowseDeps;
+let posts: Array<{ path: string; body: Record<string, unknown> }> = [];
+/** Set once a redraw went through: the pages then come back with current masks. */
+let redrawn = false;
+/** What the next redraw answers, and a gate that holds the answer back until a test lets it through. */
+let redrawAnswer: CardRedrawResult;
+let gate: Promise<void> = Promise.resolve();
 
 const row = (over: Partial<CardPageRow> & Pick<CardPageRow, "id" | "number">): CardPageRow => ({
 	type: "basic",
@@ -41,7 +47,18 @@ const PAGES = [4, 5, 12];
 
 /** Page 4 holds one card of each fate; 5 was skipped; 12 holds a single draft. */
 function pageOf(n: number): PageView {
-	const base = { jobId: "j1", jobName: "Cardio Lecture 1", page: n, pages: PAGES, imageUrl: `/api/create/jobs/j1/pages/${n}/image`, skipped: false, outdated: 0 };
+	const base = {
+		jobId: "j1",
+		jobName: "Cardio Lecture 1",
+		page: n,
+		pages: PAGES,
+		imageUrl: `/api/create/jobs/j1/pages/${n}/image`,
+		skipped: false,
+		outdated: 0,
+		masks: 0,
+		jobMasks: 1,
+		jobOutdated: redrawn ? 0 : 1,
+	};
 	if (n === 4) {
 		const cards = [
 			row({ id: "p004-c01", number: 1, tier: 1, fate: "mine", studyCardId: "c2", question: "The aorta leaves the …", sourceBox: [0.1, 0.2, 0.9, 0.3] }),
@@ -53,11 +70,11 @@ function pageOf(n: number): PageView {
 				answer: "Aorta",
 				maskBox: [0.2, 0.5, 0.3, 0.55],
 				figureBox: [0.1, 0.4, 0.9, 0.9],
-				outdated: true,
+				outdated: !redrawn,
 			}),
 			row({ id: "p004-c03", number: 3, tier: 3, fate: "removed", question: "A card that was deleted?", answer: "Yes.", sourceBox: [0.1, 0.6, 0.9, 0.7] }),
 		];
-		return { ...base, topic: "The heart", cards, outdated: 1 };
+		return { ...base, topic: "The heart", cards, outdated: redrawn ? 0 : 1, masks: 1 };
 	}
 	if (n === 5) return { ...base, topic: "Contents", skipped: true, cards: [] };
 	if (n === 8) return { ...base, topic: "Nothing yet", cards: [] };
@@ -67,12 +84,27 @@ function pageOf(n: number): PageView {
 
 beforeEach(() => {
 	requests = [];
+	posts = [];
+	redrawn = false;
+	gate = Promise.resolve();
+	redrawAnswer = { jobId: "j1", pages: [4], pictures: 1, cards: 1, busy: [], failed: [], undo: [{ id: "c2", QuestionImage: '<img src="old_q.png">', AnswerImage: '<img src="old_a.png">' }] };
 	deps = { store: createMemoryStudyStore({ courses: COURSES, cards: CARDS, reviews: REVIEWS }), mediaDir: "/nonexistent-media", jobNames: () => JOB_NAMES };
-	globalThis.fetch = (async (input: RequestInfo | URL) => {
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input), "http://test");
 		requests.push(url.pathname + url.search);
 		const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 		try {
+			if (url.pathname === "/api/cards/redraw" && init?.method === "POST") {
+				posts.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
+				await gate;
+				redrawn = true;
+				return json(redrawAnswer);
+			}
+			if (url.pathname === "/api/cards/redraw/undo" && init?.method === "POST") {
+				posts.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
+				redrawn = false;
+				return json({ restored: 1, missing: 0 });
+			}
 			if (url.pathname === "/api/cards/page") {
 				if (url.searchParams.get("job") !== "j1") return json({ error: "Unknown job" }, 404);
 				return json(pageOf(Number(url.searchParams.get("page"))));
@@ -217,5 +249,91 @@ describe("the page view", () => {
 	it("goes back to the Cards screen", async () => {
 		await mount();
 		assert.equal($("page-view-back")!.getAttribute("href"), "/cards");
+	});
+
+	describe("drawing the masks again", () => {
+		it("says how many picture cards are behind, and draws the page or the whole PDF on a click", async () => {
+			await mount();
+			assert.match($("page-masks-text")!.textContent!, /1 picture card of this PDF was drawn with an older mask version \(1 on this page\)/);
+			assert.equal(($("page-redraw") as HTMLButtonElement).disabled, false);
+
+			await click($("page-redraw"));
+			assert.deepEqual(posts, [{ path: "/api/cards/redraw", body: { job: "j1", page: 4 } }]);
+			assert.match($("page-notice")!.textContent!, /Drew the masks of page 4 again \(1 picture\)\. 1 card in your collection shows the new pictures now\./);
+			assert.match($("page-masks-text")!.textContent!, /drawn with the current rules/);
+			assert.equal($("page-outdated-p004-c02"), null, "the page was read again");
+			assert.equal(requests.filter((r) => r === "/api/cards/page?job=j1&page=4").length, 2);
+
+			redrawn = false;
+			redrawAnswer = { ...redrawAnswer, pages: [4, 5, 12], pictures: 6, cards: 0, undo: [] };
+			await click($("page-redraw-all"));
+			assert.deepEqual(posts.at(-1), { path: "/api/cards/redraw", body: { job: "j1" } });
+			assert.match($("page-notice")!.textContent!, /Drew the masks of 3 pages again \(6 pictures\)\. Your cards already showed the same pictures\./);
+			assert.equal($("page-undo"), null, "nothing changed in the collection: nothing to put back");
+		});
+
+		it("a page without masks cannot be drawn alone, the whole PDF still can", async () => {
+			await mount("j1", 12);
+			assert.equal(($("page-redraw") as HTMLButtonElement).disabled, true);
+			assert.equal(($("page-redraw-all") as HTMLButtonElement).disabled, false);
+		});
+
+		it("holds the buttons while it draws, then re-reads a card that is open", async () => {
+			await mount();
+			await click($("page-row-p004-c01")!.querySelector("button"));
+			const reads = () => requests.filter((r) => r === "/api/cards/c2").length;
+			assert.equal(reads(), 1);
+			let release!: () => void;
+			gate = new Promise<void>((r) => (release = r));
+			await act(async () => {
+				$("page-redraw")!.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
+			});
+			assert.equal(($("page-redraw") as HTMLButtonElement).disabled, true);
+			assert.equal(($("page-redraw-all") as HTMLButtonElement).disabled, true);
+			assert.match($("page-masks-text")!.textContent!, /Drawing the masks/);
+			await act(async () => release());
+			await settle(80);
+			assert.equal(($("page-redraw") as HTMLButtonElement).disabled, false);
+			assert.equal(reads(), 2, "the open card was read again");
+		});
+
+		it("Undo puts the old pictures back and the page offers the redraw again", async () => {
+			await mount();
+			await click($("page-redraw"));
+			await click($("page-undo"));
+			assert.deepEqual(posts.at(-1), { path: "/api/cards/redraw/undo", body: { cards: redrawAnswer.undo } });
+			assert.match($("page-notice")!.textContent!, /Put back the old pictures of 1 card\./);
+			assert.equal($("page-undo"), null);
+			assert.ok($("page-outdated-p004-c02"), "the page is read again: the card is behind once more");
+		});
+
+		it("reports a page that was busy and one that failed, and a refusal", async () => {
+			await mount();
+			redrawAnswer = { ...redrawAnswer, pages: [4], busy: [5], failed: [{ page: 12, error: "The PDF is no longer in the library." }] };
+			await click($("page-redraw-all"));
+			const text = $("page-notice")!.textContent!;
+			assert.match(text, /Page 5 is being worked on and was left alone\./);
+			assert.match(text, /Page 12 could not be drawn: The PDF is no longer in the library\./);
+			assert.ok($("page-notice")!.className.includes("text-red-400"));
+			await click($("page-notice-dismiss"));
+			assert.equal($("page-notice"), null);
+
+			const failing = globalThis.fetch;
+			globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+				String(input) === "/api/cards/redraw" ? new Response(JSON.stringify({ error: "This page has no picture masks to draw again" }), { status: 400 }) : failing(input, init)) as typeof fetch;
+			await click($("page-redraw"));
+			assert.match($("page-notice")!.textContent!, /no picture masks to draw again/);
+		});
+
+		it("shows no mask bar when the PDF has no mask cards", async () => {
+			const real = globalThis.fetch;
+			globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+				const res = await real(input, init);
+				if (!String(input).startsWith("/api/cards/page")) return res;
+				return new Response(JSON.stringify({ ...((await res.json()) as PageView), masks: 0, jobMasks: 0, jobOutdated: 0, outdated: 0 }), { status: 200 });
+			}) as typeof fetch;
+			await mount();
+			assert.equal($("page-masks"), null);
+		});
 	});
 });

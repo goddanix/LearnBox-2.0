@@ -178,6 +178,18 @@ export async function editMask(id: string, cardId: string, edit: { bbox?: unknow
 	}
 }
 
+/** Draw the pictures of a page again with today's drawing rules (the masks, and the figure pictures). Returns the page's cards. Cards already in the collection keep their pictures — see card-redraw.ts. */
+export async function redrawPage(id: string, page: number, deps: CardsDeps = defaultCardsDeps()): Promise<CardDraft[]> {
+	const { job, result, release } = claimPage(id, page, deps);
+	try {
+		await withPdf(job, page, deps, (io) => realizeMedia(result, io));
+		savePage(id, result, deps);
+		return result.cards;
+	} finally {
+		release();
+	}
+}
+
 /** Change the part of the page a card's context picture shows (a picture question, a process, a gap text over a figure). */
 export async function editImage(id: string, cardId: string, bbox: unknown, deps: CardsDeps = defaultCardsDeps()): Promise<CardDraft> {
 	const page = pageOfCardId(cardId);
