@@ -11,10 +11,10 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { CardPageView } from "../components/cards/card-page-view.tsx";
-import type { CardPageRow, CardPageView as PageView, CardRedrawResult } from "../src/core/contracts/cards.ts";
+import type { CardPageAdded, CardPageRow, CardPageView as PageView, CardRedrawResult } from "../src/core/contracts/cards.ts";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { StudyInputError } from "../src/core/study-engine.ts";
-import { readCard, type BrowseDeps } from "../src/server/cards.ts";
+import { cardCounters, readCard, type BrowseDeps } from "../src/server/cards.ts";
 import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS } from "./helpers/card-fixtures.ts";
 
 const originalFetch = globalThis.fetch;
@@ -28,6 +28,10 @@ let redrawn = false;
 /** What the next redraw answers, and a gate that holds the answer back until a test lets it through. */
 let redrawAnswer: CardRedrawResult;
 let gate: Promise<void> = Promise.resolve();
+/** A card was added on page 4 (the page then lists it), and what the next add answers. */
+let added = false;
+let addAnswer: CardPageAdded;
+let addFails: string | null = null;
 
 const row = (over: Partial<CardPageRow> & Pick<CardPageRow, "id" | "number">): CardPageRow => ({
 	type: "basic",
@@ -58,6 +62,7 @@ function pageOf(n: number): PageView {
 		masks: 0,
 		jobMasks: 1,
 		jobOutdated: redrawn ? 0 : 1,
+		defaults: n === 4 ? { courseId: "anatomy", subdeck: "Heart" } : null,
 	};
 	if (n === 4) {
 		const cards = [
@@ -74,6 +79,7 @@ function pageOf(n: number): PageView {
 			}),
 			row({ id: "p004-c03", number: 3, tier: 3, fate: "removed", question: "A card that was deleted?", answer: "Yes.", sourceBox: [0.1, 0.6, 0.9, 0.7] }),
 		];
+		if (added) cards.push(row({ id: "p004-c04", number: 4, fate: "mine", studyCardId: "c3", question: "A card added by hand?", sourceBox: [0.1, 0.8, 0.9, 0.9] }));
 		return { ...base, topic: "The heart", cards, outdated: redrawn ? 0 : 1, masks: 1 };
 	}
 	if (n === 5) return { ...base, topic: "Contents", skipped: true, cards: [] };
@@ -86,6 +92,9 @@ beforeEach(() => {
 	requests = [];
 	posts = [];
 	redrawn = false;
+	added = false;
+	addFails = null;
+	addAnswer = { id: "p004-c04", cardIds: ["c3"], courseId: "anatomy", subdeck: "Heart", redrawn: [] };
 	gate = Promise.resolve();
 	redrawAnswer = { jobId: "j1", pages: [4], pictures: 1, cards: 1, busy: [], failed: [], undo: [{ id: "c2", QuestionImage: '<img src="old_q.png">', AnswerImage: '<img src="old_a.png">' }] };
 	deps = { store: createMemoryStudyStore({ courses: COURSES, cards: CARDS, reviews: REVIEWS }), mediaDir: "/nonexistent-media", jobNames: () => JOB_NAMES };
@@ -99,6 +108,13 @@ beforeEach(() => {
 				await gate;
 				redrawn = true;
 				return json(redrawAnswer);
+			}
+			if (url.pathname === "/api/cards/facets") return json(cardCounters(NOW, deps));
+			if (url.pathname === "/api/cards/page/card" && init?.method === "POST") {
+				posts.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
+				if (addFails) return json({ error: addFails }, 400);
+				added = true;
+				return json(addAnswer);
 			}
 			if (url.pathname === "/api/cards/redraw/undo" && init?.method === "POST") {
 				posts.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
@@ -334,6 +350,163 @@ describe("the page view", () => {
 			}) as typeof fetch;
 			await mount();
 			assert.equal($("page-masks"), null);
+		});
+	});
+
+	describe("adding a card on the page", () => {
+		const addPanel = () => $("page-add");
+		const formInputs = () => [...$("add-card-form")!.querySelectorAll("textarea")] as HTMLTextAreaElement[];
+		/** The form's label box has no type attribute (a browser takes "text"; linkedom reports none, and React then ignores its input events). */
+		const labelInput = () => {
+			const el = $("add-card-form")!.querySelector("input") as HTMLInputElement;
+			el.setAttribute("type", "text");
+			return el;
+		};
+		const textOf = (el: HTMLTextAreaElement) => el.value || el.defaultValue;
+		async function type(el: Element | null, value: string) {
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+				el!.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+			});
+		}
+		/** linkedom's select cannot report its value after an option is selected, so the value is pinned on the element. */
+		async function choose(el: Element | null, value: string) {
+			await act(async () => {
+				for (const o of [...(el as HTMLSelectElement).options]) o.selected = o.value === value;
+				Object.defineProperty(el, "value", { configurable: true, get: () => value });
+				el!.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+			});
+			await settle();
+		}
+		const submit = async () => {
+			await act(async () => {
+				$("add-card-form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+			});
+			await settle(80);
+		};
+		const open = async () => {
+			await click($("page-add-toggle"));
+			await settle(60);
+			assert.ok(addPanel());
+		};
+		/** Drag a box on the page picture (the picture is 1000 × 1000 px here). */
+		async function drag(from: [number, number], to: [number, number]) {
+			const layer = $("page-tool-draw")!;
+			(layer as unknown as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 1000, right: 1000, bottom: 1000 });
+			(layer as unknown as { setPointerCapture: () => void }).setPointerCapture = () => undefined;
+			const fire = (name: string, [x, y]: [number, number]) =>
+				act(async () => {
+					layer.dispatchEvent(Object.assign(new dom.window.Event(name, { bubbles: true, cancelable: true }), { clientX: x * 1000, clientY: y * 1000, pointerId: 1 }));
+				});
+			await fire("pointerdown", from);
+			await fire("pointermove", to);
+			await fire("pointerup", to);
+			await settle();
+		}
+
+		it("opens above the list on the course and subdeck the page's cards are in", async () => {
+			await mount();
+			assert.equal(addPanel(), null);
+			await open();
+			assert.equal(($("page-add-course") as HTMLSelectElement).value, "anatomy");
+			assert.equal(($("page-add-subdeck") as HTMLInputElement).value, "Heart");
+			assert.equal(($("page-add-toggle") as HTMLElement).getAttribute("aria-expanded"), "true");
+			await click($("page-add-toggle"));
+			assert.equal(addPanel(), null, "the button closes it again");
+		});
+
+		it("sends a question card with its place, then shows it in the list and keeps the form open and empty", async () => {
+			await mount();
+			await open();
+			const [front, back] = formInputs();
+			await type(front!, "What is preload?");
+			await type(back!, "The stretch before contraction.");
+			await submit();
+			assert.deepEqual(posts.at(-1), {
+				path: "/api/cards/page/card",
+				body: { job: "j1", page: 4, course: "anatomy", subdeck: "Heart", type: "basic", front: "What is preload?", back: "The stretch before contraction.", tier: 2 },
+			});
+			assert.equal($("page-notice")!.textContent!.replace(/Dismiss$/, ""), "Added 1 card to Anatomy · Heart.");
+			assert.equal($("page-count")!.textContent, "4 cards");
+			assert.equal($("page-row-p004-c04")!.dataset.active, "true", "the new card is the one shown");
+			assert.ok(addPanel(), "the form stays for the next card");
+			assert.deepEqual(formInputs().map(textOf), ["", ""]);
+			assert.equal($("page-undo"), null);
+		});
+
+		it("another course starts without a subdeck, and a subdeck can be left empty", async () => {
+			await mount();
+			await open();
+			await choose($("page-add-course"), "physio");
+			assert.equal(($("page-add-subdeck") as HTMLInputElement).value, "");
+			await choose($("add-card-type"), "basic_reversed");
+			const [front, back] = formInputs();
+			await type(front!, "GFR?");
+			await type(back!, "120 ml/min");
+			await submit();
+			assert.deepEqual(posts.at(-1)!.body, { job: "j1", page: 4, course: "physio", subdeck: "", type: "basic_reversed", front: "GFR?", back: "120 ml/min", tier: 2 });
+		});
+
+		it("a picture mask: draw the area on the page (Esc stops drawing), see it as a new box, send it, and Undo the pictures that changed with it", async () => {
+			await mount();
+			await open();
+			await choose($("add-card-type"), "image_occlusion");
+			await type(labelInput(), "Mitral valve");
+			await click($("pick-area"));
+			assert.ok($("page-picking") && $("page-tool-draw"));
+			await act(async () => {
+				document.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" }));
+			});
+			assert.equal($("page-picking"), null, "Esc stops drawing");
+			assert.equal($("page-tool-draw"), null);
+
+			await click($("pick-area"));
+			await drag([0.3, 0.7], [0.4, 0.75]);
+			assert.equal($("page-picking"), null);
+			assert.ok(markers().some((m) => m.getAttribute("aria-label") === "Card new"), "the drawn area shows on the page");
+			assert.match($("add-card-form")!.textContent!, /Area chosen/);
+
+			addAnswer = { ...addAnswer, redrawn: [{ id: "c7", QuestionImage: '<img src="a.png">', AnswerImage: '<img src="b.png">' }] };
+			await submit();
+			const body = posts.at(-1)!.body as { bbox: number[]; label: string; type: string; figure?: unknown };
+			assert.deepEqual([body.type, body.label, body.figure], ["image_occlusion", "Mitral valve", undefined]);
+			assert.deepEqual(body.bbox.map((v) => Math.round(v * 100) / 100), [0.3, 0.7, 0.4, 0.75]);
+			assert.equal(markers().some((m) => m.getAttribute("aria-label") === "Card new"), false, "the drawn area is a card now");
+			assert.match($("page-notice")!.textContent!, /Added 1 card to Anatomy · Heart\. 1 other card of this figure shows the new mask now\./);
+
+			await click($("page-undo"));
+			assert.deepEqual(posts.at(-1), { path: "/api/cards/redraw/undo", body: { cards: addAnswer.redrawn } });
+		});
+
+		it("a refusal is shown in the form and nothing is added", async () => {
+			await mount();
+			await open();
+			const [front, back] = formInputs();
+			await type(front!, "Q?");
+			await type(back!, "A");
+			addFails = "The PDF is no longer in the library.";
+			await submit();
+			assert.match($("add-card-form")!.textContent!, /no longer in the library/);
+			assert.equal($("page-notice"), null);
+			assert.equal(added, false);
+			assert.deepEqual(formInputs().map(textOf), ["Q?", "A"], "what was typed is kept");
+		});
+
+		it("turning the page closes the form", async () => {
+			await mount();
+			await open();
+			await click($("page-next"));
+			assert.equal(addPanel(), null);
+		});
+
+		it("with no course it says so and offers no form", async () => {
+			const real = globalThis.fetch;
+			globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+				String(input) === "/api/cards/facets" ? new Response(JSON.stringify({ ...cardCounters(NOW, deps), courses: [] })) : real(input, init)) as typeof fetch;
+			await mount();
+			await open();
+			assert.ok($("page-add-nocourse"));
+			assert.equal($("add-card-form"), null);
 		});
 	});
 });

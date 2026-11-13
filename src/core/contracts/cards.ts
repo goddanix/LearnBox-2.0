@@ -225,6 +225,21 @@ export interface CardPageView {
 	jobMasks: number;
 	/** Cards of the whole job whose mask picture is `outdated`. */
 	jobOutdated: number;
+	/** Where a card added by hand here goes by default: the course and subdeck the page's cards of the collection are in, else the PDF's own. */
+	defaults: { courseId: string; subdeck: string } | null;
+}
+
+/** POST /api/cards/page/card — a card made by hand on a PDF page and taken into the collection. */
+export interface CardPageAdded {
+	/** The new card's id on the page ("p004-c05"). */
+	id: string;
+	/** Its cards in the collection (two when it is asked both ways). */
+	cardIds: string[];
+	courseId: string;
+	/** The subdeck the card is in ("" = none). */
+	subdeck: string;
+	/** Cards of the collection whose picture changed because the new mask shares their figure (what undo takes back). */
+	redrawn: CardRedrawUndo[];
 }
 
 /** What POST /api/cards/redraw undoes with: a card of the collection and the two pictures it showed before. */

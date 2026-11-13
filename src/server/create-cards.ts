@@ -506,9 +506,10 @@ export function pageOfCardId(cardId: string): number | null {
 /**
  * Turn drafts into study cards of a course: every undeleted, not-yet-adopted draft of the job that is selected
  * (the checklist of the focus screen), or just `cardIds`, whatever their selection. The study card ids derive
- * from job + draft, so adopting a draft twice cannot create two cards.
+ * from job + draft, so adopting a draft twice cannot create two cards. `subdeck` files the cards there instead
+ * of in the PDF's own subdeck (the Cards screen's page view adds a card by hand to the subdeck the learner picked).
  */
-export function adoptCards(id: string, input: { courseId: string; cardIds?: string[] }, deps: CardsDeps = defaultCardsDeps()): AdoptResult {
+export function adoptCards(id: string, input: { courseId: string; cardIds?: string[]; subdeck?: string }, deps: CardsDeps = defaultCardsDeps()): AdoptResult {
 	const job = requireCards(id, deps);
 	const course = deps.study.readCourses().find((c) => c.id === input.courseId);
 	if (!course) throw new CreateInputError("Unknown course", 404);
@@ -531,7 +532,7 @@ export function adoptCards(id: string, input: { courseId: string; cardIds?: stri
 				skipped++;
 				continue;
 			}
-			const made = draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: course.id, courseTopics, defaultTopic: job.subdeck, at });
+			const made = draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: course.id, courseTopics, defaultTopic: input.subdeck ?? job.subdeck, at });
 			if (made.length === 0) {
 				skipped++; // e.g. an occlusion whose pictures were never rendered
 				continue;

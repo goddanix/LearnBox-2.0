@@ -60,6 +60,15 @@ export function maskOutdated(job: { id: string; name: string }, draft: CardDraft
 	return Boolean(fresh) && (fresh!.fields.QuestionImage !== study.fields.QuestionImage || fresh!.fields.AnswerImage !== study.fields.AnswerImage);
 }
 
+/** The value that occurs most (the first of a tie), or undefined for none. */
+function mostCommon(values: readonly string[]): string | undefined {
+	const counts = new Map<string, number>();
+	for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+	let best: string | undefined;
+	for (const [v, n] of counts) if (n > (counts.get(best ?? "") ?? 0)) best = v;
+	return best;
+}
+
 /** The two sides of a card as one line each — of the study card when there is one, else of what adopting the draft would make. */
 function sides(draft: CardDraft, study: StudyCard | undefined, jobId: string, jobName: string): { question: string; answer: string } {
 	const card =
@@ -108,9 +117,11 @@ export function getCardPage(input: { job?: unknown; page?: unknown }, deps: Crea
 		}
 
 		const cards: CardPageRow[] = [];
+		const mine: StudyCard[] = [];
 		for (const draft of result?.cards ?? []) {
 			if (draft.deleted) continue;
 			const study = studyCardOf(job, draft, studyById);
+			if (study) mine.push(study);
 			const fate: CardPageRow["fate"] = study ? "mine" : draft.adopted ? "removed" : "draft";
 			const { question, answer } = sides(draft, study, job.id, job.name);
 			const occlusion = draft.type === "image_occlusion";
@@ -142,6 +153,10 @@ export function getCardPage(input: { job?: unknown; page?: unknown }, deps: Crea
 			masks: cards.filter((c) => c.type === "image_occlusion").length,
 			jobMasks,
 			jobOutdated,
+			defaults: (() => {
+				const courseId = mostCommon(mine.map((c) => c.courseId)) ?? job.courseId ?? "";
+				return courseId === "" ? null : { courseId, subdeck: mostCommon(mine.filter((c) => c.courseId === courseId).map((c) => c.topic ?? "").filter(Boolean)) ?? job.subdeck ?? "" };
+			})(),
 		};
 	});
 }

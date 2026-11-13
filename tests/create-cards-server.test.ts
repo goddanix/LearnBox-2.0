@@ -20,6 +20,7 @@ import type { Box, PageLayout, PageLine } from "../src/core/contracts/page-layou
 import type { LibraryStore } from "../src/core/ports.ts";
 import { StudyInputError } from "../src/core/study-engine.ts";
 import { getCardPage } from "../src/server/card-pages.ts";
+import { addPageCard } from "../src/server/card-page-add.ts";
 import { redrawMasks, undoRedraw } from "../src/server/card-redraw.ts";
 import {
 	adoptCards,
@@ -1108,5 +1109,102 @@ describe("drawing the masks again", () => {
 		for (const cards of [undefined, [], "x", [{ id: "a" }], [{ id: "", QuestionImage: "", AnswerImage: "" }], [null]]) {
 			assert.throws(() => undoRedraw({ cards }, deps), (e) => e instanceof StudyInputError && e.status === 400, JSON.stringify(cards));
 		}
+	});
+});
+
+describe("a card made by hand on a page of the Cards screen", () => {
+	const OCC = { type: "image_occlusion", label: "Mitral valve", bbox: [0.3, 0.7, 0.4, 0.75] };
+	const studyOf = (study: ReturnType<typeof setup>["study"], ids: readonly string[]) => study.readCards().filter((c) => ids.includes(c.id));
+
+	it("adds a question card to the page and takes it into the course at once, filed in the subdeck that was picked", async () => {
+		const { deps, id, cardsOf, study } = await focusJob();
+		study.upsertCourse({ id: "cardio", name: "Cardiology", bufferDays: 5, createdAt: NOW.toISOString(), topics: ["Valves"] });
+		const out = await addPageCard({ job: id, page: 1, course: "cardio", subdeck: "valves", type: "basic", front: "What is preload?", back: "The stretch before contraction.", tier: 1 }, deps);
+		assert.deepEqual([out.id, out.cardIds, out.courseId, out.subdeck, out.redrawn], ["p001-c05", [studyCardId(id, "p001-c05")], "cardio", "Valves", []]);
+		const [card] = studyOf(study, out.cardIds);
+		assert.deepEqual([card!.kind, card!.courseId, card!.topic, card!.tier, card!.core, card!.fields.Front, card!.fields.Source], ["basic", "cardio", "Valves", 1, true, "What is preload?", "Cardiology · p. 1"]);
+		assert.deepEqual(card!.origin, { kind: "pdf", jobId: id, page: 1, draftId: "p001-c05" });
+		const draft = cardsOf(1).at(-1)!;
+		assert.deepEqual([draft.id, draft.manual, draft.adopted?.cardId], ["p001-c05", true, card!.id]);
+
+		const view = getCardPage({ job: id, page: 1 }, deps);
+		assert.deepEqual([view.cards.at(-1)!.number, view.cards.at(-1)!.fate, view.cards.at(-1)!.question], [5, "mine", "What is preload?"]);
+		assert.deepEqual(view.defaults, { courseId: "cardio", subdeck: "Valves" }, "the next card goes where this one is");
+	});
+
+	it("without a subdeck the card goes where the PDF's cards go; a new subdeck name is made by the card", async () => {
+		const { deps, id, study } = await focusJob();
+		const plain = await addPageCard({ job: id, page: 1, course: "cardio", type: "basic", front: "Q1?", back: "A1" }, deps);
+		assert.equal(plain.subdeck, "Cardiology", "the PDF's name");
+		const fresh = await addPageCard({ job: id, page: 2, course: "cardio", subdeck: "  New topic ", type: "basic", front: "Q2?", back: "A2" }, deps);
+		assert.equal(fresh.subdeck, "New topic");
+		assert.equal(studyOf(study, fresh.cardIds)[0]!.topic, "New topic");
+	});
+
+	it("both directions make two cards of one draft", async () => {
+		const { deps, id, study } = await focusJob();
+		const out = await addPageCard({ job: id, page: 1, course: "cardio", type: "basic_reversed", front: "Preload?", back: "Stretch before contraction" }, deps);
+		assert.deepEqual(out.cardIds, [studyCardId(id, out.id), studyCardId(id, out.id, 1)]);
+		assert.deepEqual(studyOf(study, out.cardIds).map((c) => c.variant), [0, 1]);
+	});
+
+	it("a picture mask is drawn on the page and its two pictures are in the collection; the cards that share the figure follow", async () => {
+		const { deps, id, cardsOf, study, studyMediaDir, create } = await focusJob();
+		// in the "all masks" mode a card's picture shows the other masks of its figure in grey: a new mask changes it
+		const prepared = create.readCardPage(id, 1)!;
+		for (const c of prepared.cards) if (c.type === "image_occlusion") c.mode = "all";
+		create.writeCardPage(id, prepared);
+		const [, , a, b] = cardsOf(1);
+		adoptCards(id, { courseId: "cardio", cardIds: [a!.id, b!.id] }, deps);
+		const before = studyOf(study, [studyCardId(id, a!.id), studyCardId(id, b!.id)]).map((c) => c.fields.QuestionImage);
+		const out = await addPageCard({ job: id, page: 1, course: "cardio", ...OCC }, deps);
+		const [card] = studyOf(study, out.cardIds);
+		assert.equal(card!.kind, "occlusion");
+		const draft = cardsOf(1).at(-1) as OcclusionCard;
+		assert.deepEqual([draft.manual, draft.maskExact], [true, true]);
+		assert.ok(fs.existsSync(path.join(studyMediaDir, draft.questionFile!)) && fs.existsSync(path.join(studyMediaDir, draft.answerFile!)));
+		assert.equal(card!.fields.QuestionImage, `<img src="${draft.questionFile}">`);
+		assert.equal(card!.fields.Answer, "Mitral valve");
+		// the two cards that share the figure show the new mask now, and the page does not call them behind
+		const siblings = [studyCardId(id, a!.id), studyCardId(id, b!.id)];
+		const after = studyOf(study, siblings).map((c) => c.fields.QuestionImage);
+		assert.deepEqual(out.redrawn.map((u) => u.id).sort(), [...siblings].sort());
+		assert.ok(after.every((q, i) => q !== before[i]));
+		assert.equal(getCardPage({ job: id, page: 1 }, deps).outdated, 0);
+		// and the learner can take that back without losing the new card
+		assert.equal(undoRedraw({ cards: out.redrawn }, deps).restored, 2);
+		assert.deepEqual(studyOf(study, siblings).map((c) => c.fields.QuestionImage), before);
+		assert.ok(study.readCards().some((c) => c.id === card!.id));
+	});
+
+	it("refuses before anything is written: a missing job, page or course, an unknown course, job, page or subdeck name, an empty answer, a mask without an area", async () => {
+		const { deps, id, cardsOf, study } = await focusJob();
+		const base = { job: id, page: 1, course: "cardio", type: "basic", front: "Q?", back: "A" };
+		const refused = async (over: Record<string, unknown>, status: number, text?: RegExp) =>
+			assert.rejects(addPageCard({ ...base, ...over }, deps), (e) => e instanceof StudyInputError && e.status === status && (!text || text.test(e.message)), JSON.stringify(over));
+		await refused({ job: undefined }, 400, /job id/);
+		await refused({ page: "x" }, 400, /page number/);
+		await refused({ course: undefined }, 400, /course is required/);
+		await refused({ course: "nope" }, 404, /Unknown course/);
+		await refused({ job: "nope" }, 404);
+		await refused({ page: 9 }, 404);
+		await refused({ subdeck: "x".repeat(200) }, 400);
+		await refused({ back: "  " }, 400);
+		await refused({ type: "image_occlusion", label: "x", front: undefined, back: undefined }, 400, /area/);
+		await refused({ type: "cloze" }, 400);
+		assert.equal(cardsOf(1).length, 4, "nothing was added to the page");
+		assert.equal(study.readCards().length, 0, "nor to the collection");
+	});
+
+	it("a page that is being worked on is refused without a trace", async () => {
+		const { deps, id, create, cardsOf } = await focusJob();
+		create.update(id, (j) => {
+			j.pages["1"]!.status = "running";
+		});
+		await assert.rejects(addPageCard({ job: id, page: 1, course: "cardio", type: "basic", front: "Q?", back: "A" }, deps), (e) => e instanceof StudyInputError && /being worked on/.test(e.message));
+		create.update(id, (j) => {
+			j.pages["1"]!.status = "done";
+		});
+		assert.equal(cardsOf(1).length, 4);
 	});
 });

@@ -21,6 +21,7 @@ let bulk: typeof import("../app/api/cards/bulk/route.ts");
 let dupes: typeof import("../app/api/cards/duplicates/route.ts");
 let pageView: typeof import("../app/api/cards/page/route.ts");
 let newCard: typeof import("../app/api/cards/new/route.ts");
+let pageCard: typeof import("../app/api/cards/page/card/route.ts");
 let redraw: typeof import("../app/api/cards/redraw/route.ts");
 let redrawUndo: typeof import("../app/api/cards/redraw/undo/route.ts");
 
@@ -37,6 +38,7 @@ before(async () => {
 	dupes = await import("../app/api/cards/duplicates/route.ts");
 	pageView = await import("../app/api/cards/page/route.ts");
 	newCard = await import("../app/api/cards/new/route.ts");
+	pageCard = await import("../app/api/cards/page/card/route.ts");
 	redraw = await import("../app/api/cards/redraw/route.ts");
 	redrawUndo = await import("../app/api/cards/redraw/undo/route.ts");
 });
@@ -160,6 +162,19 @@ describe("/api/cards/new", () => {
 		assert.equal(empty.status, 400);
 		assert.match(((await empty.json()) as { error: string }).error, /question is empty/);
 		assert.equal((await post({ course: "nope", front: "q", back: "a" })).status, 404);
+	});
+});
+
+describe("/api/cards/page/card", () => {
+	const post = (body: unknown) => pageCard.POST(new Request("http://test/api/cards/page/card", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+
+	it("POST refuses a missing job, page or course (400) and an unknown job (404) with the reason", async () => {
+		const noJob = await post({ page: 1, course: "anatomy", type: "basic", front: "Q?", back: "A" });
+		assert.equal(noJob.status, 400);
+		assert.match(((await noJob.json()) as { error: string }).error, /job id/);
+		assert.equal((await post({ job: "x", course: "anatomy" })).status, 400);
+		assert.equal((await post({ job: "x", page: 1 })).status, 400);
+		assert.equal((await post({ job: "nope", page: 1, course: "anatomy", type: "basic", front: "Q?", back: "A" })).status, 404);
 	});
 });
 

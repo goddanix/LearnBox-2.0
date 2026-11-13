@@ -1,14 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, PlusIcon, XIcon } from "lucide-react";
 import { SidebarToggle } from "@/components/sidebar";
 import { studyApi as api, postJson } from "@/components/study/api";
 import { Button } from "@/components/ui/button";
+import { AddCardForm } from "@/components/create/card-editor";
 import { PagePicture, type Marker } from "@/components/create/page-picture";
 import { cn } from "@/lib/utils";
-import type { CardDetail, CardPageRow, CardPageView as PageView, CardRedrawResult, CardRedrawUndo, CardRedrawUndone } from "@/src/core";
+import type { Box, CardDetail, CardFacetCourse, CardFacets, CardPageAdded, CardPageRow, CardPageView as PageView, CardRedrawResult, CardRedrawUndo, CardRedrawUndone } from "@/src/core";
 import { CardPreview } from "./card-preview";
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -60,6 +61,11 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 	const [notice, setNotice] = useState<{ text: string; undo: CardRedrawUndo[] | null; problem: boolean } | null>(null);
 	/** Counts the changes made to the cards shown, so an opened card is read again. */
 	const [generation, setGeneration] = useState(0);
+	/** "Add card": the form is open, the courses it can file into, the box the learner is drawing on the page right now, and the boxes drawn so far. */
+	const [adding, setAdding] = useState(false);
+	const [courses, setCourses] = useState<CardFacetCourse[] | null>(null);
+	const [picking, setPicking] = useState<{ target: "mask" | "figure"; done: (box: Box) => void } | null>(null);
+	const [pending, setPending] = useState<{ mask?: Box; figure?: Box }>({});
 	const seq = useRef(0);
 
 	const load = useCallback(
@@ -88,8 +94,53 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 	const go = useCallback((n: number) => {
 		setActiveId(null);
 		setOpen(new Set());
+		setAdding(false);
+		setPicking(null);
+		setPending({});
 		setPage(n);
 	}, []);
+
+	// the courses the form can file a card into (the same counters the Cards screen shows)
+	useEffect(() => {
+		if (!adding || courses !== null) return;
+		let live = true;
+		api<CardFacets>("/api/cards/facets").then(
+			(f) => live && setCourses(f.courses),
+			() => live && setCourses([]), // the form says there is no course
+		);
+		return () => {
+			live = false;
+		};
+	}, [adding, courses]);
+
+	// Esc stops drawing a box (and nothing else)
+	useEffect(() => {
+		if (!picking) return;
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key !== "Escape") return;
+			e.preventDefault();
+			e.stopPropagation();
+			setPicking(null);
+		};
+		document.addEventListener("keydown", onKey, true);
+		return () => document.removeEventListener("keydown", onKey, true);
+	}, [picking]);
+
+	/** Send the card the form made; what happened is said under the header, with an Undo for the pictures that changed with it. */
+	async function addCard(courseId: string, subdeck: string, payload: Record<string, unknown>) {
+		const out = await api<CardPageAdded>("/api/cards/page/card", postJson({ job: jobId, page, course: courseId, subdeck, ...payload }));
+		const where = [courses?.find((c) => c.id === out.courseId)?.name ?? out.courseId, out.subdeck].filter(Boolean).join(" · ");
+		setNotice({
+			text: `Added ${plural(out.cardIds.length, "card")} to ${where}.${out.redrawn.length > 0 ? ` ${plural(out.redrawn.length, "other card")} of this figure ${out.redrawn.length === 1 ? "shows" : "show"} the new mask now.` : ""}`,
+			undo: out.redrawn.length > 0 ? out.redrawn : null,
+			problem: false,
+		});
+		setPending({});
+		setGeneration((g) => g + 1);
+		setActiveId(out.id);
+		setOpen((s) => new Set(s).add(out.id));
+		await load(page);
+	}
 
 	async function redraw(all: boolean) {
 		if (!view) return;
@@ -151,8 +202,11 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 			if (box) out.push({ id: c.id, box, label, kind: c.maskBox ? "mask" : "source", active });
 			if (active && c.figureBox) out.push({ id: c.id, box: c.figureBox, label, kind: "figure" });
 		}
+		// the boxes drawn for the card in the form (it is not a card yet)
+		if (adding && pending.mask) out.push({ id: "pending-mask", box: pending.mask, label: "new", kind: "mask", active: true });
+		if (adding && pending.figure) out.push({ id: "pending-figure", box: pending.figure, label: "new", kind: "figure" });
 		return out;
-	}, [cards, activeId]);
+	}, [cards, activeId, adding, pending]);
 
 	const toggle = (id: string) => {
 		setActiveId(id);
@@ -165,6 +219,7 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 	};
 
 	const pick = (id: string) => {
+		if (id.startsWith("pending-")) return;
 		setActiveId(id);
 		setOpen((s) => new Set(s).add(id));
 		document.getElementById(`page-row-${id}`)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
@@ -240,7 +295,33 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 				<div className="flex min-h-0 flex-1">
 					<section aria-label="PDF page" className="min-w-0 flex-1 overflow-y-auto p-4">
 						<div className="mx-auto max-w-[56rem]">
-							<PagePicture key={view.imageUrl} src={view.imageUrl} alt={`Page ${view.page} of ${view.jobName}`} markers={markers} onMarker={pick} />
+							{picking && (
+								<p role="status" data-testid="page-picking" className="mb-2 flex items-center gap-2 rounded-md border border-orange-400/60 bg-orange-400/10 px-3 py-1.5 text-xs">
+									<span className="flex-1">{picking.target === "mask" ? "Drag over the part of the page to cover." : "Drag over the part of the page the picture should show."}</span>
+									<Button variant="outline" size="sm" data-testid="page-picking-cancel" onClick={() => setPicking(null)}>
+										Cancel
+									</Button>
+								</p>
+							)}
+							<PagePicture
+								key={view.imageUrl}
+								src={view.imageUrl}
+								alt={`Page ${view.page} of ${view.jobName}`}
+								markers={markers}
+								onMarker={pick}
+								tool={
+									picking
+										? {
+												mode: "draw",
+												onDraw: (box) => {
+													picking.done(box);
+													setPending((p) => ({ ...p, [picking.target]: box }));
+													setPicking(null);
+												},
+											}
+										: undefined
+								}
+							/>
 						</div>
 					</section>
 					<aside aria-label="Cards of this page" data-testid="page-cards" className="flex w-[26rem] shrink-0 flex-col border-l 2xl:w-[32rem]">
@@ -248,6 +329,20 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 							<span data-testid="page-count" className="flex-1">
 								{cards.length === 0 ? "No cards" : cards.length === 1 ? "1 card" : `${cards.length} cards`}
 							</span>
+							<Button
+								variant={adding ? "secondary" : "outline"}
+								size="sm"
+								aria-expanded={adding}
+								disabled={redrawing !== null}
+								data-testid="page-add-toggle"
+								onClick={() => {
+									setAdding((v) => !v);
+									setPicking(null);
+									setPending({});
+								}}
+							>
+								<PlusIcon className="size-4" /> Add card
+							</Button>
 							{cards.length > 0 && (
 								<Button variant="ghost" size="sm" data-testid="page-expand-all" onClick={() => setOpen(allOpen ? new Set() : new Set(cards.map((c) => c.id)))}>
 									{allOpen ? <ChevronsDownUpIcon className="size-4" /> : <ChevronsUpDownIcon className="size-4" />}
@@ -256,6 +351,16 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 							)}
 						</div>
 						<div className="min-h-0 flex-1 overflow-y-auto">
+							{adding && (
+								<AddPanel
+									key={jobId}
+									defaults={view.defaults}
+									courses={courses}
+									picking={picking !== null}
+									onPick={(target, done) => setPicking({ target, done })}
+									onSubmit={addCard}
+								/>
+							)}
 							{view.skipped && (
 								<p className="border-b px-3 py-2 text-xs text-muted-foreground" data-testid="page-skipped">
 									The run found nothing to learn on this page (a title page, a table of contents, …).
@@ -348,5 +453,89 @@ function RowBody({ row, generation }: { row: CardPageRow; generation: number }) 
 			{row.fate === "draft" && <p className="text-xs text-muted-foreground">Not in your collection yet — take it in from the PDF run in Create.</p>}
 			{row.fate === "removed" && <p className="text-xs text-muted-foreground">This card was in your collection and has been deleted.</p>}
 		</div>
+	);
+}
+
+const selectClass = "h-8 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+
+/**
+ * The form above the list: where the new card goes (course and subdeck — by default where the page's cards already are), then the same form
+ * the focus screen has (question and answer, both ways, or a mask drawn over the page). The card is added to the page and taken into the
+ * collection in one step; the form stays open for the next one.
+ */
+function AddPanel({
+	defaults,
+	courses,
+	picking,
+	onPick,
+	onSubmit,
+}: {
+	defaults: PageView["defaults"];
+	courses: readonly CardFacetCourse[] | null;
+	picking: boolean;
+	onPick: (target: "mask" | "figure", done: (box: Box) => void) => void;
+	onSubmit: (courseId: string, subdeck: string, payload: Record<string, unknown>) => Promise<void>;
+}) {
+	const [chosen, setChosen] = useState<string | null>(null);
+	const [subdeck, setSubdeck] = useState<string | null>(null);
+	const subdeckList = useId();
+	// until the learner chooses, the course is the page's own; a subdeck of another course means nothing
+	const list = courses ?? [];
+	const courseId = chosen ?? (list.some((c) => c.id === defaults?.courseId) ? defaults!.courseId : (list[0]?.id ?? ""));
+	const subdeckText = subdeck ?? (courseId === defaults?.courseId ? (defaults?.subdeck ?? "") : "");
+	const subdecks = list.find((c) => c.id === courseId)?.subdecks.map((s) => s.name) ?? [];
+
+	return (
+		<section aria-label="Add a card" data-testid="page-add" className="flex flex-col gap-2 border-b p-3">
+			{courses === null ? (
+				<p className="text-xs text-muted-foreground">Loading…</p>
+			) : courses.length === 0 ? (
+				<p className="text-xs text-muted-foreground" data-testid="page-add-nocourse">
+					There is no course to put a card in yet.
+				</p>
+			) : (
+				<>
+					<div className="grid grid-cols-2 gap-2">
+						<label className="flex flex-col gap-1 text-xs text-muted-foreground">
+							Course
+							<select
+								value={courseId}
+								onChange={(e) => {
+									setChosen(e.target.value);
+									setSubdeck("");
+								}}
+								data-testid="page-add-course"
+								className={selectClass}
+							>
+								{courses.map((c) => (
+									<option key={c.id} value={c.id}>
+										{c.name}
+									</option>
+								))}
+							</select>
+						</label>
+						<label className="flex flex-col gap-1 text-xs text-muted-foreground">
+							Subdeck
+							<input
+								type="text"
+								value={subdeckText}
+								list={subdeckList}
+								onChange={(e) => setSubdeck(e.target.value)}
+								placeholder="This PDF's own"
+								spellCheck={false}
+								data-testid="page-add-subdeck"
+								className={selectClass}
+							/>
+							<datalist id={subdeckList}>
+								{subdecks.map((s) => (
+									<option key={s} value={s} />
+								))}
+							</datalist>
+						</label>
+					</div>
+					<AddCardForm onPick={onPick} picking={picking} onSubmit={(payload) => onSubmit(courseId, subdeckText.trim(), payload)} />
+				</>
+			)}
+		</section>
 	);
 }

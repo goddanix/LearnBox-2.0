@@ -30,7 +30,7 @@ const masksOf = (result: CardPageResult | null): CardDraft[] => (result?.cards ?
  * Point the collection's cards of one drawn-again page at the new pictures. The new files are copied into the collection's media folder
  * first, then the cards are written; only the two picture fields change (the answer text, tags, place … stay as the learner left them).
  */
-function repoint(job: CardsJob, result: CardPageResult, deps: CardsDeps, at: string, undo: CardRedrawUndo[]): number {
+export function repoint(job: CardsJob, result: CardPageResult, deps: CardsDeps, at: string, undo: CardRedrawUndo[]): number {
 	const studyById = new Map(deps.study.readCards().map((c) => [c.id, c]));
 	const changed: StudyCard[] = [];
 	const files = new Set<string>();
