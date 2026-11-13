@@ -151,6 +151,15 @@ export interface CardBulkResult {
 	missing: number;
 }
 
+/** POST /api/cards/new — the card (or the two cards of a question asked both ways) that was made. */
+export interface CardCreated {
+	/** The new cards' ids, the forward card first. */
+	ids: string[];
+	courseId: string;
+	/** The subdeck as it is stored ("" = none). */
+	subdeck: string;
+}
+
 /** One group of cards that look like the same card (GET /api/cards/duplicates). */
 export interface CardDuplicateGroup {
 	/** The weakest link inside the group, 0-1 (1 = the same text). */

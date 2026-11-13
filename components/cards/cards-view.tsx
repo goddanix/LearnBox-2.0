@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ColumnsIcon, CopyIcon, HelpCircleIcon, SearchIcon, XIcon } from "lucide-react";
+import { ColumnsIcon, CopyIcon, HelpCircleIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { SidebarToggle } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
 import { studyApi as api, postJson } from "@/components/study/api";
@@ -21,6 +21,7 @@ import { CardsFilterPane } from "./cards-filter-pane";
 import { CardsTable, type RowClick } from "./cards-table";
 import { DeleteCardsDialog } from "./delete-cards-dialog";
 import { DuplicatesDialog } from "./duplicates-dialog";
+import { NewCardDialog } from "./new-card-dialog";
 
 /** How long the search line rests before it is run (Enter runs it at once). */
 const SEARCH_DELAY_MS = 250;
@@ -48,6 +49,7 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 	const [notice, setNotice] = useState<{ text: string; undo: string[] | null; error?: boolean } | null>(null);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [showDuplicates, setShowDuplicates] = useState(false);
+	const [showNew, setShowNew] = useState(false);
 	const [now, setNow] = useState(() => new Date());
 	const searchRef = useRef<HTMLInputElement>(null);
 	const tableRef = useRef<HTMLDivElement>(null);
@@ -277,6 +279,9 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 					)}
 				</div>
 				<SearchHelp />
+				<Button size="sm" data-testid="cards-new-open" onClick={() => setShowNew(true)}>
+					<PlusIcon className="size-4" /> New card
+				</Button>
 				<Button variant="ghost" size="sm" disabled={(facets?.courses.length ?? 0) === 0} data-testid="cards-dupes-open" onClick={() => setShowDuplicates(true)}>
 					<CopyIcon className="size-4" /> Duplicates
 				</Button>
@@ -353,6 +358,16 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 			)}
 			{showDuplicates && (
 				<DuplicatesDialog courses={facets?.courses ?? []} defaultCourseId={rows.find((r) => r.id === selection.ids[0])?.courseId ?? null} onClose={() => setShowDuplicates(false)} />
+			)}
+			{showNew && (
+				<NewCardDialog
+					courses={facets?.courses ?? []}
+					defaultCourseId={rows.find((r) => r.id === selection.ids[0])?.courseId ?? null}
+					tagSuggestions={tagNames}
+					// the new card is in the ledger: this screen (and any other that shows cards) reads again
+					onCreated={() => window.dispatchEvent(new Event(STUDY_CHANGED))}
+					onClose={() => setShowNew(false)}
+				/>
 			)}
 		</div>
 	);

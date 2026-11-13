@@ -99,7 +99,7 @@ const isOrigin = (v: unknown): boolean => {
 		case "anki-import":
 			return isNumber(v.noteId);
 		case "manual":
-			return true;
+			return v.noteId === undefined || isString(v.noteId);
 		default:
 			return false;
 	}

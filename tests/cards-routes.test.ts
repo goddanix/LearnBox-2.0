@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, before, describe, it } from "node:test";
-import type { CardDetail, CardDuplicates, CardFacets, CardList } from "../src/core/contracts/cards.ts";
+import type { CardCreated, CardDetail, CardDuplicates, CardFacets, CardList } from "../src/core/contracts/cards.ts";
 import { CARDS, COURSES, REVIEWS } from "./helpers/card-fixtures.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cards-routes-"));
@@ -20,6 +20,7 @@ let edit: typeof import("../app/api/cards/edit/route.ts");
 let bulk: typeof import("../app/api/cards/bulk/route.ts");
 let dupes: typeof import("../app/api/cards/duplicates/route.ts");
 let pageView: typeof import("../app/api/cards/page/route.ts");
+let newCard: typeof import("../app/api/cards/new/route.ts");
 let redraw: typeof import("../app/api/cards/redraw/route.ts");
 let redrawUndo: typeof import("../app/api/cards/redraw/undo/route.ts");
 
@@ -35,6 +36,7 @@ before(async () => {
 	bulk = await import("../app/api/cards/bulk/route.ts");
 	dupes = await import("../app/api/cards/duplicates/route.ts");
 	pageView = await import("../app/api/cards/page/route.ts");
+	newCard = await import("../app/api/cards/new/route.ts");
 	redraw = await import("../app/api/cards/redraw/route.ts");
 	redrawUndo = await import("../app/api/cards/redraw/undo/route.ts");
 });
@@ -139,6 +141,25 @@ describe("/api/cards/page", () => {
 		assert.match(((await noPage.json()) as { error: string }).error, /page number/);
 		const unknown = await get("?job=nope&page=1");
 		assert.equal(unknown.status, 404);
+	});
+});
+
+describe("/api/cards/new", () => {
+	const post = (body: unknown) => newCard.POST(new Request("http://test/api/cards/new", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+
+	it("POST makes the card (both ways: two) and the list finds it; a refused request is a 400 or 404 with the reason", async () => {
+		const ok = await post({ course: "anatomy", front: "Which skull foramen carries the maxillary nerve?", back: "Foramen rotundum", reverse: true, subdeck: "Lungs" });
+		assert.equal(ok.status, 200);
+		const made = (await ok.json()) as CardCreated;
+		assert.equal(made.ids.length, 2);
+		assert.deepEqual([made.courseId, made.subdeck], ["anatomy", "Lungs"]);
+		const found = (await (await list.GET(get(`?q=${encodeURIComponent("origin:manual foramen")}`))).json()) as CardList;
+		assert.deepEqual(found.rows.map((r) => r.id).sort(), [...made.ids].sort());
+
+		const empty = await post({ course: "anatomy", front: " ", back: "x" });
+		assert.equal(empty.status, 400);
+		assert.match(((await empty.json()) as { error: string }).error, /question is empty/);
+		assert.equal((await post({ course: "nope", front: "q", back: "a" })).status, 404);
 	});
 });
 

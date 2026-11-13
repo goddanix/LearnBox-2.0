@@ -49,6 +49,15 @@ describe("the plan: notes, cards, decks", () => {
 		assert.equal(plan.notes[0]!.mid, BASIC_MODEL.id);
 	});
 
+	it("keeps the two directions of a card typed in by hand in one note; two other manual cards stay two notes", () => {
+		const origin = { kind: "manual", noteId: "man_x" } as const;
+		const fields = { Front: "F", Back: "B", Extra: "", Source: "", Reverse: "y" };
+		const plan = planApkg(input({ cards: [basic({ id: "man_x", fields, origin, variant: 0 }), basic({ id: "man_x_v1", fields, origin, variant: 1 }), basic({}), basic({})] }));
+		assert.equal(plan.notes.length, 3);
+		const pair = plan.cards.filter((c) => c.nid === plan.cards.find((x) => x.ord === 1)!.nid);
+		assert.deepEqual(pair.map((c) => c.ord).sort(), [0, 1]);
+	});
+
 	it("makes one cloze card per gap number", () => {
 		const fields = { Text: "{{c1::a}} and {{c2::b}}", Extra: "", Source: "", LegendCloze: "" };
 		const plan = planApkg(input({ cards: [card({ kind: "cloze", fields, variant: 0 }), card({ kind: "cloze", fields, variant: 1, origin: { kind: "manual" } })] }));

@@ -70,7 +70,8 @@ export function studyCourses(now: Date, deps: StudyEngineDeps): StudyCourseSumma
 }
 
 /** Cards of the same note (other than `card` itself): an Anki note, or the cards of one PDF / lesson
- *  draft (both directions, the gaps of one figure or sentence); a card without a shared note has none. */
+ *  draft (both directions, the gaps of one figure or sentence), or the two directions of a card typed in
+ *  by hand; a card without a shared note has none. */
 export function siblingsOf(card: StudyCard, cards: readonly StudyCard[]): StudyCard[] {
 	const origin = card.origin;
 	if (origin.kind === "anki-import") {
@@ -78,6 +79,9 @@ export function siblingsOf(card: StudyCard, cards: readonly StudyCard[]): StudyC
 	}
 	if ((origin.kind === "pdf" || origin.kind === "graph") && origin.jobId && origin.draftId) {
 		return cards.filter((c) => c.id !== card.id && c.origin.kind === origin.kind && c.origin.jobId === origin.jobId && c.origin.draftId === origin.draftId);
+	}
+	if (origin.kind === "manual" && origin.noteId) {
+		return cards.filter((c) => c.id !== card.id && c.origin.kind === "manual" && c.origin.noteId === origin.noteId);
 	}
 	return [];
 }

@@ -5,12 +5,14 @@
  * like the review screen's.
  */
 
+import * as crypto from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { buildFacts, cardDetail, cardFacets, cardRow, listCards } from "../core/card-browse.ts";
 import { parseCardQuery } from "../core/card-query.ts";
-import type { CardBulkResult, CardDetail, CardDuplicates, CardFacets, CardList, CardSortDir, CardSortKey } from "../core/contracts/cards.ts";
+import type { CardBulkResult, CardCreated, CardDetail, CardDuplicates, CardFacets, CardList, CardSortDir, CardSortKey } from "../core/contracts/cards.ts";
 import { CARD_SORT_KEYS } from "../core/contracts/cards.ts";
-import { BULK_MAX, bulkEdit, isBulkAction, isImportance, tagList, withImportance, withPlace, withTags, type BulkEdit, type Importance } from "../core/card-change.ts";
+import { BULK_MAX, bulkEdit, isBulkAction, isImportance, TAGS_MAX, tagList, withImportance, withPlace, withTags, type BulkEdit, type Importance } from "../core/card-change.ts";
+import { NEW_FIELD_MAX_CHARS, newNoteCards } from "../core/card-new.ts";
 import { applyStudyCardChange, StudyInputError } from "../core/study-engine.ts";
 import { DUPLICATE_DEFAULT_THRESHOLD, DUPLICATE_MIN_THRESHOLD, findStudyDuplicates } from "../core/study-dedupe.ts";
 import { clockAt, groupReviews } from "../core/study-queue.ts";
@@ -121,6 +123,50 @@ export function editCard(input: Record<string, unknown>, now: Date = new Date(),
 		deps.store.upsertCard({ ...next, editedAt: stamp });
 	}
 	return readCard(id, now, deps);
+}
+
+/** One text of a new card: a string; `required` = something has to be in it. */
+function newText(input: Record<string, unknown>, key: string, what: string, required: boolean): string {
+	const value = input[key] ?? "";
+	if (typeof value !== "string") throw new StudyInputError(`${what} must be text`, 400);
+	if (required && value.trim() === "") throw new StudyInputError(`${what} is empty`, 400);
+	if (value.length > NEW_FIELD_MAX_CHARS) throw new StudyInputError(`${what} is too long (at most ${NEW_FIELD_MAX_CHARS} characters)`, 400);
+	return value;
+}
+
+/**
+ * Make a question/answer card by hand: `course` (id), `front`, `back`, optionally `extra`, `subdeck` (a name; an existing one in any letter
+ * case is reused, a new one is made by this card), `tags`, `importance` (core | good | detail | none, default none) and `reverse` (also ask
+ * back → front: a second card of the same note). The texts are plain text (see core/card-new.ts). Everything is checked before anything is
+ * written. The new cards are due as new cards; their id is returned.
+ */
+export function createCard(input: Record<string, unknown>, now: Date = new Date(), deps: BrowseDeps = defaultBrowseDeps()): CardCreated {
+	if (typeof input.course !== "string" || input.course === "") throw new StudyInputError("A course is required", 400);
+	const courseId = input.course;
+	if (!deps.store.readCourses().some((c) => c.id === courseId)) throw new StudyInputError("Unknown course", 404);
+	const front = newText(input, "front", "The question", true);
+	const back = newText(input, "back", "The answer", true);
+	const extra = newText(input, "extra", "The extra text", false);
+	if (input.reverse !== undefined && typeof input.reverse !== "boolean") throw new StudyInputError("reverse must be true or false", 400);
+	const tags = input.tags === undefined ? [] : tagList(input.tags);
+	if (tags.length > TAGS_MAX) throw new StudyInputError(`A card can have at most ${TAGS_MAX} tags`, 400);
+	if (input.importance !== undefined && !isImportance(input.importance)) throw new StudyInputError("importance must be core, good, detail or none", 400);
+	const subdeck = input.subdeck === undefined || input.subdeck === null || input.subdeck === "" ? undefined : resolveSubdeck(courseId, input.subdeck, deps);
+
+	const cards = newNoteCards({
+		courseId,
+		...(subdeck ? { subdeck } : {}),
+		front,
+		back,
+		extra,
+		reverse: input.reverse === true,
+		tags,
+		importance: (input.importance as Importance | undefined) ?? "none",
+		id: `man_${now.getTime().toString(36)}_${crypto.randomBytes(4).toString("hex")}`,
+		at: now.toISOString(),
+	});
+	deps.store.upsertCards(cards);
+	return { ids: cards.map((c) => c.id), courseId, subdeck: subdeck ?? "" };
 }
 
 /** The ids of a bulk request: a list of strings, each once. */

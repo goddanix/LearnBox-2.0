@@ -15,7 +15,7 @@ import { cardChanges } from "../components/cards/card-editor-panel.tsx";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { StudyInputError } from "../src/core/study-engine.ts";
 import { bulkNotice } from "../components/cards/bulk-text.ts";
-import { bulkCards, cardCounters, editCard, findDuplicates, readCard, searchCards, type BrowseDeps } from "../src/server/cards.ts";
+import { bulkCards, cardCounters, createCard, editCard, findDuplicates, readCard, searchCards, type BrowseDeps } from "../src/server/cards.ts";
 import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS, card } from "./helpers/card-fixtures.ts";
 
 const originalFetch = globalThis.fetch;
@@ -56,6 +56,12 @@ beforeEach(() => {
 				posts.push(body);
 				clock += 60_000;
 				return json(bulkCards(body, new Date(clock), deps));
+			}
+			if (url.pathname === "/api/cards/new" && init?.method === "POST") {
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				posts.push(body);
+				clock += 60_000;
+				return json(createCard(body, new Date(clock), deps));
 			}
 			if (url.pathname === "/api/cards/duplicates") return json(findDuplicates({ course: url.searchParams.get("course"), threshold: url.searchParams.get("threshold") }, NOW, deps));
 			if (url.pathname === "/api/cards") return json(searchCards({ q: url.searchParams.get("q"), sort: url.searchParams.get("sort"), dir: url.searchParams.get("dir") }, NOW, deps));
@@ -935,5 +941,126 @@ describe("the duplicates dialog", () => {
 		globalThis.fetch = real;
 		assert.match($("cards-dupes-error")!.textContent!, /Unknown course/);
 		assert.equal(($("cards-dupes-delete") as HTMLButtonElement).disabled, true);
+	});
+});
+
+describe("the New card dialog", () => {
+	const dialog = () => $("cards-new-dialog");
+	const area = (name: "front" | "back" | "extra") => $(`cards-new-${name}`) as HTMLTextAreaElement;
+	const addButton = () => $("cards-new-add") as HTMLButtonElement;
+	const esc = () =>
+		act(async () => {
+			document.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" }));
+		});
+	const open = async () => {
+		await click($("cards-new-open"));
+		assert.ok(dialog(), "the dialog opened");
+	};
+	const newest = () => deps.store.readCards().filter((c) => c.id.startsWith("man_"));
+
+	it("opens on the course of the selected card with Add off until a question and an answer are typed", async () => {
+		await mount();
+		await selectCard("c5");
+		await open();
+		assert.equal(chosen($("cards-new-course")), "physio");
+		assert.equal(addButton().disabled, true);
+		await type(area("front"), "What is the GFR?");
+		assert.equal(addButton().disabled, true, "no answer yet");
+		await type(area("back"), "About 120 ml/min");
+		assert.equal(addButton().disabled, false);
+	});
+
+	it("adds the card, keeps the dialog open with the place kept and the texts cleared, and the table shows the card", async () => {
+		await mount();
+		await open();
+		await type(area("front"), "Which nerve moves the diaphragm?");
+		await type(area("back"), "The **phrenic** nerve");
+		await type($("cards-new-subdeck"), "Lungs");
+		await type($("card-tag-input"), "Exam");
+		await key($("card-tag-input"), "Enter");
+		await choose($("cards-new-importance"), "core");
+		await click(addButton());
+		assert.deepEqual(posts[0], {
+			course: "anatomy",
+			subdeck: "Lungs",
+			front: "Which nerve moves the diaphragm?",
+			back: "The **phrenic** nerve",
+			extra: "",
+			reverse: false,
+			tags: ["Exam"],
+			importance: "core",
+		});
+		assert.match($("cards-new-status")!.textContent!, /^Added 1 card to Anatomy · Lungs\.$/);
+		assert.deepEqual([textOf(area("front")), textOf(area("back"))], ["", ""]);
+		assert.equal(($("cards-new-subdeck") as HTMLInputElement).value, "Lungs");
+		assert.deepEqual($$("card-tag").map((t) => t.textContent), ["Exam"]);
+		assert.equal(addButton().disabled, true);
+		const [made] = newest();
+		assert.equal(made!.fields.Back, "The <b>phrenic</b> nerve");
+		assert.equal(made!.tier, 1);
+		await settle(80);
+		assert.match($("cards-count")!.textContent!, /8 cards/);
+		assert.ok(rowIds().includes(made!.id), "the table read the ledger again");
+	});
+
+	it("both ways makes two cards and says so; ⌘/Ctrl+Enter adds like the button", async () => {
+		await mount();
+		await open();
+		await type(area("front"), "Which foramen carries the maxillary nerve?");
+		await type(area("back"), "Foramen rotundum");
+		// linkedom does not toggle a checkbox on click: set it, then click (React's change event sees the new state)
+		($("cards-new-reverse") as HTMLInputElement).checked = true;
+		await click($("cards-new-reverse"));
+		await act(async () => {
+			dialog()!.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter", metaKey: true }));
+		});
+		await settle();
+		assert.equal(posts[0]!.reverse, true);
+		assert.match($("cards-new-status")!.textContent!, /^Added 2 cards to Anatomy\.$/);
+		assert.deepEqual(newest().map((c) => c.variant), [0, 1]);
+	});
+
+	it("a refused card shows the reason and keeps what was typed", async () => {
+		await mount();
+		await open();
+		await type(area("front"), "x".repeat(20_001));
+		await type(area("back"), "A");
+		await click(addButton());
+		assert.match($("cards-new-error")!.textContent!, /question is too long/);
+		assert.equal(textOf(area("back")), "A");
+		assert.equal(newest().length, 0);
+	});
+
+	it("Esc closes an empty dialog at once; with text it asks first, Esc keeps editing, Discard closes", async () => {
+		await mount();
+		await open();
+		await esc();
+		assert.equal(dialog(), null);
+
+		await open();
+		await type(area("front"), "Half a question");
+		await esc();
+		assert.ok(dialog() && $("cards-new-discard-ask"), "asks");
+		await esc();
+		assert.equal($("cards-new-discard-ask"), null, "Esc is 'keep editing'");
+		assert.equal(textOf(area("front")), "Half a question");
+		await click($("cards-new-done"));
+		await click($("cards-new-discard"));
+		assert.equal(dialog(), null);
+		assert.equal(posts.length, 0);
+
+		await open();
+		await type(area("front"), "Q");
+		await click($("cards-new-close"));
+		await click($("cards-new-keep"));
+		assert.ok(dialog());
+	});
+
+	it("without a course it says so and offers nothing to type into", async () => {
+		deps = { ...deps, store: createMemoryStudyStore({ courses: [], cards: [], reviews: [] }) };
+		await mount();
+		await open();
+		assert.ok($("cards-new-nocourse"));
+		assert.equal($("cards-new-front"), null);
 	});
 });

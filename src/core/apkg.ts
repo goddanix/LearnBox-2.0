@@ -191,6 +191,7 @@ function noteKeyOf(card: StudyCard): string {
 	const o = card.origin;
 	if (o.kind === "anki-import") return `anki:${o.noteId}`;
 	if ((o.kind === "pdf" || o.kind === "graph") && o.jobId && o.draftId) return `${o.kind}:${o.jobId}:${o.draftId}`;
+	if (o.kind === "manual" && o.noteId) return `manual:${o.noteId}`;
 	return `card:${card.id}`;
 }
 
