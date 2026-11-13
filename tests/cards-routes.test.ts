@@ -19,6 +19,7 @@ let one: typeof import("../app/api/cards/[id]/route.ts");
 let edit: typeof import("../app/api/cards/edit/route.ts");
 let bulk: typeof import("../app/api/cards/bulk/route.ts");
 let dupes: typeof import("../app/api/cards/duplicates/route.ts");
+let pageView: typeof import("../app/api/cards/page/route.ts");
 
 before(async () => {
 	const { studyStore } = await import("../src/store/study.ts");
@@ -31,6 +32,7 @@ before(async () => {
 	edit = await import("../app/api/cards/edit/route.ts");
 	bulk = await import("../app/api/cards/bulk/route.ts");
 	dupes = await import("../app/api/cards/duplicates/route.ts");
+	pageView = await import("../app/api/cards/page/route.ts");
 });
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -119,6 +121,20 @@ describe("/api/cards/duplicates", () => {
 		const bad = await dupes.GET(new Request("http://test/api/cards/duplicates?course=anatomy&threshold=0.1"));
 		assert.equal(bad.status, 400);
 		assert.match(((await bad.json()) as { error: string }).error, /threshold/);
+	});
+});
+
+describe("/api/cards/page", () => {
+	it("GET refuses a missing job or page (400) and an unknown job (404) with the reason", async () => {
+		const get = (q: string) => pageView.GET(new Request(`http://test/api/cards/page${q}`));
+		const noJob = await get("?page=1");
+		assert.equal(noJob.status, 400);
+		assert.match(((await noJob.json()) as { error: string }).error, /job id/);
+		const noPage = await get("?job=x");
+		assert.equal(noPage.status, 400);
+		assert.match(((await noPage.json()) as { error: string }).error, /page number/);
+		const unknown = await get("?job=nope&page=1");
+		assert.equal(unknown.status, 404);
 	});
 });
 

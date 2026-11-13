@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { ColumnsIcon, CopyIcon, HelpCircleIcon, SearchIcon, XIcon } from "lucide-react";
 import { SidebarToggle } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
@@ -13,6 +14,7 @@ import type { CardBulkResult, CardDetail, CardFacetCourse, CardFacets, CardList,
 import { CARD_COLUMNS, DEFAULT_COLUMNS, DEFAULT_SORT, loadColumns, loadSort, nextSort, saveColumns, saveSort, type CardSort } from "./card-columns";
 import { bulkNotice } from "./bulk-text";
 import { CardEditorPanel, type CardChanges } from "./card-editor-panel";
+import { pageViewHref } from "./card-page-view";
 import { CardPreview } from "./card-preview";
 import { CardsBulkBar } from "./cards-bulk-bar";
 import { CardsFilterPane } from "./cards-filter-pane";
@@ -428,7 +430,14 @@ function DetailPane({
 function CardFacts({ card }: { card: CardDetail }) {
 	const { state } = card;
 	const rows: Array<[string, React.ReactNode]> = [
-		["Source", card.source],
+		["Source", card.page ? (
+			<>
+				{card.source}{" "}
+				<Link href={pageViewHref(card.page.jobId, card.page.page)} className="whitespace-nowrap text-sky-400 hover:underline" data-testid="card-open-page">
+					Open page view
+				</Link>
+			</>
+		) : card.source],
 		["Status", card.paused ? "Paused" : card.buried ? "Buried" : state.status],
 		["Due", state.due ? new Date(state.due).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "—"],
 		["Reps · lapses", `${state.reps} · ${state.lapses}`],

@@ -12,10 +12,13 @@ import { after, describe, it } from "node:test";
 import { ClaudeAskError, type AskClaude, type AskClaudeRequest } from "../src/agent/claude-ask.ts";
 import type { PdfSession } from "../src/agent/create/card-media.ts";
 import { CRITIC_SYSTEM, DEDUPE_SYSTEM } from "../src/agent/create/card-prompts.ts";
+import { MASK_VERSION } from "../src/core/card-media.ts";
 import { CreateInputError, type LectureSource } from "../src/core/contracts.ts";
 import type { FrontBackCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
 import type { Box, PageLayout, PageLine } from "../src/core/contracts/page-layout.ts";
 import type { LibraryStore } from "../src/core/ports.ts";
+import { StudyInputError } from "../src/core/study-engine.ts";
+import { getCardPage } from "../src/server/card-pages.ts";
 import {
 	adoptCards,
 	cardMediaFile,
@@ -861,5 +864,95 @@ describe("a cards job for a subject", () => {
 		const made = study.readCards().filter((c) => c.courseId === "cardio");
 		assert.deepEqual(made.map((c) => c.topic), ["Valves", "Cardiology"]);
 		assert.ok(made[0]!.tags.includes("Valves"));
+	});
+});
+
+describe("the page view of the Cards screen", () => {
+	it("lists the cards of a page with their boxes and fate, and the pages the arrows can walk", async () => {
+		const { deps, id } = await focusJob();
+		const view = getCardPage({ job: id, page: "1" }, deps);
+		assert.deepEqual([view.jobId, view.jobName, view.page, view.pages, view.skipped], [id, view.jobName, 1, [1, 2], false]);
+		assert.equal(view.imageUrl, `/api/create/jobs/${id}/pages/1/image`);
+		assert.deepEqual(
+			view.cards.map((c) => [c.number, c.type, c.fate]),
+			[[1, "basic", "draft"], [2, "basic", "draft"], [3, "image_occlusion", "draft"], [4, "image_occlusion", "draft"]],
+		);
+		const [basic, picture, mask] = view.cards;
+		assert.equal(basic!.question, "Where does blood back up?");
+		assert.equal(basic!.answer, "Into the lungs.");
+		const [x0, y0, x1, y1] = basic!.sourceBox!;
+		assert.ok(x0 <= 0.1 && y0 <= 0.2 && x1 >= 0.9 && y1 >= 0.24, "the box holds the cited line");
+		assert.equal(basic!.maskBox, null);
+		assert.ok(picture!.figureBox, "a picture question shows the part of the page it uses");
+		assert.ok(mask!.maskBox && mask!.figureBox, "an occlusion has its mask and its figure");
+		assert.equal(mask!.sourceBox, null);
+		assert.equal(mask!.studyCardId, null);
+		assert.deepEqual([view.outdated, view.cards.some((c) => c.outdated)], [0, false], "pictures drawn now are current");
+	});
+
+	it("tells a card of the collection from a draft and from one that was removed", async () => {
+		const { deps, id, cardsOf, study } = await focusJob();
+		const [basic, picture, mask] = cardsOf(1);
+		adoptCards(id, { courseId: "cardio", cardIds: [basic!.id, picture!.id, mask!.id] }, deps);
+		let view = getCardPage({ job: id, page: 1 }, deps);
+		assert.deepEqual(view.cards.map((c) => c.fate), ["mine", "mine", "mine", "draft"]);
+		assert.ok(view.cards.slice(0, 3).every((c) => c.studyCardId && study.readCards().some((s) => s.id === c.studyCardId)));
+		assert.ok(view.cards[2]!.question.length > 0 && view.cards[2]!.answer.length > 0, "an occlusion reads from its study card");
+
+		study.removeCard(view.cards[0]!.studyCardId!);
+		view = getCardPage({ job: id, page: 1 }, deps);
+		assert.deepEqual(view.cards.map((c) => c.fate), ["removed", "mine", "mine", "draft"]);
+		assert.equal(view.cards[0]!.studyCardId, null);
+	});
+
+	it("leaves deleted drafts out and numbers the rest from 1", async () => {
+		const { deps, id, create } = await focusJob();
+		const page = create.readCardPage(id, 1)!;
+		page.cards[0]!.deleted = true;
+		create.writeCardPage(id, page);
+		const view = getCardPage({ job: id, page: 1 }, deps);
+		assert.deepEqual(view.cards.map((c) => c.number), [1, 2, 3]);
+		assert.ok(!view.cards.some((c) => c.id === page.cards[0]!.id));
+	});
+
+	it("flags an occlusion picture drawn with an older mask version", async () => {
+		const { deps, id, create } = await focusJob();
+		const page = create.readCardPage(id, 1)!;
+		const [first, second] = page.cards.filter((c): c is OcclusionCard => c.type === "image_occlusion");
+		first!.maskV = MASK_VERSION - 1;
+		delete second!.maskV;
+		create.writeCardPage(id, page);
+		const view = getCardPage({ job: id, page: 1 }, deps);
+		assert.equal(view.outdated, 2);
+		assert.deepEqual(view.cards.map((c) => c.outdated), [false, false, true, true]);
+	});
+
+	it("shows a page the model skipped, and a page without cards", async () => {
+		const { deps, id, create } = await focusJob();
+		const page = create.readCardPage(id, 2)!;
+		page.cards = [];
+		page.skip = true;
+		create.writeCardPage(id, page);
+		const view = getCardPage({ job: id, page: 2 }, deps);
+		assert.deepEqual([view.skipped, view.cards.length, view.page], [true, 0, 2]);
+	});
+
+	it("refuses a missing job or page, an unknown job or page, an unprocessed page and a job that makes no cards", async () => {
+		const { deps, id } = await focusJob();
+		const refused = (input: { job?: unknown; page?: unknown }, status: number) =>
+			assert.throws(() => getCardPage(input, deps), (e) => e instanceof StudyInputError && e.status === status, JSON.stringify(input));
+		refused({ page: 1 }, 400);
+		refused({ job: "", page: 1 }, 400);
+		refused({ job: id }, 400);
+		refused({ job: id, page: "x" }, 400);
+		refused({ job: id, page: 0 }, 400);
+		refused({ job: id, page: 1.5 }, 400);
+		refused({ job: "nope", page: 1 }, 404);
+		refused({ job: id, page: 9 }, 404);
+
+		const fresh = await createCardsJob({ lectureId: "lec1", autostart: false }, deps);
+		refused({ job: fresh.id, page: 1 }, 404);
+		const mcq = await createMcqJob({ lectureId: "lec1", autostart: false }, deps);
+		refused({ job: mcq.id, page: 1 }, 400);
 	});
 });

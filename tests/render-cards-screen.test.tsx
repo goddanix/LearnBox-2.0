@@ -240,6 +240,16 @@ describe("the Cards screen", () => {
 		assert.deepEqual($$("card-tag").map((t) => t.textContent), ["Anki::Cardio", "Exam::Ch1"]);
 	});
 
+	it("a card made from a PDF page links to the page view of that page, other cards do not", async () => {
+		await mount();
+		await click($$("cards-row").find((r) => r.dataset.id === "c2")!);
+		const link = $("card-open-page") as HTMLAnchorElement;
+		assert.equal(link.getAttribute("href"), "/cards/page?job=j1&page=4");
+		assert.match($("card-facts")!.textContent!, /Cardio Lecture 1\.pdf · p\. 4/);
+		await click($$("cards-row").find((r) => r.dataset.id === "c1")!);
+		assert.equal($("card-open-page"), null, "an Anki card has no page");
+	});
+
 	it("Shift-click and ⌘-click select several; the arrows and ⌘A work on the table", async () => {
 		await mount();
 		const rows = $$("cards-row");

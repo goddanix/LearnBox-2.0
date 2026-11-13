@@ -5,6 +5,8 @@
  * Everything shown is DERIVED on every request from the ledgers (cards, reviews) like the review queue is: nothing here is stored.
  */
 
+import type { CardDraft } from "./create-cards.ts";
+import type { Box } from "./page-layout.ts";
 import type { StudyCardKind, StudyGrade } from "./study.ts";
 
 /** Where a card is in its learning, from the FSRS fold of its reviews (a card never answered is "new"). */
@@ -124,6 +126,8 @@ export interface CardDetail {
 	paused: boolean;
 	buried: boolean;
 	source: string;
+	/** The PDF page the card was made from, when its Create job is known (the page view opens there). */
+	page?: { jobId: string; page: number };
 	/** Both faces as script-free HTML, media inlined (like the review screen). */
 	front: string;
 	back: string;
@@ -167,5 +171,45 @@ export interface CardDuplicates {
 	/** Groups found; `groups` may hold fewer (the most certain first). */
 	total: number;
 	groups: CardDuplicateGroup[];
+}
+
+/** One card on a PDF page (GET /api/cards/page): a card of the page's Create job, and the study card made from it when it was adopted. */
+export interface CardPageRow {
+	/** The draft's id in the Create job (unique within the job, "p003-c01"). */
+	id: string;
+	/** 1-based position on the page (the number shown on the box and in the list). */
+	number: number;
+	type: CardDraft["type"];
+	tier: 1 | 2 | 3;
+	/** Question and answer sides as one line of text each, capped. */
+	question: string;
+	answer: string;
+	/** "mine" = a card of the collection; "draft" = made by the PDF run, not adopted yet; "removed" = adopted once and deleted since. */
+	fate: "mine" | "draft" | "removed";
+	/** The study card's id when `fate` is "mine". */
+	studyCardId: string | null;
+	/** Page-normalised boxes: where the card's text comes from, the part a mask covers, the part of the page its picture shows. */
+	sourceBox: Box | null;
+	maskBox: Box | null;
+	figureBox: Box | null;
+	/** An occlusion picture drawn with an older mask version than the current one (it can be drawn again). */
+	outdated: boolean;
+}
+
+/** GET /api/cards/page?job=&page= — the rendered PDF page with the boxes of its cards, and the cards. */
+export interface CardPageView {
+	jobId: string;
+	jobName: string;
+	page: number;
+	/** The pages of the job that have a rendered picture, ascending (what the arrows walk). */
+	pages: number[];
+	imageUrl: string;
+	/** The model's short title of the page. */
+	topic: string;
+	/** The page held nothing to learn (title page, table of contents …). */
+	skipped: boolean;
+	cards: CardPageRow[];
+	/** How many of `cards` are `outdated`. */
+	outdated: number;
 }
 

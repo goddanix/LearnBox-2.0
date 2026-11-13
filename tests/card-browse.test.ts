@@ -247,6 +247,12 @@ describe("card detail", () => {
 		assert.equal(detail("c2").split, false);
 	});
 
+	it("a card made from a PDF page names its job and page; a card from elsewhere names none", () => {
+		assert.deepEqual(detail("c2").page, { jobId: "j1", page: 4 });
+		assert.equal("page" in detail("c1"), false, "an Anki card");
+		assert.equal("page" in detail("c4"), false, "a card made by hand");
+	});
+
 	it("a card never answered has an empty schedule", () => {
 		const d = detail("c3");
 		assert.deepEqual([d.state.status, d.state.due, d.state.reps, d.state.history], ["new", null, 0, []]);

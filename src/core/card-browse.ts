@@ -285,6 +285,7 @@ export function cardDetail(f: CardFacts, all: readonly StudyCard[], history: rea
 		paused: f.paused,
 		buried: f.buried,
 		source: sourceLabel(card, f.pdfName),
+		...(card.origin.kind === "pdf" && card.origin.page !== undefined ? { page: { jobId: card.origin.jobId, page: card.origin.page } } : {}),
 		front: front.html,
 		back: back.html,
 		split: front.split,
