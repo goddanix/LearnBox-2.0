@@ -29,6 +29,7 @@ import {
 	glossaryHint,
 	glossaryPrompt,
 	glossarySystemPrompt,
+	gapOnlyHint,
 	kindHint,
 	labelCompletionPrompt,
 	labelCompletionSystem,
@@ -296,7 +297,8 @@ function systemFor(job: CardsJob): string {
 		glossaryHint(job.glossary ?? []) +
 		(job.retentionHint ?? "") +
 		focusHint(s.focusTopics, s.focusStrict) +
-		kindHint(s.kind)
+		kindHint(s.kind) +
+		gapOnlyHint(s.gapImagesOnly)
 	);
 }
 

@@ -15,13 +15,16 @@ export function cleanCardSettings(raw: unknown): CardSettings {
 	const d = DEFAULT_CARD_SETTINGS;
 	const model = typeof r.model === "string" ? r.model.trim() : "";
 	const vocabLang = typeof r.vocabLang === "string" ? r.vocabLang.replace(/\s+/g, " ").trim() : "";
+	const gapImagesOnly = r.gapImagesOnly === true;
 	return {
 		model: /^[\w.\-[\]]{2,60}$/.test(model) ? model : d.model,
 		density: pick(CARD_DENSITIES, r.density, d.density),
 		language: pick(CREATE_LANGUAGES, r.language, d.language),
 		ioMode: pick(CARD_IO_MODES, r.ioMode, d.ioMode),
 		latinTerms: pick(CARD_LATIN_MODES, r.latinTerms, d.latinTerms),
-		wholeImageCards: r.wholeImageCards === true,
+		// "only gap images" works on whole-image gap cards, so it switches them on
+		wholeImageCards: gapImagesOnly || r.wholeImageCards === true,
+		gapImagesOnly,
 		focusTopics: cleanTopics(r.focusTopics),
 		focusStrict: r.focusStrict === true,
 		kind: pick(CARD_KINDS, r.kind, d.kind),

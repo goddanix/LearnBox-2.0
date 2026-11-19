@@ -59,6 +59,7 @@ export function NewCardsForm({
 	const [from, setFrom] = useState(1);
 	const [to, setTo] = useState(0);
 	const [atlas, setAtlas] = useState(false);
+	const [gapOnly, setGapOnly] = useState(false);
 	const [focus, setFocus] = useState(start ? start.topics.join(", ") : "");
 	const [focusStrict, setFocusStrict] = useState(start ? start.strict : false);
 	const [focusOwn, setFocusOwn] = useState(false); // typed by the learner: choosing a course no longer replaces it
@@ -92,7 +93,8 @@ export function NewCardsForm({
 						latinTerms,
 						pageFrom: from,
 						pageTo: to,
-						wholeImageCards: atlas,
+						wholeImageCards: atlas || gapOnly,
+						gapImagesOnly: gapOnly,
 						focusTopics: focus,
 						focusStrict,
 						vocab,
@@ -204,11 +206,33 @@ export function NewCardsForm({
 			)}
 
 			<label className={check}>
-				<input type="checkbox" className="size-4" checked={atlas} onChange={(e) => setAtlas(e.target.checked)} data-testid="cards-atlas" />
+				<input type="checkbox" className="size-4" checked={atlas || gapOnly} disabled={gapOnly} onChange={(e) => setAtlas(e.target.checked)} data-testid="cards-atlas" />
 				Atlas mode — one gap-text card per labelled figure instead of one card per label
 			</label>
 			<label className={check}>
-				<input type="checkbox" className="size-4" checked={vocab} onChange={(e) => setVocab(e.target.checked)} data-testid="cards-vocab" />
+				<input
+					type="checkbox"
+					className="size-4"
+					checked={gapOnly}
+					onChange={(e) => {
+						setGapOnly(e.target.checked);
+						if (e.target.checked) setVocab(false); // a vocabulary sheet has no figures
+					}}
+					data-testid="cards-gap-only"
+				/>
+				Only gap images — just the gap card of each labelled figure (no question cards; pages without a labelled figure are skipped)
+			</label>
+			<label className={check}>
+				<input
+					type="checkbox"
+					className="size-4"
+					checked={vocab}
+					onChange={(e) => {
+						setVocab(e.target.checked);
+						if (e.target.checked) setGapOnly(false);
+					}}
+					data-testid="cards-vocab"
+				/>
 				Vocabulary sheet of a language course — plain word pairs, at most 10 per page
 			</label>
 			{vocab && (

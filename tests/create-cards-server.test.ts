@@ -1302,3 +1302,65 @@ describe("counting the labels of a figure", () => {
 		assert.ok(pageCall.system.includes("Beschriftungen ZUERST ZÄHLEN") && !pageCall.system.includes("höchstens 16"));
 	});
 });
+
+describe("only gap images", () => {
+	// Page 1 has a labelled figure, the other pages have none; the model, left to itself, adds question cards.
+	const labelLayout = (n: number): PageLayout => {
+		const base = layoutFor(n);
+		if (n !== 1) return base;
+		const labels = [line("L10", "Aorta", [0.2, 0.5, 0.28, 0.52], { inFigure: true }), line("L11", "Vena cava", [0.6, 0.55, 0.7, 0.57], { inFigure: true })];
+		return { ...base, lines: [...base.lines, ...labels], figures: [{ id: "F1", kind: "raster", bbox: [0.1, 0.4, 0.9, 0.9] }] };
+	};
+	const figurePage = JSON.stringify({
+		page_type: "abbildung",
+		topic: "Heart",
+		cards: [
+			{ type: "basic", front: "What carries blood from the heart?", back: "The aorta", evidence: "Aorta" },
+			{
+				type: "image_occlusion",
+				header: "Name the structure",
+				figure: { ref: "F1" },
+				census: { count: 2, labels: [["L10"], ["L11"]], excluded: [] },
+				occlusions: [{ label: "Aorta", ids: ["L10"], priority: 1 }, { label: "Vena cava", ids: ["L11"], priority: 1 }],
+			},
+		],
+	});
+	const textPage = JSON.stringify({ page_type: "text", topic: "Heart", cards: [{ type: "basic", front: "What is heart failure?", back: "The pump does not keep up.", evidence: "Heart failure" }] });
+
+	async function run(settings: object) {
+		const made = setup(
+			{
+				layouts: async (_file, pageList) => new Map(pageList.map((n) => [n, labelLayout(n)])),
+				ask: async (req) => {
+					if (isGlossary(req)) return { text: JSON.stringify({ terms: [] }), costUsd: 0, durationMs: 1 };
+					if (isCritic(req)) return { text: JSON.stringify({ cards: [] }), costUsd: 0, durationMs: 1 };
+					return { text: pageOf(req) === 1 ? figurePage : textPage, costUsd: 0, durationMs: 1 };
+				},
+			},
+			3,
+		);
+		const id = await runJob(made.deps, settings);
+		return { ...made, id, pageResult: (n: number) => made.create.readCardPage(id, n)! };
+	}
+
+	it("makes only the gap card of the figure and skips the pages without one", async () => {
+		const { pageResult, asked, deps, id } = await run({ gapImagesOnly: true });
+		assert.equal(getCardsJob(id, deps).settings.wholeImageCards, true, "switching it on switches the atlas mode on");
+		assert.ok(asked.some((r) => r.system.includes("# Nur Lückenbilder")), "the model is told");
+		const first = pageResult(1);
+		assert.deepEqual(first.cards.map((c) => c.type), ["cloze"]);
+		assert.equal((first.cards[0] as { text: string }).text, "{{c1::Aorta}}\n{{c2::Vena cava}}");
+		assert.ok(first.dropped.some((d) => /Only gap images is switched on/.test(d.reason)));
+		for (const n of [2, 3]) {
+			const p = pageResult(n);
+			assert.deepEqual([p.status, p.skip, p.skipReason, p.cards.length], ["skipped", true, "no labelled figure", 0]);
+		}
+	});
+
+	it("leaves a normal job as it was: question cards stay, no hint is sent", async () => {
+		const { pageResult, asked } = await run({});
+		assert.ok(asked.every((r) => !r.system.includes("# Nur Lückenbilder")));
+		assert.ok(pageResult(2).cards.length > 0);
+		assert.equal(pageResult(2).skip, false);
+	});
+});

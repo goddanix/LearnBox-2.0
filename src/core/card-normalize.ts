@@ -8,7 +8,7 @@
  * Pure; ported from MedAnki's medanki/cards.py (`normalize_page`).
  */
 
-import type { CardDraft, CardPageResult, CardSettings, CardTier, DroppedCard, FrontBackCard, OcclusionCard } from "./contracts/create-cards.ts";
+import type { CardDraft, CardPageResult, CardSettings, CardTier, DroppedCard, FrontBackCard, LegendClozeCard, OcclusionCard } from "./contracts/create-cards.ts";
 import { VOCAB_MAX_PER_PAGE } from "./contracts/create-cards.ts";
 import type { PageLayout } from "./contracts/page-layout.ts";
 import { autoMark } from "./card-dedupe.ts";
@@ -24,7 +24,7 @@ import {
 import { hasGap, type LabelCheck, labelWarnings, MAX_LABELS_PER_FIGURE, notCounted } from "./label-census.ts";
 import { bboxOverlapRatio, CLOZE_RE, clampTier, cleanTags, cleanText, norm, padBbox, resolveRegion, resolveSource, tokens, union } from "./card-util.ts";
 
-export type NormalizeSettings = Pick<CardSettings, "vocab" | "wholeImageCards" | "language" | "ioMode">;
+export type NormalizeSettings = Pick<CardSettings, "vocab" | "wholeImageCards" | "language" | "ioMode"> & Partial<Pick<CardSettings, "gapImagesOnly">>;
 
 export interface NormalizeOptions {
 	/** A group of occlusions without the model's count of the labels gets a warning (the cards job asks for the count; older callers do not). */
@@ -36,6 +36,8 @@ export const MAX_FRONT_CHARS = 260;
 export const MAX_BACK_CHARS = 300;
 /** The legend fallback covers at most this many entries of a legend. */
 const LEGEND_FALLBACK_MAX = MAX_LABELS_PER_FIGURE;
+/** The skip reason of a page without a labelled figure in "only gap images" mode. */
+export const NO_FIGURE_REASON = "no labelled figure";
 const REPLACED_NOTE = "Replaced by an occlusion of the legend (restorable)";
 
 export const TIER_LABELS: Record<CardTier, string> = { 1: "Core knowledge", 2: "Good to know", 3: "Detail questions" };
@@ -149,6 +151,10 @@ function applyLegendFallback(cards: CardDraft[], layout: PageLayout, page: numbe
 		const figBbox = figs.get(figId) ?? legendBbox;
 		const occ = cards.filter((c): c is OcclusionCard => c.type === "image_occlusion" && !c.deleted);
 		if (occ.some((c) => bboxOverlapRatio(c.figureBbox, figBbox) >= 0.5 || c.boxes.some((b) => bboxOverlapRatio(b, legendBbox) > 0.5))) continue; // the model already covered this figure / legend
+		// Atlas mode: the figure's gap card (one cloze with the picture) covers it just as well — without this a second
+		// card with a table or caption taken for a legend came out beside it.
+		const gaps = cards.filter((c): c is LegendClozeCard => c.type === "cloze" && c.legendCloze === true && !c.deleted && Boolean(c.image));
+		if (gaps.some((c) => bboxOverlapRatio(c.image!.bbox, figBbox) >= 0.5 || bboxOverlapRatio(c.image!.bbox, legendBbox) > 0.5)) continue;
 		const entryIds = lgs.flatMap((lg) => lg.entries).filter((id) => lines.has(id)).slice(0, LEGEND_FALLBACK_MAX);
 		if (entryIds.length < 2) continue;
 		const raw = {
@@ -223,6 +229,11 @@ export function normalizePage(
 	for (const [rawIndex, entry] of rawCards.entries()) {
 		if (!isRecord(entry)) continue;
 		const ctype = String(entry.type ?? "").trim();
+		if (settings.gapImagesOnly && ctype !== "image_occlusion") {
+			// "only gap images": the gap card of a labelled figure is all the learner wants
+			drop(`Only gap images is switched on — a '${ctype}' card was dropped`, entry);
+			continue;
+		}
 		if (ctype === "cloze") {
 			// switched off (Daniel's wish): a question/answer card instead of a gap text
 			drop("Cloze is switched off — please phrase it as a question/answer card", entry);
@@ -285,6 +296,13 @@ export function normalizePage(
 	}
 	if (labelChecks.length > 0) result.labelChecks = labelChecks;
 	if (!settings.vocab) applyLegendFallback(result.cards, layout, page, settings, firstIndex); // vocabulary sheets never get occlusions from legends
+	if (settings.gapImagesOnly && result.cards.length === 0 && !rawCards.some((e) => isRecord(e) && e.type === "image_occlusion")) {
+		// no labelled figure: nothing to make here (a figure the model asked for that failed to expand stays a normal, empty page with its drop reasons)
+		result.skip = true;
+		result.status = "skipped";
+		result.skipReason = NO_FIGURE_REASON;
+		return result;
+	}
 	mergeOcclusionGroups(result.cards);
 	for (const c of result.cards) c.warnings.push(...qualityWarnings(c), ...evidenceWarnings(c, layout));
 	autoMark([{ cards: result.cards }]);

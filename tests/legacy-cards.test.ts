@@ -107,6 +107,7 @@ describe("legacyCardSettings", () => {
 			ioMode: "all",
 			latinTerms: "on",
 			wholeImageCards: true,
+			gapImagesOnly: false,
 			focusTopics: ["Acoustics", "Pressure"],
 			focusStrict: true,
 			kind: "practical",

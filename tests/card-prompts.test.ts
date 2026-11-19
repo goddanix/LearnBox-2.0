@@ -15,6 +15,8 @@ import {
 	dedupePrompt,
 	fixed3,
 	focusHint,
+	GAP_ONLY_HINT,
+	gapOnlyHint,
 	glossaryHint,
 	glossaryPrompt,
 	glossarySystemPrompt,
@@ -154,5 +156,19 @@ describe("the label-count rule for labelled figures (Learnbox's own, not MedAnki
 		assert.ok(sys.includes('"census"') && sys.includes("NUR die Verdeckungen"));
 		assert.ok(!/\{(language|latin)\}/.test(sys));
 		assert.notEqual(labelCompletionSystem("de", false), sys);
+	});
+});
+
+describe("the 'only gap images' hint (Learnbox's own)", () => {
+	it("is empty unless switched on and then asks for the gap group only, with the skip reason the code expects", () => {
+		assert.equal(gapOnlyHint(false), "");
+		assert.equal(gapOnlyHint(true), GAP_ONLY_HINT);
+		assert.ok(GAP_ONLY_HINT.includes('"image_occlusion"') && GAP_ONLY_HINT.includes('"skip_reason": "no labelled figure"'));
+		for (const type of ["basic_reversed", "process", "image_question"]) assert.ok(GAP_ONLY_HINT.includes(type), type);
+	});
+
+	it("is appended, not woven into MedAnki's system prompt", () => {
+		const system = cardSystemPrompt({ density: "brief", language: "en", latin: false, atlas: true, countLabels: true });
+		assert.ok(!system.includes("Nur Lückenbilder"));
 	});
 });

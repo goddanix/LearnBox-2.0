@@ -95,6 +95,20 @@ export const PRAKTIKUM_HINT =
 
 export const kindHint = (kind: CardMaterialKind): string => (kind === "practical" ? PRAKTIKUM_HINT : "");
 
+/** "Only gap images": the learner wants nothing but the gap picture of each labelled figure. */
+export const GAP_ONLY_HINT =
+	"\n# Nur Lückenbilder\n" +
+	"Der Nutzer will AUSSCHLIESSLICH Lückenbilder: pro beschrifteter Abbildung eine einzige \"image_occlusion\"-Gruppe " +
+	"(sie wird zu EINER Karte: das Bild mit nummerierten Lücken), mit der Zählung (\"census\") und allen Beschriftungen " +
+	"wie oben beschrieben.\n" +
+	'- Erstelle KEINE anderen Kartentypen: keine "basic", "basic_reversed", "process", "image_question" und keine ' +
+	"Frage-Antwort-Karten – auch nicht ergänzend zu einer Abbildung.\n" +
+	'- Eine Seite ohne beschriftete Abbildung (nur Fließtext, Tabelle, Gliederung, Titelseite) überspringe: "skip": true mit ' +
+	'"skip_reason": "no labelled figure". Erfinde dafür keine Karten.\n' +
+	"- Jede beschriftete Abbildung der Seite bekommt ihre Gruppe, auch kleine; zähle und verdecke ALLE ihre Beschriftungen.\n";
+
+export const gapOnlyHint = (on: boolean): string => (on ? GAP_ONLY_HINT : "");
+
 /**
  * A subject that was remembered badly lately gets somewhat more core-knowledge cards (MedAnki's retention.py; the
  * number comes from Learnbox's own review ledger now, see core/retention.ts, so the wording names the weeks, not an

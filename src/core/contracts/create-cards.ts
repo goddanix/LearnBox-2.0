@@ -40,6 +40,8 @@ export interface CardSettings {
 	latinTerms: CardLatinMode;
 	/** One cloze card per labelled figure instead of one occlusion card per label — for atlases with the same layout on every page. */
 	wholeImageCards: boolean;
+	/** Only the gap card per labelled figure (implies wholeImageCards): no question cards, no single-label occlusions; pages without a labelled figure are skipped. */
+	gapImagesOnly: boolean;
 	/** Topics the cards should favour (soft) or be limited to (strict). */
 	focusTopics: string[];
 	focusStrict: boolean;
@@ -62,6 +64,7 @@ export const DEFAULT_CARD_SETTINGS: CardSettings = {
 	ioMode: "auto",
 	latinTerms: "auto",
 	wholeImageCards: false,
+	gapImagesOnly: false,
 	focusTopics: [],
 	focusStrict: false,
 	kind: "lecture",

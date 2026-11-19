@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { autoMark, DUPLICATE_NOTE, findGroups, hashDistance, keepRank } from "../src/core/card-dedupe.ts";
 import { boxesForIds, expandOcclusion, expandWholeImage, indexLines, labelPlacements, leadingNumber, mergeOcclusionGroups, nearbyNumberLabel } from "../src/core/card-occlusion.ts";
-import { cardId, evidenceWarnings, isEvidenceWarning, normalizePage, qualityWarnings } from "../src/core/card-normalize.ts";
+import { cleanCardSettings } from "../src/core/card-settings.ts";
+import { cardId, evidenceWarnings, isEvidenceWarning, NO_FIGURE_REASON, normalizePage, qualityWarnings } from "../src/core/card-normalize.ts";
 import { NOT_COUNTED_WARNING } from "../src/core/label-census.ts";
 import { cleanTags, cleanText, clampBbox, clozeOk, clozePlain, jaccard, norm, resolveRegion, resolveSource, tokens, validBbox } from "../src/core/card-util.ts";
 import type { CardDraft, FrontBackCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
@@ -565,6 +566,88 @@ describe("normalizePage", () => {
 		});
 	});
 
+	describe("legend fallback beside a gap card (atlas mode)", () => {
+		// a page with a figure, its legend (a caption/table the detector took for one) and the model's own gap card for the figure
+		const lines = [
+			line("L1", "Skull", [0.2, 0.3, 0.3, 0.32], { inFigure: true }),
+			line("L2", "Mandible", [0.4, 0.5, 0.5, 0.52], { inFigure: true }),
+			line("G1", "Frontal bone", [0.7, 0.5, 0.8, 0.53], { src: "legend", marker: "1", legend: "LG1", tight: [0.7, 0.505, 0.8, 0.525] }),
+			line("G2", "Parietal bone", [0.7, 0.56, 0.8, 0.59], { src: "legend", marker: "2", legend: "LG1", tight: [0.7, 0.565, 0.8, 0.585] }),
+		];
+		const layout = layoutOf(lines, {
+			figures: [{ id: "F1", kind: "raster", bbox: [0.05, 0.25, 0.65, 0.8] }],
+			legends: [{ id: "LG1", kind: "numbered", figure: "F1", bbox: [0.68, 0.49, 0.82, 0.6], entries: ["G1", "G2"], markersInFigure: 0, confident: true }],
+		});
+		const gap = { type: "image_occlusion", figure: { ref: "F1" }, occlusions: [{ label: "Skull", ids: ["L1"] }, { label: "Mandible", ids: ["L2"] }] };
+
+		it("does not make a second card from the legend when the gap card already shows the figure", () => {
+			const r = normalizePage({ cards: [gap] }, layout, 1, { ...SETTINGS, wholeImageCards: true });
+			assert.equal(r.cards.length, 1);
+			assert.equal(r.cards[0]!.type, "cloze");
+			assert.equal((r.cards[0] as { text: string }).text.includes("Frontal bone"), false);
+		});
+
+		it("still makes the card from the legend when the model made none", () => {
+			const r = normalizePage({ cards: [] }, layout, 1, { ...SETTINGS, wholeImageCards: true });
+			assert.equal(r.cards.length, 1);
+			assert.ok((r.cards[0] as { text: string }).text.includes("{{c1::Frontal bone}}"));
+		});
+	});
+
+	describe("only gap images", () => {
+		const ONLY = { ...SETTINGS, wholeImageCards: true, gapImagesOnly: true } as const;
+		const lines = [line("L1", "Skull", [0.2, 0.3, 0.3, 0.32], { inFigure: true }), line("L2", "Mandible", [0.4, 0.5, 0.5, 0.52], { inFigure: true })];
+		const layout = layoutOf(lines, { figures: [{ id: "F1", kind: "raster", bbox: [0.05, 0.25, 0.65, 0.8] }] });
+		const gap = { type: "image_occlusion", figure: { ref: "F1" }, occlusions: [{ label: "Skull", ids: ["L1"] }, { label: "Mandible", ids: ["L2"] }] };
+
+		it("keeps the gap card and drops every other card type, saying why", () => {
+			const r = normalizePage(
+				{
+					cards: [
+						{ type: "basic", front: "Q?", back: "A", evidence: "Skull" },
+						gap,
+						{ type: "basic_reversed", front: "Mandible", back: "Lower jaw", evidence: "Mandible" },
+						{ type: "image_question", front: "What is this?", back: "Skull", image: { ref: "F1" }, evidence: "Skull" },
+						{ type: "cloze", text: "{{c1::Skull}}", evidence: "Skull" },
+					],
+				},
+				layout,
+				1,
+				ONLY,
+			);
+			assert.deepEqual(r.cards.map((c) => c.type), ["cloze"]);
+			assert.equal((r.cards[0] as { text: string }).text, "{{c1::Skull}}\n{{c2::Mandible}}");
+			assert.deepEqual(r.dropped.map((d) => d.reason), [
+				"Only gap images is switched on — a 'basic' card was dropped",
+				"Only gap images is switched on — a 'basic_reversed' card was dropped",
+				"Only gap images is switched on — a 'image_question' card was dropped",
+				"Only gap images is switched on — a 'cloze' card was dropped",
+			]);
+			assert.equal(r.status, "done");
+		});
+
+		it("skips a page without a labelled figure instead of leaving it empty", () => {
+			const r = normalizePage({ cards: [{ type: "basic", front: "Q?", back: "A", evidence: "Skull" }] }, layout, 3, ONLY);
+			assert.equal(r.skip, true);
+			assert.equal(r.status, "skipped");
+			assert.equal(r.skipReason, NO_FIGURE_REASON);
+			assert.deepEqual(r.cards, []);
+		});
+
+		it("does not skip a page whose figure group came out empty — its drop reasons stay visible", () => {
+			const r = normalizePage({ cards: [{ type: "image_occlusion", figure: { ref: "F1" }, occlusions: [{ label: "Nothing", ids: ["Z9"] }] }] }, layout, 3, ONLY);
+			assert.equal(r.status, "done");
+			assert.equal(r.skip, false);
+			assert.ok(r.dropped.length > 0);
+		});
+
+		it("changes nothing for a job without the setting", () => {
+			const r = normalizePage({ cards: [{ type: "basic", front: "Q?", back: "A", evidence: "Skull" }] }, layout, 3, { ...SETTINGS, wholeImageCards: true });
+			assert.equal(r.cards.length, 1);
+			assert.equal(r.skip, false);
+		});
+	});
+
 	it("formats card ids", () => {
 		assert.equal(cardId(3, 2), "p003-c02");
 		assert.equal(cardId(12, 15), "p012-c15");
@@ -627,5 +710,19 @@ describe("counting the labels of a figure", () => {
 		const r = normalizePage(answer, layout, 1, SETTINGS, 1, { requireCensus: true });
 		assert.equal(r.cards.filter((c) => c.type === "image_occlusion").length, 1);
 		assert.ok(r.cards[0]!.warnings.some((w) => w.startsWith("1 of 2 labels hidden — missing: “Structure 2”")));
+	});
+});
+
+describe("the setting 'only gap images'", () => {
+	it("is off by default, and switching it on switches the atlas mode on with it", () => {
+		const off = cleanCardSettings({});
+		assert.deepEqual([off.gapImagesOnly, off.wholeImageCards], [false, false]);
+		const on = cleanCardSettings({ gapImagesOnly: true, wholeImageCards: false });
+		assert.deepEqual([on.gapImagesOnly, on.wholeImageCards], [true, true]);
+		assert.equal(cleanCardSettings({ wholeImageCards: true }).gapImagesOnly, false, "the atlas mode alone keeps its question cards");
+	});
+
+	it("takes only a real true (the body is untrusted)", () => {
+		for (const v of ["true", 1, "yes", null, {}]) assert.equal(cleanCardSettings({ gapImagesOnly: v }).gapImagesOnly, false, JSON.stringify(v));
 	});
 });
