@@ -19,7 +19,7 @@ import { planMasks } from "../../core/mask-plan.ts";
 import { type PaintablePage, rasterToPng, renderPageRaster, renderPageRegion } from "../layout/render.ts";
 import type { OcrLine } from "../layout/vision.ts";
 import { providerSafePng } from "../subagents/headless.ts";
-import { standardFontsDir } from "../subagents/pdf-ops.ts";
+import { openPdf } from "../subagents/pdf-docs.ts";
 
 /** The page image the model reads: this many pixels on its long side (MedAnki's setting). */
 export const PAGE_IMAGE_LONG_SIDE = 1800;
@@ -41,10 +41,7 @@ export interface PdfSession {
 }
 
 export async function openPdfSession(file: string): Promise<PdfSession> {
-	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-	const data = new Uint8Array(await fs.readFile(file));
-	const task = pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), verbosity: 0 });
-	const doc = await task.promise;
+	const { doc, release } = await openPdf(file);
 	const pageOf = async (n: number) => {
 		if (n < 1 || n > doc.numPages) throw new Error(`page ${n} is not in the PDF`);
 		return (await doc.getPage(n)) as unknown as PaintablePage;
@@ -60,7 +57,7 @@ export async function openPdfSession(file: string): Promise<PdfSession> {
 		async renderRegion(n, box, targetPx) {
 			return renderPageRegion(await pageOf(n), box, targetPx);
 		},
-		close: () => task.destroy(),
+		close: release,
 	};
 }
 

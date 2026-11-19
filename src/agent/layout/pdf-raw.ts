@@ -12,7 +12,7 @@ import * as path from "node:path";
 import { annotateLegends } from "../../core/legend.ts";
 import { extractLayout, ocrRegions, withOcrLines } from "../../core/page-layout.ts";
 import type { PageLayout, RawPage, RawTextItem, Rect } from "../../core/contracts/page-layout.ts";
-import { standardFontsDir } from "../subagents/pdf-ops.ts";
+import { openPdf } from "../subagents/pdf-docs.ts";
 import { renderPageRaster, renderPageRegion, rasterToPng, type PaintablePage } from "./render.ts";
 import { ocrLinesOnPage, recognizeImage, visionAvailable } from "./vision.ts";
 
@@ -277,12 +277,9 @@ export interface LayoutOptions {
 
 /** Layouts of some pages (1-based) of a PDF file; pages out of range are left out. */
 export async function pdfLayouts(filePath: string, pages: readonly number[], opts: LayoutOptions = {}): Promise<Map<number, PageLayout>> {
-	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-	const data = new Uint8Array(await fs.readFile(filePath));
-	const task = pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), verbosity: 0 });
+	const { pdfjs, doc, release } = await openPdf(filePath);
 	const out = new Map<number, PageLayout>();
 	try {
-		const doc = await task.promise;
 		for (const n of pages) {
 			if (n < 1 || n > doc.numPages) continue;
 			const page = (await doc.getPage(n)) as unknown as PdfjsPage & PaintablePage;
@@ -301,7 +298,7 @@ export async function pdfLayouts(filePath: string, pages: readonly number[], opt
 			out.set(n, layout);
 		}
 	} finally {
-		await task.destroy();
+		await release();
 	}
 	return out;
 }

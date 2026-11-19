@@ -78,3 +78,12 @@ describe("pdfLayouts", () => {
 		assert.deepEqual([...layouts.keys()], [1]);
 	});
 });
+
+describe("layouts read at the same time", () => {
+	// a cards job sat on "Waiting" for good when layouts were read beside a page being rendered (pdfjs shares state between documents)
+	it("give the same layouts as calls made one by one", async () => {
+		const alone = (await pdfLayouts(file, [1], { ocr: false })).get(1)!;
+		const together = await Promise.all([1, 2, 3].map(() => pdfLayouts(file, [1], { ocr: false })));
+		for (const layouts of together) assert.deepEqual(layouts.get(1), alone);
+	});
+});
