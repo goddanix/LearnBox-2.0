@@ -10,6 +10,7 @@
  * frame as the page layout, core/contracts/page-layout.ts).
  */
 
+import type { LabelCheck } from "../label-census.ts";
 import type { Box } from "./page-layout.ts";
 import type { Adoption, CreateJobSummary, CreateLanguage, CreatePageStatus } from "./create.ts";
 import type { StudySubdeck } from "./study.ts";
@@ -196,6 +197,8 @@ export interface CardPageResult {
 	status: CardPageStatus;
 	cards: CardDraft[];
 	dropped: DroppedCard[];
+	/** The recount of the labels of each occlusion group (see core/label-census.ts); absent on pages from before it. */
+	labelChecks?: LabelCheck[];
 }
 
 /** A group of cards that ask for the same thing (the duplicate review). */

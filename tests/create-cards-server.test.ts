@@ -1208,3 +1208,97 @@ describe("a card made by hand on a page of the Cards screen", () => {
 		assert.equal(cardsOf(1).length, 4);
 	});
 });
+
+describe("counting the labels of a figure", () => {
+	// Page 1 has a figure with four labelled structures; the model counts them first, then hides them.
+	const labelLayout = (n: number): PageLayout => {
+		const base = layoutFor(n);
+		const labels = [
+			line("L10", "Aorta", [0.2, 0.5, 0.28, 0.52], { inFigure: true }),
+			line("L11", "Vena cava", [0.6, 0.55, 0.7, 0.57], { inFigure: true }),
+			line("L12", "Pulmonary vein", [0.3, 0.7, 0.45, 0.72], { inFigure: true }),
+			line("L13", "Coronary sinus", [0.5, 0.8, 0.65, 0.82], { inFigure: true }),
+		];
+		return { ...base, lines: [...base.lines, ...labels] };
+	};
+	const census = { count: 4, labels: [["L10"], ["L11"], ["L12"], ["L13"]], excluded: [] as string[] };
+	const mask = (label: string, id: string) => ({ label, ids: [id], priority: 1 });
+	const answer = (occlusions: unknown[], counted: object | null = census) =>
+		JSON.stringify({ page_type: "abbildung", topic: "Heart", cards: [{ type: "image_occlusion", header: "Name the structure", figure: { ref: "F1" }, ...(counted ? { census: counted } : {}), occlusions }] });
+	const half = [mask("Aorta", "L10"), mask("Vena cava", "L11")];
+	const all = [...half, mask("Pulmonary vein", "L12"), mask("Coronary sinus", "L13")];
+	const isCompletion = (req: AskClaudeRequest) => req.prompt.includes("Gruppen, deren Zählung nicht stimmt");
+
+	async function run(first: string, completion: (req: AskClaudeRequest) => string) {
+		const made = setup(
+			{
+				layouts: async (_file, pageList) => new Map(pageList.map((n) => [n, labelLayout(n)])),
+				ask: async (req) => {
+					if (isGlossary(req)) return { text: JSON.stringify({ terms: [] }), costUsd: 0, durationMs: 1 };
+					if (isCritic(req)) return { text: JSON.stringify({ cards: [] }), costUsd: 0, durationMs: 1 };
+					return { text: isCompletion(req) ? completion(req) : first, costUsd: 0, durationMs: 1 };
+				},
+			},
+			1,
+		);
+		const id = await runJob(made.deps, { wholeImageCards: false, pageFrom: 1, pageTo: 1 });
+		const page = made.create.readCardPage(id, 1)!;
+		const masks = page.cards.filter((c): c is OcclusionCard => c.type === "image_occlusion");
+		return { ...made, page, masks, completions: made.asked.filter(isCompletion) };
+	}
+
+	it("asks nothing more when every counted label has a mask", async () => {
+		const { masks, completions, page } = await run(answer(all), () => assert.fail("no second question expected"));
+		assert.equal(completions.length, 0);
+		assert.equal(masks.length, 4);
+		assert.deepEqual(masks.flatMap((m) => m.warnings), []);
+		assert.deepEqual(page.labelChecks?.map((c) => [c.listed, c.covered]), [[4, 4]]);
+	});
+
+	it("asks once for the labels without a mask and adds what comes back", async () => {
+		const { masks, completions, page } = await run(answer(half), () =>
+			JSON.stringify({ groups: [{ group: 1, census, occlusions: [mask("Pulmonary vein", "L12"), mask("Coronary sinus", "L13")] }] }),
+		);
+		assert.equal(completions.length, 1);
+		assert.ok(completions[0]!.prompt.includes("[L12] Pulmonary vein") && completions[0]!.prompt.includes("[L13] Coronary sinus"));
+		assert.ok(completions[0]!.prompt.includes("gezählt: 4, aufgelistet: 4, davon verdeckt: 2"));
+		assert.deepEqual(masks.map((m) => m.label), ["Aorta", "Vena cava", "Pulmonary vein", "Coronary sinus"]);
+		assert.deepEqual(masks.flatMap((m) => m.warnings), []);
+		assert.deepEqual(page.labelChecks?.map((c) => [c.listed, c.covered]), [[4, 4]]);
+	});
+
+	it("keeps the first answer and shows the gap when the second does not close it — and asks only once", async () => {
+		const { masks, completions } = await run(answer(half), () => JSON.stringify({ groups: [] }));
+		assert.equal(completions.length, 1);
+		assert.equal(masks.length, 2);
+		assert.deepEqual(masks[0]!.warnings, ["2 of 4 labels hidden — missing: “Pulmonary vein”, “Coronary sinus”"]);
+		assert.deepEqual(masks[1]!.warnings, []);
+	});
+
+	it("keeps the first answer and shows the gap when the second question cannot be read", async () => {
+		const { masks, completions, page } = await run(answer(half), () => "this is not JSON");
+		assert.equal(completions.length, 2, "the question is repeated once, like every other one");
+		assert.equal(page.status, "done");
+		assert.ok(masks[0]!.warnings[0]!.startsWith("2 of 4 labels hidden"));
+	});
+
+	it("asks for the count when the model gave none, and takes it", async () => {
+		const { masks, completions } = await run(answer(all, null), () => JSON.stringify({ groups: [{ group: 1, census, occlusions: [] }] }));
+		assert.equal(completions.length, 1);
+		assert.ok(completions[0]!.prompt.includes("KEINE Zählung"));
+		assert.equal(masks.length, 4);
+		assert.deepEqual(masks.flatMap((m) => m.warnings), []);
+	});
+
+	it("says so on the card when the count is still missing after the second question", async () => {
+		const { masks } = await run(answer(all, null), () => JSON.stringify({ groups: [] }));
+		assert.equal(masks.length, 4);
+		assert.deepEqual(masks[0]!.warnings, ["The labels of this figure were not counted — please check that every label is hidden"]);
+	});
+
+	it("uses the label-count rule in the system prompt of the page call", async () => {
+		const { asked } = await run(answer(all), () => assert.fail("no second question expected"));
+		const pageCall = asked.find((r) => !isGlossary(r) && !isCritic(r) && !isCompletion(r))!;
+		assert.ok(pageCall.system.includes("Beschriftungen ZUERST ZÄHLEN") && !pageCall.system.includes("höchstens 16"));
+	});
+});

@@ -21,15 +21,21 @@ import {
 	LEGEND_HEADER,
 	mergeOcclusionGroups,
 } from "./card-occlusion.ts";
+import { hasGap, type LabelCheck, labelWarnings, MAX_LABELS_PER_FIGURE, notCounted } from "./label-census.ts";
 import { bboxOverlapRatio, CLOZE_RE, clampTier, cleanTags, cleanText, norm, padBbox, resolveRegion, resolveSource, tokens, union } from "./card-util.ts";
 
 export type NormalizeSettings = Pick<CardSettings, "vocab" | "wholeImageCards" | "language" | "ioMode">;
+
+export interface NormalizeOptions {
+	/** A group of occlusions without the model's count of the labels gets a warning (the cards job asks for the count; older callers do not). */
+	requireCensus?: boolean;
+}
 
 /** Longest accepted texts before a quality warning. */
 export const MAX_FRONT_CHARS = 260;
 export const MAX_BACK_CHARS = 300;
 /** The legend fallback covers at most this many entries of a legend. */
-const LEGEND_FALLBACK_MAX = 16;
+const LEGEND_FALLBACK_MAX = MAX_LABELS_PER_FIGURE;
 const REPLACED_NOTE = "Replaced by an occlusion of the legend (restorable)";
 
 export const TIER_LABELS: Record<CardTier, string> = { 1: "Core knowledge", 2: "Good to know", 3: "Detail questions" };
@@ -186,7 +192,14 @@ function applyLegendFallback(cards: CardDraft[], layout: PageLayout, page: numbe
  * trusted. A skipped page returns no cards. New cards are numbered from `firstIndex` on (cards kept from an
  * earlier run of the page keep their ids).
  */
-export function normalizePage(raw: Record<string, unknown>, layout: PageLayout, page: number, settings: NormalizeSettings, firstIndex = 1): CardPageResult {
+export function normalizePage(
+	raw: Record<string, unknown>,
+	layout: PageLayout,
+	page: number,
+	settings: NormalizeSettings,
+	firstIndex = 1,
+	options: NormalizeOptions = {},
+): CardPageResult {
 	const result: CardPageResult = {
 		page,
 		pageType: String(raw.page_type ?? "").slice(0, 30),
@@ -205,7 +218,9 @@ export function normalizePage(raw: Record<string, unknown>, layout: PageLayout, 
 	const lines = indexLines(layout);
 	const drop = (reason: string, rawCard: unknown) => result.dropped.push({ reason, raw: rawCard } satisfies DroppedCard);
 	let idx = firstIndex - 1;
-	for (const entry of Array.isArray(raw.cards) ? raw.cards : []) {
+	const labelChecks: LabelCheck[] = [];
+	const rawCards = Array.isArray(raw.cards) ? raw.cards : [];
+	for (const [rawIndex, entry] of rawCards.entries()) {
 		if (!isRecord(entry)) continue;
 		const ctype = String(entry.type ?? "").trim();
 		if (ctype === "cloze") {
@@ -226,13 +241,19 @@ export function normalizePage(raw: Record<string, unknown>, layout: PageLayout, 
 		const base = newBase(page, source);
 
 		if (ctype === "image_occlusion") {
-			const { cards, dropped } = settings.wholeImageCards ? expandWholeImage(source, base, layout, lines, settings) : expandOcclusion(source, base, layout, lines, settings);
+			const { cards, dropped, check } = settings.wholeImageCards ? expandWholeImage(source, base, layout, lines, settings) : expandOcclusion(source, base, layout, lines, settings);
 			for (const c of cards) {
 				idx++;
 				c.id = cardId(page, idx);
 				result.cards.push(c);
 			}
 			result.dropped.push(...dropped);
+			// The recount: a gap shows on the group's first card.
+			const counted = check ? { ...check, rawIndex } : options.requireCensus && cards.length > 0 ? notCounted(rawIndex) : null;
+			if (counted) {
+				labelChecks.push(counted);
+				if (hasGap(counted) && cards[0]) cards[0].warnings.push(...labelWarnings(counted));
+			}
 			continue;
 		}
 
@@ -262,6 +283,7 @@ export function normalizePage(raw: Record<string, unknown>, layout: PageLayout, 
 			c.id = cardId(page, firstIndex + n);
 		});
 	}
+	if (labelChecks.length > 0) result.labelChecks = labelChecks;
 	if (!settings.vocab) applyLegendFallback(result.cards, layout, page, settings, firstIndex); // vocabulary sheets never get occlusions from legends
 	mergeOcclusionGroups(result.cards);
 	for (const c of result.cards) c.warnings.push(...qualityWarnings(c), ...evidenceWarnings(c, layout));

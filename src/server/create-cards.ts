@@ -30,6 +30,8 @@ import {
 	glossaryPrompt,
 	glossarySystemPrompt,
 	kindHint,
+	labelCompletionPrompt,
+	labelCompletionSystem,
 	retentionHint,
 	vocabSystemPrompt,
 } from "../agent/create/card-prompts.ts";
@@ -39,9 +41,11 @@ import { pdfPageCount } from "../agent/subagents/pdf-ops.ts";
 import { draftToStudyCards, mediaOf } from "../core/card-adopt.ts";
 import { autoMark } from "../core/card-dedupe.ts";
 import { cardNumber, nextCardIndex } from "../core/card-edit.ts";
+import { indexLines } from "../core/card-occlusion.ts";
 import { normalizePage } from "../core/card-normalize.ts";
 import { applyVerdicts, cardBrief, criticPageText, flaggedCards, glossaryMaterial, parseGlossary, samplePages } from "../core/card-review.ts";
 import { cleanCardSettings } from "../core/card-settings.ts";
+import { applyCompletion, completionGroups } from "../core/label-census.ts";
 import {
 	CREATE_SCHEMA,
 	CreateInputError,
@@ -288,12 +292,45 @@ function systemFor(job: CardsJob): string {
 	const s = job.settings;
 	if (s.vocab) return vocabSystemPrompt(s.vocabLang, VOCAB_MAX_PER_PAGE);
 	return (
-		cardSystemPrompt({ density: s.density, language: s.language, latin: job.latin ?? latinEnabled(job), atlas: s.wholeImageCards }) +
+		cardSystemPrompt({ density: s.density, language: s.language, latin: job.latin ?? latinEnabled(job), atlas: s.wholeImageCards, countLabels: true }) +
 		glossaryHint(job.glossary ?? []) +
 		(job.retentionHint ?? "") +
 		focusHint(s.focusTopics, s.focusStrict) +
 		kindHint(s.kind)
 	);
+}
+
+/**
+ * The recount of the labels: a figure whose labels do not all come out as masks (or whose count the model did not
+ * give) gets ONE more call that adds what is missing. Returns the answer with the additions, or null when nothing was
+ * to be done or the call failed (the first answer stands, its gaps shown as warnings on the cards).
+ */
+async function completeLabels(
+	job: CardsJob,
+	n: number,
+	imageRel: string,
+	layout: PageLayout,
+	answer: Record<string, unknown>,
+	result: CardPageResult,
+	work: string,
+	ctx: RunContext,
+): Promise<Record<string, unknown> | null> {
+	const groups = completionGroups(answer, result.labelChecks ?? []);
+	if (groups.length === 0) return null;
+	const s = job.settings;
+	try {
+		const reply = await askJson(ctx.deps, {
+			prompt: labelCompletionPrompt({ docName: job.name, page: n, nPages: job.nPages, imageRel, layout, groups }),
+			system: labelCompletionSystem(s.language, job.latin ?? latinEnabled(job)) + glossaryHint(job.glossary ?? []),
+			cwd: work,
+			model: s.model,
+			signal: ctx.signal,
+		});
+		return applyCompletion(answer, groups, reply, indexLines(layout));
+	} catch (err) {
+		if (err instanceof RunBlocked || ctx.signal.aborted || (err instanceof ClaudeAskError && err.kind === "aborted")) throw err;
+		return null;
+	}
 }
 
 /** The critic's second look at the flagged cards of a page; a failed call leaves them as they are. */
@@ -355,7 +392,10 @@ async function processCardPage(job: CardsJob, n: number, ctx: RunContext): Promi
 			signal,
 		});
 
-		const result = normalizePage(answer, layout, n, job.settings, nextCardIndex(kept));
+		const firstIndex = nextCardIndex(kept);
+		let result = normalizePage(answer, layout, n, job.settings, firstIndex, { requireCensus: true });
+		const completed = await completeLabels(job, n, imageRel, layout, answer, result, work, ctx);
+		if (completed) result = normalizePage(completed, layout, n, job.settings, firstIndex, { requireCensus: true });
 		await critique(job, layout, result.cards, work, ctx);
 		result.cards = [...kept, ...result.cards].sort((a, b) => cardNumber(a.id) - cardNumber(b.id));
 		await realizeMedia(result, {

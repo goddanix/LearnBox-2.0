@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import { autoMark, DUPLICATE_NOTE, findGroups, hashDistance, keepRank } from "../src/core/card-dedupe.ts";
 import { boxesForIds, expandOcclusion, expandWholeImage, indexLines, labelPlacements, leadingNumber, mergeOcclusionGroups, nearbyNumberLabel } from "../src/core/card-occlusion.ts";
 import { cardId, evidenceWarnings, isEvidenceWarning, normalizePage, qualityWarnings } from "../src/core/card-normalize.ts";
+import { NOT_COUNTED_WARNING } from "../src/core/label-census.ts";
 import { cleanTags, cleanText, clampBbox, clozeOk, clozePlain, jaccard, norm, resolveRegion, resolveSource, tokens, validBbox } from "../src/core/card-util.ts";
 import type { CardDraft, FrontBackCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
 import type { Box, PageLayout, PageLine } from "../src/core/contracts/page-layout.ts";
@@ -567,5 +568,64 @@ describe("normalizePage", () => {
 	it("formats card ids", () => {
 		assert.equal(cardId(3, 2), "p003-c02");
 		assert.equal(cardId(12, 15), "p012-c15");
+	});
+});
+
+describe("counting the labels of a figure", () => {
+	// An atlas page with 36 labels: the figure must come out with all of them, and a gap must show.
+	const names = Array.from({ length: 36 }, (_, i) => `Structure ${i + 1}`);
+	const pageLines = names.map((t, i) => {
+		const x = 0.1 + (i % 6) * 0.13;
+		const y = 0.4 + Math.floor(i / 6) * 0.07;
+		return line(`L${i + 1}`, t, [x, y, x + 0.1, y + 0.02], { inFigure: true });
+	});
+	const layout = layoutOf(pageLines, { figures: [{ id: "F1", kind: "raster", bbox: [0.05, 0.35, 0.95, 0.85] }] });
+	const census = (n: number) => ({ count: n, labels: names.slice(0, n).map((_, i) => [`L${i + 1}`]), excluded: [] as string[] });
+	const group = (occluded: number, counted: ReturnType<typeof census> | null = census(36)) => ({
+		type: "image_occlusion",
+		figure: { ref: "F1" },
+		...(counted ? { census: counted } : {}),
+		occlusions: names.slice(0, occluded).map((t, i) => ({ label: t, ids: [`L${i + 1}`], priority: 2 })),
+	});
+
+	it("makes a mask for every one of 36 labels (no cap at 16 or 24) and has nothing to warn about", () => {
+		const r = normalizePage({ cards: [group(36)] }, layout, 1, SETTINGS, 1, { requireCensus: true });
+		assert.equal(r.cards.filter((c) => c.type === "image_occlusion").length, 36);
+		assert.deepEqual(r.cards.flatMap((c) => c.warnings), []);
+		assert.deepEqual(r.labelChecks?.map((c) => [c.rawIndex, c.listed, c.covered, c.missing.length]), [[0, 36, 36, 0]]);
+	});
+
+	it("puts all 36 into the one whole-figure card of the atlas mode", () => {
+		const r = normalizePage({ cards: [group(36)] }, layout, 1, { ...SETTINGS, wholeImageCards: true }, 1, { requireCensus: true });
+		assert.equal(r.cards.length, 1);
+		const card = r.cards[0] as CardDraft & { text: string };
+		assert.ok(card.text.includes("{{c36::Structure 36}}"));
+		assert.deepEqual(card.warnings, []);
+	});
+
+	it("shows a gap on the first card of the group: how many, and which labels are missing", () => {
+		const r = normalizePage({ cards: [{ type: "basic", front: "Q?", back: "A", evidence: "Structure 1" }, group(30)] }, layout, 1, SETTINGS, 1, { requireCensus: true });
+		const masks = r.cards.filter((c) => c.type === "image_occlusion");
+		assert.equal(masks.length, 30);
+		assert.deepEqual(masks[0]!.warnings, ["30 of 36 labels hidden — missing: “Structure 31”, “Structure 32”, “Structure 33”, “Structure 34”, “Structure 35”, “Structure 36”"]);
+		assert.deepEqual(masks[1]!.warnings, [], "only the first card of the group carries it");
+		assert.deepEqual(r.labelChecks?.map((c) => [c.rawIndex, c.covered, c.missing.length]), [[1, 30, 6]], "rawIndex counts the answer's cards");
+	});
+
+	it("warns about a group without a count only when asked to, and then has a check for it", () => {
+		const lenient = normalizePage({ cards: [group(5, null)] }, layout, 1, SETTINGS);
+		assert.deepEqual(lenient.cards.flatMap((c) => c.warnings), []);
+		assert.equal(lenient.labelChecks, undefined);
+		const strict = normalizePage({ cards: [group(5, null)] }, layout, 1, SETTINGS, 1, { requireCensus: true });
+		assert.deepEqual(strict.cards[0]!.warnings, [NOT_COUNTED_WARNING]);
+		assert.deepEqual(strict.labelChecks?.map((c) => [c.rawIndex, c.counted]), [[0, false]]);
+	});
+
+	it("counts a label as missing when its mask was refused", () => {
+		// a guessed mask that takes a large part of the figure is refused, so its label has no mask
+		const answer = { cards: [{ type: "image_occlusion", figure: { ref: "F1" }, census: census(2), occlusions: [{ label: "Structure 1", ids: ["L1"] }, { label: "Structure 2", bbox: [0.05, 0.35, 0.95, 0.85] }] }] };
+		const r = normalizePage(answer, layout, 1, SETTINGS, 1, { requireCensus: true });
+		assert.equal(r.cards.filter((c) => c.type === "image_occlusion").length, 1);
+		assert.ok(r.cards[0]!.warnings.some((w) => w.startsWith("1 of 2 labels hidden — missing: “Structure 2”")));
 	});
 });

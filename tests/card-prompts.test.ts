@@ -19,6 +19,8 @@ import {
 	glossaryPrompt,
 	glossarySystemPrompt,
 	kindHint,
+	labelCompletionPrompt,
+	labelCompletionSystem,
 	vocabSystemPrompt,
 } from "../src/agent/create/card-prompts.ts";
 import { repairSuffix } from "../src/agent/create/mcq-prompts.ts";
@@ -92,5 +94,65 @@ describe("fixed3", () => {
 		assert.equal(fixed3(0.5), "0.500");
 		assert.equal(fixed3(1), "1.000");
 		assert.equal(fixed3(0.3125), "0.312");
+	});
+});
+
+describe("the label-count rule for labelled figures (Learnbox's own, not MedAnki's)", () => {
+	const plain = cardSystemPrompt({ density: "brief", language: "en", latin: false, atlas: true });
+	const counted = cardSystemPrompt({ density: "brief", language: "en", latin: false, atlas: true, countLabels: true });
+
+	it("leaves MedAnki's text alone unless asked for", () => {
+		assert.ok(plain.includes("höchstens 16 pro Gruppe"));
+		assert.ok(plain.includes("gilt AUCH für stark beschriftete Abbildungen"));
+		assert.ok(!plain.includes("census"));
+	});
+
+	it("replaces the cap of 16 and the 'brief' exception with count first, hide all, count again", () => {
+		assert.ok(!counted.includes("höchstens 16"));
+		assert.ok(!counted.includes("gilt AUCH für stark beschriftete Abbildungen"));
+		assert.ok(!counted.includes("je wichtigem Legendeneintrag"));
+		assert.ok(counted.includes("Beschriftungen ZUERST ZÄHLEN, dann verdecken, dann NACHZÄHLEN"));
+		assert.ok(counted.includes("dort kommen ALLE Beschriftungen in die Bildverdeckung"));
+		for (const word of ["ZÄHLEN:", "VERDECKEN:", "NACHZÄHLEN:", '"excluded"']) assert.ok(counted.includes(word), word);
+	});
+
+	it("shows the census in the answer's example and leaves no placeholder behind", () => {
+		assert.ok(counted.includes('"census": {"count": 3, "labels": [["L7"], ["L9"], ["L11"]], "excluded": ["L1"]}'));
+		assert.ok(!/\{(density|language|latin|atlas)\}/.test(counted));
+	});
+
+	it("only changes those passages", () => {
+		const other = cardSystemPrompt({ density: "normal", language: "en", latin: false, atlas: true });
+		const otherCounted = cardSystemPrompt({ density: "normal", language: "en", latin: false, atlas: true, countLabels: true });
+		assert.ok(otherCounted.length > other.length - 700 && otherCounted !== other);
+		assert.ok(otherCounted.includes("ca. 3–8 Karten pro inhaltlicher Seite"), "the other densities keep their wording");
+	});
+
+	const group = {
+		rawIndex: 0,
+		header: "Name the marked structure",
+		figure: "F1",
+		occluded: [{ label: "Frontal bone", ids: ["L3"] }],
+		check: { rawIndex: 0, counted: true, claimed: 36, listed: 36, covered: 16, missing: [{ ids: ["L6", "L7"], text: "Lambdoid suture" }], unchecked: [{ id: "L40", text: "Fig. 38.1" }] },
+	};
+	const layout = { widthPt: 600, heightPt: 800, lines: [], figures: [{ id: "F1", kind: "raster", bbox: [0.1, 0.1, 0.9, 0.9] }], legends: [], chars: 0, title: "" } as PageLayout;
+
+	it("asks about the missing labels and the lines nobody accounted for", () => {
+		const p = labelCompletionPrompt({ docName: "Skull.pdf", page: 1, nPages: 19, imageRel: "pages/p001.png", layout, groups: [group] });
+		for (const part of ["Skull.pdf — Seite 1 von 19", "pages/p001.png", "Gruppe 1 – Abbildung F1, Frage „Name the marked structure“", "gezählt: 36, aufgelistet: 36, davon verdeckt: 16", "- Frontal bone [L3]", "NICHT verdeckt:\n- [L6, L7] Lambdoid suture", "KEINER Liste stehen", "- [L40] Fig. 38.1"]) {
+			assert.ok(p.includes(part), part);
+		}
+	});
+
+	it("asks for a complete count when a group has none", () => {
+		const p = labelCompletionPrompt({ docName: "x", page: 2, nPages: 3, imageRel: "p.png", layout, groups: [{ ...group, check: { ...group.check, counted: false, claimed: null, listed: 0, covered: 0, missing: [], unchecked: [] } }] });
+		assert.ok(p.includes("KEINE Zählung"));
+	});
+
+	it("has its own system prompt in the cards' language, and no placeholder left", () => {
+		const sys = labelCompletionSystem("en", true);
+		assert.ok(sys.includes('"census"') && sys.includes("NUR die Verdeckungen"));
+		assert.ok(!/\{(language|latin)\}/.test(sys));
+		assert.notEqual(labelCompletionSystem("de", false), sys);
 	});
 });

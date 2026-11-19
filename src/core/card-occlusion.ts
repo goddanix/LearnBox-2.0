@@ -10,6 +10,7 @@
 import type { CardBase, CardDraft, CardSettings, DroppedCard, LegendClozeCard, OcclusionCard } from "./contracts/create-cards.ts";
 import type { Box, PageLayout, PageLine } from "./contracts/page-layout.ts";
 import { bboxArea, bboxOverlapRatio, clampBbox, clampTier, cleanText, padBbox, resolveRegion, union, validBbox } from "./card-util.ts";
+import { type LabelCheck, MAX_LABELS_PER_FIGURE, labelCheck, parseCensus } from "./label-census.ts";
 import { toLocal } from "./mask-plan.ts";
 
 /** Fields of a card before it gets its id. */
@@ -27,8 +28,6 @@ export const LEGEND_HEADER = {
 export const MAX_GUESSED_BOX_FRACTION = 0.15;
 /** The printed number inside a figure is tiny: a "marker box" larger than this share of the figure is a mistake. */
 export const MAX_MARKER_BOX_FRACTION = 0.04;
-/** At most this many cards per occlusion group. */
-const MAX_PER_GROUP = 24;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -89,7 +88,7 @@ export function expandOcclusion(
 	layout: Pick<PageLayout, "figures">,
 	lines: LineIndex,
 	settings: Pick<CardSettings, "ioMode" | "language">,
-): { cards: OcclusionCard[]; dropped: DroppedCard[] } {
+): { cards: OcclusionCard[]; dropped: DroppedCard[]; check?: LabelCheck } {
 	const dropped: DroppedCard[] = [];
 	let resolved: ResolvedLabel[] = [];
 	for (const o of Array.isArray(raw.occlusions) ? raw.occlusions : []) {
@@ -154,7 +153,8 @@ export function expandOcclusion(
 	else if (mode !== "one" && mode !== "all") mode = "one";
 	const header = cleanText(raw.header) || FALLBACK_HEADER[cardLang(settings)];
 
-	const cards = resolved.slice(0, MAX_PER_GROUP).map(
+	resolved = resolved.slice(0, MAX_LABELS_PER_FIGURE);
+	const cards = resolved.map(
 		(r): OcclusionCard => ({
 			...base,
 			id: "",
@@ -179,7 +179,10 @@ export function expandOcclusion(
 			warnings: r.fromBbox ? ["Mask from an estimated box — please check the picture"] : [],
 		}),
 	);
-	return { cards, dropped };
+	// Count again: the model's list of labels against the masks that really came out (the index is the caller's to set).
+	const census = parseCensus(raw.census, lines);
+	const check = census ? labelCheck(-1, census, resolved.map((r) => ({ ids: r.idsUsed, boxes: r.boxes })), figHint, lines) : undefined;
+	return { cards, dropped, ...(check ? { check } : {}) };
 }
 
 // ─── the atlas mode: one cloze card per figure ───────────────────────────────
@@ -259,8 +262,8 @@ export function expandWholeImage(
 	layout: Pick<PageLayout, "figures" | "lines">,
 	lines: LineIndex,
 	settings: Pick<CardSettings, "ioMode" | "language">,
-): { cards: LegendClozeCard[]; dropped: DroppedCard[] } {
-	const { cards: expanded, dropped } = expandOcclusion(raw, base, layout, lines, settings);
+): { cards: LegendClozeCard[]; dropped: DroppedCard[]; check?: LabelCheck } {
+	const { cards: expanded, dropped, check } = expandOcclusion(raw, base, layout, lines, settings);
 	if (expanded.length === 0) return { cards: [], dropped };
 	// ONLY the figure, not the expanded figure box (which holds the masks): here that would often pull the
 	// uncovered outline / legend column with the answers into the picture.
@@ -315,7 +318,7 @@ export function expandWholeImage(
 		...(Object.keys(labelBoxes).length > 0 ? { labelBoxes } : {}),
 		warnings: anyEstimated ? ["Some terms are anchored on estimated boxes — please check the picture and the numbering"] : [],
 	};
-	return { cards: [card], dropped };
+	return { cards: [card], dropped, ...(check ? { check } : {}) };
 }
 
 /**
