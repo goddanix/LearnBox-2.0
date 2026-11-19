@@ -72,6 +72,9 @@ const nextConfig: NextConfig = {
 			"node_modules/@puppeteer/browsers/lib/browser-data/**/*.js",
 			"node_modules/pdfjs-dist/legacy/**/*",
 			"node_modules/pdfjs-dist/standard_fonts/**/*",
+			// The image decoders' wasm (JPEG 2000 / JBIG2 / qcms): without it a page render leaves every JPEG 2000
+			// picture out, silently — card pages of a Thieme atlas showed labels without their bones (2026-11-19).
+			"node_modules/pdfjs-dist/wasm/**/*",
 			// Wave E (2026-10-10): pdf_render paints via @napi-rs/canvas — its
 			// platform binary (@napi-rs/canvas-<platform>-<arch>) is a dynamic
 			// optional-dep require the tracer cannot see. Builds run per-OS and

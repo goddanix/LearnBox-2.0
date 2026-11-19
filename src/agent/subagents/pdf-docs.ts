@@ -53,6 +53,14 @@ export function standardFontsDir(): string {
 	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "standard_fonts") + "/";
 }
 
+/** The decoders' wasm files (JPEG 2000 = most photographs in a Thieme atlas, JBIG2, qcms colour). Without this
+ *  `wasmUrl` pdfjs cannot start those decoders in node and leaves such an image out of the render — silently
+ *  (verbosity 0): the figure of a card page was missing its bones, only the labels and leader lines were there.
+ *  Trailing slash like standardFontsDir. */
+export function wasmDir(): string {
+	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "wasm") + "/";
+}
+
 export interface OpenPdf {
 	pdfjs: PdfjsModule;
 	doc: PdfDocument;
@@ -68,7 +76,7 @@ export async function openPdf(filePath: string): Promise<OpenPdf> {
 	const data = new Uint8Array(await fs.readFile(filePath));
 	const pool = poolOf();
 	const created = pool.creating.then(async () => {
-		const task = pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), verbosity: 0 });
+		const task = pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), wasmUrl: wasmDir(), verbosity: 0 });
 		const entry: Entry = { task, released: false };
 		pool.entries.add(entry);
 		try {
