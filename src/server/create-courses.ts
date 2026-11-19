@@ -29,13 +29,14 @@ import type {
 	TopicProposal,
 	TopicsFromFile,
 } from "../core/contracts/create-cards.ts";
-import { courseGroup, courseTags, type JobDrafts, qualifyDrafts, splitRef } from "../core/course-cards.ts";
+import { courseGapGroup, courseGroup, courseTags, type JobDrafts, qualifyDrafts, splitRef } from "../core/course-cards.ts";
+import { findGapGroups, resolveSemanticGapGroups, splitGapRef } from "../core/gap-dedupe.ts";
 import { groupReviews } from "../core/study-queue.ts";
 import { courseSubdecks, declaredSubdecks, subdeckNames } from "../core/subdecks.ts";
 import { ASSIGN_BATCH, assignCardText, cleanProposal, mergeTopics, parseAssignments, parseMatches, topicsFromText } from "../core/course-topics.ts";
 import { pageNumbers } from "../core/create.ts";
-import { clearCards, pageIsFree, pagesToClear, semanticStepOver } from "./create-cards-edit.ts";
-import { FAST_MODEL, savePage } from "./create-cards.ts";
+import { clearCards, gapNote, pageIsFree, pagesToClear, removeGapsOf, semanticStepOver } from "./create-cards-edit.ts";
+import { type CardsDeps, defaultCardsDeps, FAST_MODEL, savePage } from "./create-cards.ts";
 import { type CreateDeps, askJson, defaultCreateDeps, errorText, RunBlocked, summarize } from "./create-shared.ts";
 
 /** What the subject features need on top of the shared collaborators. */
@@ -460,6 +461,8 @@ export function reviewCourseDuplicates(courseId: string, threshold: number | und
 	return {
 		groups: findGroups(pages, clampThreshold(threshold)).map((g) => courseGroup(g, origin)),
 		semantic: resolveSemanticGroups(cache.groups, pages.flatMap((p) => p.cards)).map((g) => courseGroup(g, origin)),
+		gapGroups: findGapGroups(pages).map((g) => courseGapGroup(g, origin)),
+		semanticGaps: resolveSemanticGapGroups(cache.gapGroups ?? [], pages).map((g) => courseGapGroup(g, origin)),
 		autoRemoved,
 	};
 }
@@ -469,7 +472,7 @@ export async function courseSemanticStep(courseId: string, opts: { threshold?: n
 	requireCourse(courseId, deps);
 	const { pages, origin } = qualifyDrafts(draftsOf(courseId, deps));
 	const step = await semanticStepOver({ pages, cacheKey: scopeKey(courseId), cwd: deps.create.workDir(scopeKey(courseId)), threshold: opts.threshold, signal: opts.signal }, deps);
-	return { ...step, groups: step.groups.map((g) => courseGroup(g, origin)) };
+	return { ...step, groups: step.groups.map((g) => courseGroup(g, origin)), gapGroups: step.gapGroups.map((g) => courseGapGroup(g, origin)) };
 }
 
 /**
@@ -494,4 +497,43 @@ export function removeCourseDuplicates(courseId: string, groups: readonly { keep
 	}
 	const freed = [...removals].map(([jobId, keepOf]) => ({ jobId, keepOf, pages: pagesToClear(jobId, keepOf.keys(), deps) })); // every page free before any is changed
 	return freed.reduce((n, f) => n + clearCards(f.jobId, f.pages, f.keepOf, deps), 0);
+}
+
+/**
+ * Takes the other gaps of gap groups out of their whole-figure cards, across PDFs; a gap is named by ref ("jobId|cardId#n").
+ * Same rules as one job's (`removeGapDuplicates`): only the gap goes, study cards stay, and a gap some group keeps stays.
+ */
+export async function removeCourseGapDuplicates(
+	courseId: string,
+	groups: readonly { keep: string; remove: readonly string[] }[],
+	deps: CardsDeps = defaultCardsDeps(),
+): Promise<{ removed: number; cardsGone: number }> {
+	requireCourse(courseId, deps);
+	const jobs = jobsOf(courseId, deps);
+	const own = new Set(jobs.map((j) => j.id));
+	const names = new Map(jobs.map((j) => [j.id, j.name]));
+	const kept = new Set(groups.map((g) => g.keep));
+	const plans = new Map<string, Map<string, Map<number, string>>>(); // job → card → gap number → note
+	for (const g of groups) {
+		const keep = splitGapRef(g.keep);
+		const keepCard = keep ? splitRef(keep.cardRef) : null;
+		if (!keep || !keepCard || !own.has(keepCard.jobId)) continue;
+		for (const ref of g.remove) {
+			const at = splitGapRef(ref);
+			const atCard = at ? splitRef(at.cardRef) : null;
+			if (!at || !atCard || !own.has(atCard.jobId) || kept.has(ref)) continue;
+			const where = keepCard.jobId === atCard.jobId ? (keepCard.cardId === atCard.cardId ? "" : keepCard.cardId) : `${names.get(keepCard.jobId) ?? keepCard.jobId} · ${keepCard.cardId}`;
+			const job = plans.get(atCard.jobId) ?? new Map<string, Map<number, string>>();
+			job.set(atCard.cardId, (job.get(atCard.cardId) ?? new Map()).set(at.n, gapNote(keep.n, where)));
+			plans.set(atCard.jobId, job);
+		}
+	}
+	let removed = 0;
+	let cardsGone = 0;
+	for (const [jobId, plan] of plans) {
+		const done = await removeGapsOf(jobId, plan, deps);
+		removed += done.removed;
+		cardsGone += done.cardsGone;
+	}
+	return { removed, cardsGone };
 }

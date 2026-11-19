@@ -4,7 +4,8 @@
  * draft here is named by a `ref` — "jobId|cardId" — and the comparison runs on copies that carry it.
  */
 
-import type { CardDraft, CardPageResult, CourseDraft, CourseDuplicateGroup, CourseGroupCard, CourseTag, DuplicateGroup } from "./contracts/create-cards.ts";
+import type { CardDraft, CardPageResult, CourseDraft, CourseDuplicateGroup, CourseGroupCard, CourseTag, DuplicateGroup, GapGroup } from "./contracts/create-cards.ts";
+import { splitGapRef } from "./gap-dedupe.ts";
 
 /** One PDF of a subject with its pages' drafts. */
 export interface JobDrafts {
@@ -51,6 +52,15 @@ export function courseGroup(group: DuplicateGroup, origin: ReadonlyMap<string, C
 		return found ? [{ ref: copy.id, ...found }] : [];
 	});
 	return { id: group.id, kind: group.kind, reason: group.reason, score: group.score, keep: group.keep, cards, ...(group.semantic ? { semantic: true as const } : {}) };
+}
+
+/** A group of gaps of qualified copies → the group with the real cards and their PDFs (the gap ref stays "jobId|cardId#n"). */
+export function courseGapGroup(group: GapGroup, origin: ReadonlyMap<string, CourseDraft>): GapGroup {
+	const gaps = group.gaps.flatMap((m) => {
+		const found = origin.get(splitGapRef(m.ref)?.cardRef ?? "");
+		return found && found.card.type === "cloze" && found.card.legendCloze ? [{ ...m, card: found.card, jobId: found.jobId, jobName: found.jobName }] : [];
+	});
+	return { ...group, gaps };
 }
 
 /** The topic labels on the drafts that are not thrown away: how many are selected for adoption, and how many there are. Most used first. */

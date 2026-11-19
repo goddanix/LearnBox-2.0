@@ -15,7 +15,7 @@
 
 import type { CardDraft, DuplicateGroup, OcclusionCard } from "./contracts/create-cards.ts";
 import type { Box } from "./contracts/page-layout.ts";
-import { bboxOverlapRatio, CLOZE_RE, clozePlain, jaccard, norm, tokens } from "./card-util.ts";
+import { bboxOverlapRatio, CLOZE_RE, clozePlain, isGapCard, jaccard, norm, tokens } from "./card-util.ts";
 
 /** Only (almost) identical cards are removed automatically. */
 export const AUTO_THRESHOLD = 0.98;
@@ -146,7 +146,7 @@ export function keepRank(c: CardDraft): Rank {
 	return [protectedCard ? 0 : 1, c.tier, c.warnings.length, c.page, c.id];
 }
 
-function compareRanks(a: readonly (number | string)[], b: readonly (number | string)[]): number {
+export function compareRanks(a: readonly (number | string)[], b: readonly (number | string)[]): number {
 	for (let i = 0; i < a.length; i++) {
 		if (a[i]! < b[i]!) return -1;
 		if (a[i]! > b[i]!) return 1;
@@ -202,9 +202,11 @@ function buildEdges(profs: readonly Profile[], threshold: number): Map<string, {
 
 /**
  * Groups of duplicate / similar cards (not deleted ones only). Each group lists the recommended card first.
+ * The whole-figure gap cards are left out unless `gapCards`: their gaps are compared one by one (core/gap-dedupe.ts),
+ * and only a single gap is removed there — only the automatic step throws a practically identical gap card away whole.
  */
-export function findGroups(pages: readonly { cards: readonly CardDraft[] }[], threshold = DEFAULT_THRESHOLD): DuplicateGroup[] {
-	const cards = pages.flatMap((p) => p.cards).filter((c) => !c.deleted);
+export function findGroups(pages: readonly { cards: readonly CardDraft[] }[], threshold = DEFAULT_THRESHOLD, opts: { gapCards?: boolean } = {}): DuplicateGroup[] {
+	const cards = pages.flatMap((p) => p.cards).filter((c) => !c.deleted && (opts.gapCards || !isGapCard(c)));
 	const profs = cards.map(profile);
 	const edges = buildEdges(profs, threshold);
 
@@ -257,7 +259,7 @@ export function findGroups(pages: readonly { cards: readonly CardDraft[] }[], th
  */
 export function autoMark(pages: readonly { cards: readonly CardDraft[] }[], threshold = AUTO_THRESHOLD): number {
 	let n = 0;
-	for (const g of findGroups(pages, threshold)) {
+	for (const g of findGroups(pages, threshold, { gapCards: true })) {
 		for (const c of g.cards.slice(1)) {
 			if (c.manual || c.edited || c.restored || c.adopted) continue;
 			c.deleted = true;
@@ -295,7 +297,7 @@ export interface WeakPair {
  * the same label at a quite different place of a figure, which `findGroups` leaves alone on purpose. Claude judges these.
  */
 export function weakCandidates(pages: readonly { cards: readonly CardDraft[] }[], threshold: number): WeakPair[] {
-	const cards = pages.flatMap((p) => p.cards).filter((c) => !c.deleted);
+	const cards = pages.flatMap((p) => p.cards).filter((c) => !c.deleted && !isGapCard(c));
 	const profs = cards.map(profile);
 	const out: WeakPair[] = [];
 	for (const { i, j, verdict } of buildEdges(profs, WEAK_LOW).values()) {
@@ -323,7 +325,7 @@ export function weakCandidates(pages: readonly { cards: readonly CardDraft[] }[]
  * drop out, and a group left with one card disappears. The recommended card comes first.
  */
 export function resolveSemanticGroups(groups: readonly { cards: readonly string[] }[], cards: readonly CardDraft[]): DuplicateGroup[] {
-	const byId = new Map(cards.filter((c) => !c.deleted).map((c) => [c.id, c]));
+	const byId = new Map(cards.filter((c) => !c.deleted && !isGapCard(c)).map((c) => [c.id, c]));
 	const out: DuplicateGroup[] = [];
 	groups.forEach((g, n) => {
 		const found = [...new Set(g.cards)].flatMap((id) => byId.get(id) ?? []);

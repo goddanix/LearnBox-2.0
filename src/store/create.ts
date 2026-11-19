@@ -141,7 +141,10 @@ export function createCreateStore(root: string): CreateStore {
 			const groups = Array.isArray(record.groups)
 				? record.groups.flatMap((g) => (isRecord(g) && Array.isArray(g.cards) ? [{ cards: g.cards.filter((x): x is string => typeof x === "string") }] : []))
 				: [];
-			return { checked, groups };
+			const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+			const gapGroups = Array.isArray(record.gapGroups) ? record.gapGroups.flatMap((g) => (isRecord(g) && Array.isArray(g.gaps) ? [{ gaps: strings(g.gaps) }] : [])) : [];
+			const gapChecked = strings(record.gapChecked);
+			return { checked, groups, ...(gapChecked.length > 0 ? { gapChecked } : {}), ...(gapGroups.length > 0 ? { gapGroups } : {}) };
 		},
 		writeDedupeCache(id, cache) {
 			writeJson(dedupeFile(id), cache);

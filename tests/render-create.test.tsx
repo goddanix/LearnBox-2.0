@@ -4,13 +4,13 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DraftCard } from "../components/create/draft-card.tsx";
+import { DraftCard, RemovedGaps } from "../components/create/draft-card.tsx";
 import { AddCardForm, CardEditor } from "../components/create/card-editor.tsx";
 import { SubdeckTools } from "../components/course/subdeck-tools.tsx";
 import { AudioPanel, type AudioPanelProps, CourseAudio } from "../components/create/course-audio.tsx";
 import { CourseNotes } from "../components/create/course-notes.tsx";
 import { NotePreview, noteBlocks } from "../components/create/note-preview.tsx";
-import { DuplicatesPanel } from "../components/create/duplicates-panel.tsx";
+import { DuplicatesPanel, GapGroupList, type ViewGapGroup } from "../components/create/duplicates-panel.tsx";
 import { LegacyImport } from "../components/create/legacy-import.tsx";
 import { PagePicture } from "../components/create/page-picture.tsx";
 import { NewCardsForm } from "../components/create/new-cards-form.tsx";
@@ -458,5 +458,58 @@ describe("LegacyImport", () => {
 		assert.match(html, /data-testid="legacy-check"/);
 		assert.doesNotMatch(html, /legacy-import-button/);
 		assert.doesNotMatch(html, /legacy-jobs/);
+	});
+});
+
+describe("duplicate gaps of whole-figure cards", () => {
+	const gapCard: LegendClozeCard = { ...base, id: "p003-c01", type: "cloze", text: "{{c2::Maxilla}}", legendCloze: true, markerBoxes: {}, markerNums: {}, image: { bbox: [0, 0, 1, 1], where: "front", file: "img_a.png" } };
+	const group: ViewGapGroup = {
+		id: "gap1",
+		semantic: false,
+		reason: "identical",
+		keep: "p001-c01#1",
+		gaps: [
+			{ ref: "p001-c01#1", jobId: "crt_x", where: "Page 1 · card 01", term: "Orbital plate", number: "12", card: gapCard },
+			{ ref: "p003-c01#4", jobId: "crt_x", where: "Page 3 · card 01", term: "orbital plate", number: "", card: gapCard },
+		],
+	};
+	const list = (groups: ViewGapGroup[]) => renderToStaticMarkup(<GapGroupList groups={groups} keeperOf={(g) => g.keep} onKeep={noop} busy={false} onRemove={noop} />);
+
+	it("lists each gap with where it stands, the marked one to keep, and says only the gap goes", () => {
+		const html = list([group]);
+		assert.match(html, /Gaps that name the same structure/);
+		assert.match(html, /Only the single gap is removed/);
+		assert.equal((html.match(/data-testid="gap-member"/g) ?? []).length, 2);
+		assert.match(html, /Page 1 · card 01/);
+		assert.match(html, /Orbital plate/);
+		assert.match(html, /Remove the other gaps/);
+		assert.equal((html.match(/checked=""/g) ?? []).length, 1, "the suggestion is marked");
+		assert.match(html, /\/api\/create\/jobs\/crt_x\/media\/img_a\.png/);
+		assert.doesNotMatch(html, /gap-keep-all/, "one group needs no 'all' button");
+		assert.match(list([group, { ...group, id: "gap2" }]), /Keep the marked gap of every group \(2\)/);
+	});
+
+	it("names Claude's groups and shows nothing without groups", () => {
+		assert.match(list([{ ...group, semantic: true }]), /Same structure \(checked by Claude\)/);
+		assert.equal(list([]), "");
+	});
+
+	it("shows what was removed from a card, each with 'Bring back'", () => {
+		const card: LegendClozeCard = { ...gapCard, removedGaps: [{ n: 1, line: "{{c1::Orbital plate}}", note: "Duplicate of p001-c01 gap 1" }, { n: 3, line: "{{c3::Femur}}", note: "Duplicate of gap 2" }] };
+		const html = renderToStaticMarkup(<RemovedGaps c={card} busy={false} onBringBack={noop} />);
+		assert.match(html, /2 gaps removed as duplicates/);
+		assert.match(html, /Orbital plate/);
+		assert.match(html, /Duplicate of p001-c01 gap 1/);
+		assert.equal((html.match(/data-testid="gap-bring-back"/g) ?? []).length, 2);
+		assert.match(html, /Bring all back/);
+		const one = renderToStaticMarkup(<RemovedGaps c={{ ...card, removedGaps: [card.removedGaps![0]!] }} busy={false} onBringBack={noop} />);
+		assert.match(one, /1 gap removed as duplicate</);
+		assert.doesNotMatch(one, /Bring all back/);
+	});
+
+	it("shows nothing for a card without removed gaps or an ordinary card", () => {
+		assert.equal(renderToStaticMarkup(<RemovedGaps c={gapCard} busy={false} onBringBack={noop} />), "");
+		const plain: FrontBackCard = { ...base, id: "p003-c02", type: "basic", front: "q", back: "a" };
+		assert.equal(renderToStaticMarkup(<RemovedGaps c={plain} busy={false} onBringBack={noop} />), "");
 	});
 });

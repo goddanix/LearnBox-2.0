@@ -12,6 +12,7 @@ import * as path from "node:path";
 import { COVER_WARNING, MASK_VERSION, MAX_COVER_RATIO, maskInputs } from "../../core/card-media.ts";
 import { labelPlacements } from "../../core/card-occlusion.ts";
 import { padBbox } from "../../core/card-util.ts";
+import { liveLabelBoxes } from "../../core/gap-dedupe.ts";
 import type { CardDraft, CardPageResult, LegendClozeCard } from "../../core/contracts/create-cards.ts";
 import type { Box, Raster } from "../../core/contracts/page-layout.ts";
 import { dhash } from "../../core/image-hash.ts";
@@ -240,9 +241,11 @@ export async function realizeImage(card: CardDraft, io: PageMediaIo): Promise<vo
 	if (card.type === "cloze") {
 		// Labels printed in the picture: the shared picture is drawn with them covered, and each gap's marker follows its label
 		// (made anew at every rendering, so a picture the learner re-cuts keeps them on the right place).
+		// Only the labels whose gap is still in the text: a gap the duplicate check (or the learner) took out is not covered any more.
 		if (card.labelBoxes) {
-			const placed = labelPlacements(card.labelBoxes, card.image.bbox);
-			for (const key of Object.keys(card.labelBoxes)) {
+			const live = liveLabelBoxes(card);
+			const placed = labelPlacements(live, card.image.bbox);
+			for (const key of Object.keys(live)) {
 				delete card.markerBoxes[key];
 				delete card.markerNums[key];
 			}

@@ -336,9 +336,11 @@ describe("duplicates", () => {
 		const gap = (id: string, text: string) => ({ ...baseInit(), id, type: "cloze" as const, text, legendCloze: true as const, markerBoxes: {}, markerNums: {} }) as CardDraft;
 		const a = gap("p001-c01", "The {{c1::aorta}} leaves the left ventricle");
 		const b = gap("p001-c02", "The aorta leaves the {{c1::left ventricle}}");
-		assert.equal(findGroups([{ cards: [a, b] }], 0.5).length, 0);
+		const asCards = { gapCards: true }; // whole-figure gap cards are compared gap by gap in the review (gap-dedupe.test.ts)
+		assert.equal(findGroups([{ cards: [a, b] }], 0.5, asCards).length, 0);
 		const same = gap("p001-c03", "The {{c1::aorta}} leaves the left ventricle");
-		assert.equal(findGroups([{ cards: [a, same] }], 0.5).length, 1);
+		assert.equal(findGroups([{ cards: [a, same] }], 0.5, asCards).length, 1);
+		assert.equal(findGroups([{ cards: [a, same] }], 0.5).length, 0, "the review leaves them to the gap check");
 	});
 
 	it("treats two masks on the same page as one only when label and position agree", () => {

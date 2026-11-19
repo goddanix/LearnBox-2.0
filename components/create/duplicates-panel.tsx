@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { studyApi as api, postJson } from "@/components/study/api";
-import { CardBody } from "@/components/create/draft-card";
-import type { CardDraft, CourseDuplicateGroup, CourseDuplicateReview, CourseSemanticStep, DuplicateGroup, DuplicateReview, SemanticStep } from "@/src/core";
+import { CardBody, Picture } from "@/components/create/draft-card";
+import type { CardDraft, CourseDuplicateGroup, CourseDuplicateReview, CourseSemanticStep, DuplicateGroup, DuplicateReview, GapGroup, SemanticStep } from "@/src/core";
 
 const STRICTNESS = [
 	{ value: 0.9, label: "Strict — nearly the same wording" },
@@ -15,7 +15,7 @@ const STRICTNESS = [
 /** Where the duplicates are looked for: the drafts of one PDF's job, or of all PDFs of a course. */
 export type DuplicatesScope = { jobId: string } | { courseId: string };
 
-type Review = (DuplicateReview & { semantic: DuplicateGroup[] }) | CourseDuplicateReview;
+type Review = (DuplicateReview & { semantic: DuplicateGroup[]; semanticGaps: GapGroup[] }) | CourseDuplicateReview;
 
 /** A group as the panel shows it, whichever scope it comes from: cards are named by `ref` (a draft id, or "jobId|cardId" across PDFs). */
 interface ViewGroup {
@@ -24,6 +24,15 @@ interface ViewGroup {
 	reason: string;
 	keep: string;
 	cards: { ref: string; jobId: string; where: string; card: CardDraft }[];
+}
+
+/** A group of gaps as the panel shows it: gaps are named by `ref` ("cardId#n", or "jobId|cardId#n" across PDFs). */
+export interface ViewGapGroup {
+	id: string;
+	semantic: boolean;
+	reason: string;
+	keep: string;
+	gaps: { ref: string; jobId: string; where: string; term: string; number: string; card: CardDraft }[];
 }
 
 const jobMedia = (jobId: string) => (file: string) => `/api/create/jobs/${jobId}/media/${encodeURIComponent(file)}`;
@@ -35,6 +44,73 @@ function viewGroup(g: DuplicateGroup | CourseDuplicateGroup, jobId: string | nul
 			: { ref: c.id, jobId: jobId ?? "", where: `Page ${c.page}`, card: c },
 	);
 	return { id: g.id, semantic: g.semantic === true, reason: g.reason, keep: g.keep, cards };
+}
+
+function viewGapGroup(g: GapGroup, jobId: string | null): ViewGapGroup {
+	const gaps = g.gaps.map((m) => ({
+		ref: m.ref,
+		jobId: m.jobId ?? jobId ?? "",
+		where: `${m.jobName ? `${m.jobName} · ` : ""}page ${m.card.page} · card ${m.card.id.split("-c")[1] ?? m.card.id}`,
+		term: m.answer,
+		number: m.number,
+		card: m.card,
+	}));
+	return { id: g.id, semantic: g.semantic === true, reason: g.reason, keep: g.keep, gaps };
+}
+
+/** The groups of gaps that name the same structure (job or course scope): only the single gap is removed, never the card. */
+export function GapGroupList({
+	groups,
+	keeperOf,
+	onKeep,
+	busy,
+	onRemove,
+}: {
+	groups: ViewGapGroup[];
+	keeperOf: (g: ViewGapGroup) => string;
+	onKeep: (groupId: string, ref: string) => void;
+	busy: boolean;
+	onRemove: (chosen: ViewGapGroup[]) => void;
+}) {
+	if (groups.length === 0) return null;
+	return (
+		<div className="flex flex-col gap-2" data-testid="gap-groups">
+			<h4 className="text-sm font-medium">Gaps that name the same structure</h4>
+			<p className="text-xs text-muted-foreground">Only the single gap is removed — the rest of its card stays. A card left without a gap is thrown away; every removed gap can be brought back on its page.</p>
+			{groups.length > 1 && (
+				<Button size="sm" className="self-start" disabled={busy} onClick={() => onRemove(groups)} data-testid="gap-keep-all">
+					Keep the marked gap of every group ({groups.length})
+				</Button>
+			)}
+			<ul className="flex flex-col gap-3">
+				{groups.map((g) => (
+					<li key={g.id} className="rounded-md border p-2" data-testid="gap-group">
+						<div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
+							<span>{g.semantic ? "Same structure (checked by Claude)" : "Same term"}</span>
+							<Button size="xs" variant="outline" className="ml-auto" disabled={busy} onClick={() => onRemove([g])} data-testid="gap-remove-others">
+								Remove the other gaps
+							</Button>
+						</div>
+						<ul className="flex flex-col gap-2">
+							{g.gaps.map((m) => (
+								<li key={m.ref} className="flex items-start gap-2 rounded border p-2 text-sm" data-testid="gap-member">
+									<input type="radio" className="mt-1" name={`keep-${g.id}`} checked={keeperOf(g) === m.ref} onChange={() => onKeep(g.id, m.ref)} aria-label="Keep this gap" />
+									<div className="min-w-0 flex-1">
+										<p className="mb-0.5 text-xs text-muted-foreground">{m.where}</p>
+										<p>
+											{m.number && <span className="mr-1 text-muted-foreground">{m.number}</span>}
+											<span className="rounded bg-sky-400/15 px-1 text-sky-300">{m.term}</span>
+										</p>
+									</div>
+									{m.card.image?.file && <Picture src={jobMedia(m.jobId)(m.card.image.file)} alt="Figure" className="max-h-16 shrink-0" />}
+								</li>
+							))}
+						</ul>
+					</li>
+				))}
+			</ul>
+		</div>
+	);
 }
 
 /**
@@ -67,6 +143,24 @@ export function DuplicatesPanel({ scope, onChanged }: { scope: DuplicatesScope; 
 
 	const groups: ViewGroup[] = review ? [...review.groups, ...review.semantic].map((g) => viewGroup(g, jobId)) : [];
 	const keeperOf = (g: ViewGroup) => (g.cards.some((c) => c.ref === keep[g.id]) ? keep[g.id]! : g.keep);
+	const gapGroups: ViewGapGroup[] = review ? [...(review.gapGroups ?? []), ...("semanticGaps" in review ? (review.semanticGaps ?? []) : [])].map((g) => viewGapGroup(g, jobId)) : [];
+	const gapKeeperOf = (g: ViewGapGroup) => (g.gaps.some((m) => m.ref === keep[g.id]) ? keep[g.id]! : g.keep);
+
+	/** Takes only the single gaps out of their cards (the rest of a card stays). */
+	async function removeGaps(chosen: ViewGapGroup[]) {
+		setBusy(true);
+		setError(null);
+		try {
+			const body = { groups: chosen.map((g) => ({ keep: gapKeeperOf(g), remove: g.gaps.map((m) => m.ref).filter((ref) => ref !== gapKeeperOf(g)) })) };
+			await api(`${base}/duplicates/gaps`, postJson(body));
+			await load();
+			onChanged();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(false);
+		}
+	}
 
 	async function remove(chosen: ViewGroup[]) {
 		setBusy(true);
@@ -90,7 +184,7 @@ export function DuplicatesPanel({ scope, onChanged }: { scope: DuplicatesScope; 
 		try {
 			for (;;) {
 				const step = await api<SemanticStep | CourseSemanticStep>(`${base}/duplicates/check`, postJson({ threshold }));
-				setProgress(step.done ? null : `Claude checked ${step.checkedNow} cards, ${step.remaining} pairs left…`);
+				setProgress(step.done ? null : `Claude checked ${step.checkedNow} cards or gaps, ${step.remaining} pairs left…`);
 				if (step.error) {
 					setError(`Claude's check stopped: ${step.error}`);
 					break;
@@ -137,7 +231,7 @@ export function DuplicatesPanel({ scope, onChanged }: { scope: DuplicatesScope; 
 					{error}
 				</p>
 			)}
-			{review && groups.length === 0 && <p className="text-sm text-muted-foreground">No duplicates found{threshold < 0.8 ? "" : " — try “Loose”, or check with Claude"}.</p>}
+			{review && groups.length === 0 && gapGroups.length === 0 && <p className="text-sm text-muted-foreground">No duplicates found{threshold < 0.8 ? "" : " — try “Loose”, or check with Claude"}.</p>}
 			{groups.length > 1 && (
 				<Button size="sm" className="self-start" disabled={busy} onClick={() => void remove(groups)}>
 					Keep the marked card of every group ({groups.length})
@@ -166,6 +260,7 @@ export function DuplicatesPanel({ scope, onChanged }: { scope: DuplicatesScope; 
 					</li>
 				))}
 			</ul>
+			<GapGroupList groups={gapGroups} keeperOf={gapKeeperOf} onKeep={(groupId, ref) => setKeep((prev) => ({ ...prev, [groupId]: ref }))} busy={busy} onRemove={(chosen) => void removeGaps(chosen)} />
 		</section>
 	);
 }

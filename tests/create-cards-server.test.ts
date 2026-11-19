@@ -11,11 +11,12 @@ import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { ClaudeAskError, type AskClaude, type AskClaudeRequest } from "../src/agent/claude-ask.ts";
 import type { PdfSession } from "../src/agent/create/card-media.ts";
-import { CRITIC_SYSTEM, DEDUPE_SYSTEM } from "../src/agent/create/card-prompts.ts";
+import { CRITIC_SYSTEM, DEDUPE_SYSTEM, GAP_DEDUPE_SYSTEM } from "../src/agent/create/card-prompts.ts";
 import { studyCardId } from "../src/core/card-adopt.ts";
 import { MASK_VERSION } from "../src/core/card-media.ts";
 import { CreateInputError, type LectureSource } from "../src/core/contracts.ts";
-import type { FrontBackCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
+import type { FrontBackCard, LegendClozeCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
+import { GAPS_GONE_NOTE } from "../src/core/gap-dedupe.ts";
 import type { Box, PageLayout, PageLine } from "../src/core/contracts/page-layout.ts";
 import type { LibraryStore } from "../src/core/ports.ts";
 import { StudyInputError } from "../src/core/study-engine.ts";
@@ -37,13 +38,18 @@ import {
 	editMask,
 	pageImageFile,
 	patchCard,
+	patchCardLive,
 	removeDuplicates,
+	removeGapDuplicates,
+	restoreCardGaps,
 	reviewDuplicates,
 	semanticDedupeStep,
+	semanticGapGroups,
 	semanticGroups,
 	setFocus,
 	setInclude,
 } from "../src/server/create-cards-edit.ts";
+import { courseSemanticStep, removeCourseGapDuplicates, reviewCourseDuplicates } from "../src/server/create-courses.ts";
 import { createMcqJob, getCreateJob, startCreateJob, stopCreateJob } from "../src/server/create.ts";
 import { createCreateStore } from "../src/store/create.ts";
 import { createStudyStore } from "../src/store/study.ts";
@@ -1362,5 +1368,241 @@ describe("only gap images", () => {
 		assert.ok(asked.every((r) => !r.system.includes("# Nur Lückenbilder")));
 		assert.ok(pageResult(2).cards.length > 0);
 		assert.equal(pageResult(2).skip, false);
+	});
+});
+
+describe("duplicate gaps of whole-figure cards", () => {
+	const labelBox = (i: number): Box => [0.2, 0.5 + i * 0.06, 0.3, 0.52 + i * 0.06];
+
+	/** A job whose pages each have one figure with these printed labels (`unused` ones are in the picture but get no gap). */
+	type Reply = { text: string; costUsd: number; durationMs: number };
+	async function gapJob(spec: Record<number, string[]>, unused: Record<number, string[]> = {}, dedupe?: (req: AskClaudeRequest) => Reply, courseId?: string) {
+		const idsOf = (n: number) => [...(spec[n] ?? []), ...(unused[n] ?? [])].map((_, i) => `L${10 + i}`);
+		const layout = (n: number): PageLayout => {
+			const base = layoutFor(n);
+			const texts = [...(spec[n] ?? []), ...(unused[n] ?? [])];
+			return { ...base, lines: [...base.lines, ...texts.map((t, i) => line(idsOf(n)[i]!, t, labelBox(i), { inFigure: true }))] };
+		};
+		const answer = (n: number) =>
+			JSON.stringify({
+				page_type: "abbildung",
+				topic: "Skull",
+				cards: [
+					{
+						type: "image_occlusion",
+						header: "Name the structure",
+						figure: { ref: "F1" },
+						census: { count: spec[n]!.length, labels: spec[n]!.map((_, i) => [idsOf(n)[i]]), excluded: idsOf(n).slice(spec[n]!.length) },
+						occlusions: spec[n]!.map((t, i) => ({ label: t, ids: [idsOf(n)[i]], priority: 1 })),
+					},
+				],
+			});
+		const made = setup(
+			{
+				layouts: async (_file, pageList) => new Map(pageList.map((n) => [n, layout(n)])),
+				ask: async (req) => {
+					if (req.system === GAP_DEDUPE_SYSTEM || req.system === DEDUPE_SYSTEM) return dedupe ? dedupe(req) : { text: JSON.stringify({ groups: [] }), costUsd: 0, durationMs: 1 };
+					if (isGlossary(req)) return { text: JSON.stringify({ terms: [] }), costUsd: 0, durationMs: 1 };
+					if (isCritic(req)) return { text: JSON.stringify({ cards: [] }), costUsd: 0, durationMs: 1 };
+					return { text: answer(pageOf(req)), costUsd: 0, durationMs: 1 };
+				},
+			},
+			Object.keys(spec).length,
+		);
+		const make = async () => {
+			const summary = await createCardsJob({ lectureId: "lec1", ...(courseId ? { courseId } : {}), settings: { gapImagesOnly: true }, autostart: false }, made.deps);
+			await startCardsJob(summary.id, {}, made.deps).settled;
+			return summary.id;
+		};
+		const id = await make();
+		const card = (n: number, of = id) => made.create.readCardPage(of, n)!.cards[0] as LegendClozeCard;
+		return { ...made, id, card, another: make };
+	}
+
+	const SKULL = { 1: ["Aorta", "Vena cava"], 2: ["Aorta", "Pulmonary vein"], 3: ["Valve", "valve"] };
+
+	it("lists the same term across cards and within one card, apart from the card groups", async () => {
+		const { deps, id, card } = await gapJob(SKULL);
+		assert.equal(card(1).text, "{{c1::Aorta}}\n{{c2::Vena cava}}");
+		assert.ok(Object.keys(card(1).labelBoxes ?? {}).length === 2, "the labels stand in the picture");
+		const review = reviewDuplicates(id, 0.8, deps);
+		assert.deepEqual(review.groups, []);
+		assert.deepEqual(review.gapGroups.map((g) => g.gaps.map((m) => m.ref)), [["p001-c01#1", "p002-c01#1"], ["p003-c01#1", "p003-c01#2"]]);
+		assert.equal(review.gapGroups[0]!.keep, "p001-c01#1");
+	});
+
+	it("takes only the gap out, keeps the other gaps and their numbers, and draws the picture again", async () => {
+		const { deps, id, card } = await gapJob(SKULL);
+		const oldFile = card(2).image!.file;
+		const untouched = card(1).image!.file;
+		assert.ok(fileOnDisk(deps, id, oldFile));
+		const out = await removeGapDuplicates(id, [{ keep: "p001-c01#1", remove: ["p002-c01#1", "p001-c01#1"] }], deps);
+		assert.deepEqual(out, { removed: 1, cardsGone: 0 });
+		const after = card(2);
+		assert.equal(after.text, "{{c2::Pulmonary vein}}", "c2 stays c2");
+		assert.deepEqual(after.removedGaps, [{ n: 1, line: "{{c1::Aorta}}", note: "Duplicate of p001-c01 gap 1" }]);
+		assert.equal(after.deleted, false);
+		assert.notEqual(after.image!.file, oldFile, "the picture follows: the label of the removed gap is not covered any more");
+		assert.ok(fileOnDisk(deps, id, after.image!.file));
+		assert.equal(fileOnDisk(deps, id, oldFile), false, "the old picture is gone");
+		assert.equal(card(1).text, "{{c1::Aorta}}\n{{c2::Vena cava}}");
+		assert.equal(card(1).image!.file, untouched, "the keeper's card is not touched");
+		assert.equal(reviewDuplicates(id, 0.8, deps).gapGroups.length, 1, "the group is gone");
+	});
+
+	it("takes the second of two equal gaps of ONE card out", async () => {
+		const { deps, id, card } = await gapJob(SKULL);
+		await removeGapDuplicates(id, [{ keep: "p003-c01#1", remove: ["p003-c01#2"] }], deps);
+		assert.equal(card(3).text, "{{c1::Valve}}");
+		assert.equal(card(3).removedGaps![0]!.note, "Duplicate of gap 1");
+	});
+
+	it("throws a card away when all its gaps go, and brings the card and its gaps back from the page", async () => {
+		const { deps, id, card } = await gapJob(SKULL);
+		const oldFile = card(3).image!.file;
+		const out = await removeGapDuplicates(id, [{ keep: "p001-c01#1", remove: ["p003-c01#1", "p003-c01#2"] }], deps);
+		assert.deepEqual(out, { removed: 2, cardsGone: 1 });
+		assert.deepEqual([card(3).deleted, card(3).note, card(3).image!.file], [true, GAPS_GONE_NOTE, oldFile], "a card thrown away keeps its picture");
+		const back = (await patchCardLive(id, "p003-c01", { deleted: false }, deps)) as LegendClozeCard;
+		assert.deepEqual([back.deleted, back.text, back.removedGaps], [false, "{{c1::Valve}}\n{{c2::valve}}", undefined]);
+		assert.equal(back.image!.file, oldFile, "the same labels are covered again, so the same picture comes out");
+	});
+
+	it("brings single gaps back with 'Bring back', and the picture covers them again", async () => {
+		const { deps, id, card } = await gapJob(SKULL);
+		const oldFile = card(2).image!.file;
+		await removeGapDuplicates(id, [{ keep: "p001-c01#1", remove: ["p002-c01#1"] }], deps);
+		await assert.rejects(restoreCardGaps(id, "p001-c01", undefined, deps), (e) => e instanceof CreateInputError && e.status === 409);
+		const back = (await restoreCardGaps(id, "p002-c01", [1], deps)) as LegendClozeCard;
+		assert.equal(back.text, "{{c1::Aorta}}\n{{c2::Pulmonary vein}}");
+		assert.equal(back.removedGaps, undefined);
+		assert.equal(back.image!.file, oldFile);
+		assert.equal(card(2).text, back.text, "saved");
+		const plain = (await patchCardLive(id, "p001-c01", { tier: 1 }, deps)) as LegendClozeCard;
+		assert.equal(plain.tier, 1);
+		assert.equal(plain.image!.file, card(1).image!.file);
+	});
+
+	it("draws the picture again when the learner saves the gap text", async () => {
+		const { deps, id, card } = await gapJob(SKULL, { 2: ["Left atrium"] });
+		const first = card(2).image!.file;
+		// a changed wording alone moves nothing in the picture
+		const reworded = (await patchCardLive(id, "p002-c01", { text: "{{c1::Aorta}}\n{{c2::Pulmonary vein (vena pulmonalis)}}" }, deps)) as LegendClozeCard;
+		assert.equal(reworded.image!.file, first);
+		assert.equal(reworded.edited, true);
+		// a gap line deleted by hand: its label is not covered any more
+		const fewer = (await patchCardLive(id, "p002-c01", { text: "{{c1::Aorta}}" }, deps)) as LegendClozeCard;
+		assert.notEqual(fewer.image!.file, first);
+		assert.equal(fileOnDisk(deps, id, first), false);
+		// a gap typed in for a label the page prints inside the picture: covered
+		const more = (await patchCardLive(id, "p002-c01", { text: "{{c1::Aorta}}\n{{c3::Left atrium}}" }, deps)) as LegendClozeCard;
+		assert.ok(more.labelBoxes!["3"], "found on the page");
+		assert.deepEqual(more.warnings.filter((w) => w.startsWith("No place")), []);
+		assert.notEqual(more.image!.file, fewer.image!.file);
+		// a term the page does not print: the gap stays, the card says so
+		const none = (await patchCardLive(id, "p002-c01", { text: "{{c1::Aorta}}\n{{c3::Left atrium}}\n{{c4::Something else}}" }, deps)) as LegendClozeCard;
+		assert.ok(none.warnings.some((w) => /No place in the picture for gap 4/.test(w)));
+		assert.equal(none.labelBoxes!["4"], undefined);
+		assert.equal(card(2).text.includes("{{c4::Something else}}"), true);
+		await assert.rejects(patchCardLive(id, "p002-c01", { text: "no gap" }, deps), (e) => e instanceof CreateInputError && e.status === 400);
+	});
+
+	it("leaves study cards alone, and changes nothing while one of the pages is busy", async () => {
+		const { deps, id, card, create } = await gapJob(SKULL);
+		adoptCards(id, { courseId: "cardio", cardIds: ["p001-c01"] }, deps);
+		assert.deepEqual(await removeGapDuplicates(id, [{ keep: "p002-c01#1", remove: ["p001-c01#2"] }], deps), { removed: 0, cardsGone: 0 });
+		assert.equal(card(1).text, "{{c1::Aorta}}\n{{c2::Vena cava}}");
+		create.update(id, (j) => {
+			if (j.kind === "cards") j.pages["3"]!.status = "running";
+		});
+		await assert.rejects(removeGapDuplicates(id, [{ keep: "p001-c01#1", remove: ["p002-c01#1", "p003-c01#2"] }], deps), (e) => e instanceof CreateInputError && e.status === 409);
+		assert.equal(card(2).text, "{{c1::Aorta}}\n{{c2::Pulmonary vein}}", "the free page was not changed either");
+	});
+
+	it("compares the gaps across the PDFs of a subject and takes a gap out of the right PDF", async () => {
+		const { deps, id, another, card } = await gapJob(SKULL, {}, undefined, "cardio");
+		const second = await another();
+		const review = reviewCourseDuplicates("cardio", 0.8, deps);
+		assert.deepEqual(review.groups, []);
+		const aorta = review.gapGroups.find((g) => g.gaps.some((m) => m.answer === "Aorta"))!;
+		assert.equal(aorta.gaps.length, 4, "two on each PDF");
+		assert.deepEqual([...new Set(aorta.gaps.map((m) => m.jobId))].sort(), [id, second].sort());
+		assert.ok(aorta.gaps.every((m) => m.jobName && m.ref.startsWith(`${m.jobId}|`) && /^p00[12]-c01$/.test(m.card.id)), "the real cards, not the copies the comparison ran on");
+
+		const out = await removeCourseGapDuplicates("cardio", [{ keep: `${id}|p001-c01#1`, remove: [`${second}|p001-c01#1`, `${id}|p001-c01#1`, "nonsense", `${second}|p003-c09#1`, "stranger|p001-c01#2"] }], deps);
+		assert.deepEqual(out, { removed: 1, cardsGone: 0 });
+		assert.equal(card(1, second).text, "{{c2::Vena cava}}");
+		assert.match(card(1, second).removedGaps![0]!.note, /^Duplicate of .* · p001-c01 gap 1$/);
+		assert.equal(card(1, id).text, "{{c1::Aorta}}\n{{c2::Vena cava}}");
+		assert.equal(reviewCourseDuplicates("cardio", 0.8, deps).gapGroups.find((g) => g.gaps.some((m) => m.answer === "Aorta"))!.gaps.length, 3);
+	});
+
+	it("Claude's check of the gaps works across the PDFs of a subject", async () => {
+		const names = { 1: ["Orbital plate", "Maxilla"], 2: ["Orbital plate (lamina papyracea)"] };
+		const { deps, id, another } = await gapJob(names, {}, (req) => ({ text: JSON.stringify({ groups: [...req.prompt.matchAll(/^- (\S+) <-> (\S+)$/gm)].map((m) => [m[1]!, m[2]!]).slice(0, 1) }), costUsd: 0, durationMs: 1 }), "cardio");
+		const second = await another();
+		const step = await courseSemanticStep("cardio", {}, deps);
+		assert.equal(step.error, null);
+		assert.ok(step.gapGroups.length >= 1);
+		const group = step.gapGroups[0]!;
+		assert.equal(group.semantic, true);
+		assert.ok(group.gaps.every((m) => [id, second].includes(m.jobId!) && m.ref.startsWith(`${m.jobId}|`)));
+		assert.equal(reviewCourseDuplicates("cardio", 0.8, deps).semanticGaps.length, step.gapGroups.length);
+		assert.ok(deps.create.readDedupeCache("course_cardio").gapChecked!.length >= 2);
+	});
+
+	describe("Claude's check of the gaps", () => {
+		const NAMES = { 1: ["Orbital plate", "Maxilla"], 2: ["Orbital plate (lamina papyracea)", "Upper jaw (maxilla)"], 3: ["Femur"] };
+		const groupsOfPairs = (req: AskClaudeRequest): Reply => ({ text: JSON.stringify({ groups: [...req.prompt.matchAll(/^- (\S+) <-> (\S+)$/gm)].map((m) => [m[1]!, m[2]!]) }), costUsd: 0, durationMs: 1 });
+
+		it("asks about the gaps once, with the other gaps of the card as context, and offers its groups", async () => {
+			const asks: AskClaudeRequest[] = [];
+			const { deps, id } = await gapJob(NAMES, {}, (req) => {
+				asks.push(req);
+				return groupsOfPairs(req);
+			});
+			const step = await semanticDedupeStep(id, {}, deps);
+			assert.equal(step.error, null);
+			assert.equal(asks.length, 1);
+			assert.equal(asks[0]!.system, GAP_DEDUPE_SYSTEM);
+			assert.equal(asks[0]!.model, "haiku");
+			assert.match(asks[0]!.prompt, /"same_card"/);
+			assert.match(asks[0]!.prompt, /Upper jaw \(maxilla\)/);
+			assert.equal(step.checkedNow, 4);
+			assert.equal(step.done, true);
+			assert.deepEqual(step.groups, [], "no ordinary cards to compare");
+			assert.deepEqual(step.gapGroups.map((g) => [g.semantic, g.gaps.map((m) => m.ref)]), [[true, ["p001-c01#1", "p002-c01#1"]], [true, ["p001-c01#2", "p002-c01#2"]]]);
+			assert.deepEqual(semanticGapGroups(id, deps).map((g) => g.keep), step.gapGroups.map((g) => g.keep));
+			assert.equal(deps.create.readDedupeCache(id).gapChecked!.length, 4, "kept for the next time");
+
+			// every gap is asked about once, never again
+			const again = await semanticDedupeStep(id, {}, deps);
+			assert.deepEqual([again.checkedNow, again.done, asks.length], [0, true, 1]);
+
+			// removing the other gap of a group: it drops out of Claude's groups
+			await removeGapDuplicates(id, [{ keep: "p001-c01#1", remove: ["p002-c01#1"] }], deps);
+			assert.deepEqual(semanticGapGroups(id, deps).map((g) => g.gaps.map((m) => m.ref)), [["p001-c01#2", "p002-c01#2"]]);
+		});
+
+		it("reports a failed call and keeps the progress", async () => {
+			const { deps, id } = await gapJob(NAMES, {}, () => {
+				throw new ClaudeAskError("network down", "other");
+			});
+			const step = await semanticDedupeStep(id, {}, deps);
+			assert.match(step.error ?? "", /network down/);
+			assert.equal(step.done, false);
+			assert.equal(step.remaining, 2);
+			assert.deepEqual(deps.create.readDedupeCache(id), { checked: [], groups: [] });
+		});
+
+		it("has nothing to ask when no two terms look alike", async () => {
+			const asks: AskClaudeRequest[] = [];
+			const { deps, id } = await gapJob(SKULL, {}, (req) => {
+				asks.push(req);
+				return groupsOfPairs(req);
+			});
+			const step = await semanticDedupeStep(id, {}, deps);
+			assert.deepEqual([step.checkedNow, step.remaining, step.done, asks.length], [0, 0, true, 0]);
+		});
 	});
 });

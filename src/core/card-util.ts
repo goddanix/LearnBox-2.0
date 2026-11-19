@@ -5,7 +5,7 @@
  */
 
 import type { Box, PageLayout } from "./contracts/page-layout.ts";
-import type { CardTier } from "./contracts/create-cards.ts";
+import type { CardDraft, CardTier, LegendClozeCard } from "./contracts/create-cards.ts";
 
 export const CLOZE_RE = /\{\{c(\d+)::([\s\S]*?)(?:::([\s\S]*?))?\}\}/g;
 
@@ -20,6 +20,9 @@ export function cleanText(v: unknown): string {
 		.replace(/<\/?(?:b|i|u|strong|em|div|p|span|sub|sup)[^>]*>/gi, "")
 		.trim();
 }
+
+/** The atlas mode's whole-figure gap card: one picture, one gap `{{cN::term}}` per structure. */
+export const isGapCard = (c: CardDraft): c is LegendClozeCard => c.type === "cloze" && c.legendCloze === true;
 
 export function clozeOk(text: string): { ok: boolean; why: string } {
 	const found = [...text.matchAll(CLOZE_RE)];

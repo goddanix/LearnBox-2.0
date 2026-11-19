@@ -147,6 +147,21 @@ export interface LegendClozeCard extends CardBase {
 	 * the shared picture is drawn with these labels covered, the asked one gets its marker from its box. Absent on older cards.
 	 */
 	labelBoxes?: Record<string, Box>;
+	/**
+	 * Gaps the duplicate check took out of the text (the gap line with its number), newest last — so "Bring back" can put them in again.
+	 * The boxes of a removed gap stay in `markerBoxes` / `labelBoxes`: the picture only covers the gaps that are still in the text.
+	 */
+	removedGaps?: RemovedGap[];
+}
+
+/** One gap of a whole-figure cloze that was removed as a duplicate. */
+export interface RemovedGap {
+	/** The gap number (`{{cN::…}}`). */
+	n: number;
+	/** The line of the card text it was written on, as it was. */
+	line: string;
+	/** Why it went (names the gap kept, learner-facing English). */
+	note: string;
 }
 
 /** One covered label of a labelled figure; the labels of one figure are separate cards sharing the picture. */
@@ -218,9 +233,40 @@ export interface DuplicateGroup {
 	semantic?: true;
 }
 
+/** One gap `{{cN::term}}` of a whole-figure cloze card, as the duplicate review shows it. */
+export interface GapMember {
+	/** "cardId#n" — across the PDFs of a subject "jobId|cardId#n". */
+	ref: string;
+	n: number;
+	/** The hidden term. */
+	answer: string;
+	/** The number printed in front of the gap ("12"), empty when there is none. */
+	number: string;
+	/** The card the gap belongs to. */
+	card: LegendClozeCard;
+	/** Only across the PDFs of a subject. */
+	jobId?: string;
+	jobName?: string;
+}
+
+/** Gaps of whole-figure cards that ask for the same structure (within one card, or across cards and pages). */
+export interface GapGroup {
+	id: string;
+	reason: string;
+	score: number;
+	/** `ref` of the gap to keep. */
+	keep: string;
+	/** The keeper first. */
+	gaps: GapMember[];
+	/** Found by Claude's content check, not by comparing the terms. */
+	semantic?: true;
+}
+
 /** The duplicate review of a job: the groups to look at and how many cards were removed on their own already. */
 export interface DuplicateReview {
 	groups: DuplicateGroup[];
+	/** Gaps of whole-figure cards (compared apart from the cards — only single gaps are removed). */
+	gapGroups: GapGroup[];
 	autoRemoved: number;
 }
 
@@ -230,14 +276,19 @@ export interface DedupeCache {
 	checked: string[];
 	/** Groups of card ids Claude called the same thing (never removed automatically). */
 	groups: { cards: string[] }[];
+	/** The gaps (refs) already given to Claude, and the groups of gap refs it called the same thing. Absent on caches from before. */
+	gapChecked?: string[];
+	gapGroups?: { gaps: string[] }[];
 }
 
 /** One step of the content check (one call to Claude); the screen repeats it until `done`. */
 export interface SemanticStep {
 	checkedNow: number;
-	/** Candidate pairs not yet checked. */
+	/** Candidate pairs not yet checked (cards and gaps together). */
 	remaining: number;
 	groups: DuplicateGroup[];
+	/** What Claude found among the gaps of whole-figure cards. */
+	gapGroups: GapGroup[];
 	done: boolean;
 	error: string | null;
 }
@@ -357,6 +408,9 @@ export interface CourseDuplicateGroup {
 export interface CourseDuplicateReview {
 	groups: CourseDuplicateGroup[];
 	semantic: CourseDuplicateGroup[];
+	/** Gaps of whole-figure cards across the PDFs: by comparing the terms, and the ones Claude found. */
+	gapGroups: GapGroup[];
+	semanticGaps: GapGroup[];
 	autoRemoved: number;
 }
 
@@ -364,6 +418,7 @@ export interface CourseSemanticStep {
 	checkedNow: number;
 	remaining: number;
 	groups: CourseDuplicateGroup[];
+	gapGroups: GapGroup[];
 	done: boolean;
 	error: string | null;
 }

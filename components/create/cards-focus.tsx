@@ -5,7 +5,7 @@ import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { studyApi as api, postJson } from "@/components/study/api";
 import { AddCardForm, CardEditor } from "@/components/create/card-editor";
-import { DraftCard } from "@/components/create/draft-card";
+import { DraftCard, RemovedGaps } from "@/components/create/draft-card";
 import { type Marker, PagePicture } from "@/components/create/page-picture";
 import type { Box, CardDraft, CardJobPageView, CardsJobDetail } from "@/src/core";
 
@@ -272,6 +272,9 @@ export function CardsFocus({
 								onSelect={(on) => setInclude([c.id], on)}
 								onToggleDeleted={() => void call(() => api(`/api/create/jobs/${jobId}/cards/${c.id}`, patch({ deleted: !c.deleted })))}
 							>
+								{!c.adopted && (
+									<RemovedGaps c={c} busy={busy} onBringBack={(numbers) => void call(() => api(`/api/create/jobs/${jobId}/cards/${c.id}/gaps`, postJson(numbers ? { numbers } : {})))} />
+								)}
 								{editingId === c.id ? (
 									<CardEditor
 										c={c}

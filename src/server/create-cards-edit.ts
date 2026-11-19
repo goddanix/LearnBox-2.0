@@ -12,12 +12,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { realizeImage, realizeMedia } from "../agent/create/card-media.ts";
-import { DEDUPE_SYSTEM, dedupePrompt } from "../agent/create/card-prompts.ts";
+import { DEDUPE_SYSTEM, GAP_DEDUPE_SYSTEM, dedupePrompt, gapDedupePrompt } from "../agent/create/card-prompts.ts";
 import { DEFAULT_THRESHOLD, DUPLICATE_NOTE, dedupeBrief, findGroups, resolveSemanticGroups, weakCandidates } from "../core/card-dedupe.ts";
 import { applyCardEdit, applyImageEdit, applyMaskEdit, buildManualCard, CardEditError, nextCardIndex } from "../core/card-edit.ts";
-import { cleanTopics } from "../core/card-util.ts";
+import { cleanTopics, isGapCard } from "../core/card-util.ts";
+import { findGapGroups, gapBrief, liveLabelBoxes, placeNewGaps, removeGaps, resolveSemanticGapGroups, restoreGaps, splitGapRef, weakGapPairs, type WeakGapPair } from "../core/gap-dedupe.ts";
 import { CreateInputError, type CardsJob } from "../core/contracts.ts";
-import type { CardDraft, CardPageResult, DuplicateGroup, DuplicateReview, SemanticStep } from "../core/contracts/create-cards.ts";
+import type { CardDraft, CardPageResult, DuplicateGroup, DuplicateReview, GapGroup, LegendClozeCard, SemanticStep } from "../core/contracts/create-cards.ts";
 import type { PageLayout } from "../core/contracts/page-layout.ts";
 import { pageNumbers } from "../core/create.ts";
 import { FAST_MODEL, pageOfCardId, requireCards, savePage, type CardsDeps, defaultCardsDeps } from "./create-cards.ts";
@@ -82,6 +83,48 @@ export function patchCard(id: string, cardId: string, body: Record<string, unkno
 	}
 	savePage(id, result, deps);
 	return card;
+}
+
+/** Draws the picture of a card again; the file it had goes when the new one has another name. */
+async function redrawPicture(job: CardsJob, page: number, card: CardDraft, deps: CardsDeps): Promise<void> {
+	const old = card.image?.file;
+	await withPdf(job, page, deps, (io) => realizeImage(card, io));
+	if (old && old !== card.image?.file) fs.rmSync(path.join(deps.create.mediaDir(job.id), path.basename(old)), { force: true });
+}
+
+/** What of a whole-figure card's picture depends on its text: which labels are covered, and where. */
+const coverKey = (card: CardDraft): string => (isGapCard(card) ? JSON.stringify(liveLabelBoxes(card)) : "");
+
+/**
+ * `patchCard`, and the picture follows the text: when the change moves the covered labels of a whole-figure card — a gap
+ * added, taken out, or brought back — the picture is drawn again. A gap typed in by hand is looked up as a printed label
+ * of the page and covered when it is found (else the card says so). Returns the card.
+ */
+export async function patchCardLive(id: string, cardId: string, body: Record<string, unknown>, deps: CardsDeps = defaultCardsDeps()): Promise<CardDraft> {
+	const page = pageOfCardId(cardId);
+	if (page === null) throw new CreateInputError("Unknown card", 404);
+	const { job, result, release } = claimPage(id, page, deps);
+	try {
+		const card = result.cards.find((c) => c.id === cardId);
+		if (!card) throw new CreateInputError("Unknown card", 404);
+		notAdopted(card);
+		const before = coverKey(card);
+		try {
+			applyCardEdit(card, body);
+		} catch (err) {
+			if (err instanceof CardEditError) throw new CreateInputError(err.message, 400);
+			throw err;
+		}
+		if (isGapCard(card) && !card.deleted && card.image) {
+			const layout = deps.create.readLayout(id, page);
+			if (layout && ("text" in body || "deleted" in body)) placeNewGaps(card, layout);
+			if (coverKey(card) !== before) await redrawPicture(job, page, card, deps);
+		}
+		savePage(id, result, deps);
+		return card;
+	} finally {
+		release();
+	}
 }
 
 /** Select or unselect many cards at once (the checklist). Returns how many changed. */
@@ -247,13 +290,19 @@ export function reviewDuplicates(id: string, threshold = DEFAULT_THRESHOLD, deps
 	const job = requireCards(id, deps);
 	const pages = allPages(job, deps);
 	const autoRemoved = pages.reduce((n, p) => n + p.cards.filter((c) => c.deleted && (c.note ?? "").startsWith(DUPLICATE_NOTE)).length, 0);
-	return { groups: findGroups(pages, Math.min(1, Math.max(0.3, threshold))), autoRemoved };
+	return { groups: findGroups(pages, Math.min(1, Math.max(0.3, threshold))), gapGroups: findGapGroups(pages), autoRemoved };
 }
 
 /** Claude's groups found so far (the check is done step by step, see `semanticDedupeStep`). */
 export function semanticGroups(id: string, deps: CreateDeps = defaultCreateDeps()): DuplicateGroup[] {
 	const job = requireCards(id, deps);
 	return resolveSemanticGroups(deps.create.readDedupeCache(id).groups, allPages(job, deps).flatMap((p) => p.cards));
+}
+
+/** What Claude found among the single gaps so far. */
+export function semanticGapGroups(id: string, deps: CreateDeps = defaultCreateDeps()): GapGroup[] {
+	const job = requireCards(id, deps);
+	return resolveSemanticGapGroups(deps.create.readDedupeCache(id).gapGroups ?? [], allPages(job, deps));
 }
 
 /** The pages holding the cards to remove, all of them free (nothing is changed unless every page can be). */
@@ -292,16 +341,104 @@ export function removeDuplicates(id: string, groups: readonly { keep: string; re
 	return clearCards(id, pagesToClear(id, keepOf.keys(), deps), keepOf, deps);
 }
 
+/**
+ * Takes single gaps out of whole-figure cards of ONE job: `plan` is card id → (gap number → why it goes). Only the gap lines
+ * go; a card left without a gap is thrown away (soft); a card whose picture covered a removed label gets the picture drawn
+ * again. Study cards stay. Every page must be free, else nothing is changed (409). Returns the gaps removed and the cards gone.
+ */
+export async function removeGapsOf(
+	id: string,
+	plan: ReadonlyMap<string, ReadonlyMap<number, string>>,
+	deps: CardsDeps = defaultCardsDeps(),
+): Promise<{ removed: number; cardsGone: number }> {
+	const pages = [...new Set([...plan.keys()].flatMap((cardId) => pageOfCardId(cardId) ?? []))].sort((a, b) => a - b);
+	const claims: ReturnType<typeof claimPage>[] = [];
+	try {
+		for (const page of pages) claims.push(claimPage(id, page, deps)); // one busy page stops it before anything is changed
+		let removed = 0;
+		let cardsGone = 0;
+		for (const { job, result } of claims) {
+			let touched = false;
+			for (const card of result.cards) {
+				const notes = plan.get(card.id);
+				if (!notes || card.adopted || card.deleted || !isGapCard(card)) continue;
+				const before = coverKey(card);
+				const n = removeGaps(card, notes);
+				if (n === 0) continue;
+				removed += n;
+				touched = true;
+				if (card.deleted) cardsGone++;
+				else if (card.image && coverKey(card) !== before) await redrawPicture(job, result.page, card, deps);
+			}
+			if (touched) savePage(id, result, deps);
+		}
+		return { removed, cardsGone };
+	} finally {
+		for (const claim of claims) claim.release();
+	}
+}
+
+/** The note a removed gap carries: which gap was kept (`where`: the card it is on, "" for the same card). */
+export const gapNote = (keepN: number, where: string): string => `${DUPLICATE_NOTE}${where ? `${where} ` : ""}gap ${keepN}`;
+
+/**
+ * Takes the other gaps of gap groups out of their cards (only the gap, the rest of the card stays; see `removeGapsOf`).
+ * A gap some group keeps stays, even if another group names it for removal — groups overlap (the comparison and Claude's
+ * check can name the same gap), and two groups keeping each other's gaps must not remove both.
+ */
+export async function removeGapDuplicates(
+	id: string,
+	groups: readonly { keep: string; remove: readonly string[] }[],
+	deps: CardsDeps = defaultCardsDeps(),
+): Promise<{ removed: number; cardsGone: number }> {
+	requireCards(id, deps);
+	const kept = new Set(groups.map((g) => g.keep));
+	const plan = new Map<string, Map<number, string>>();
+	for (const g of groups) {
+		const keep = splitGapRef(g.keep);
+		if (!keep) continue;
+		for (const ref of g.remove) {
+			const at = splitGapRef(ref);
+			if (!at || kept.has(ref)) continue;
+			plan.set(at.cardRef, (plan.get(at.cardRef) ?? new Map()).set(at.n, gapNote(keep.n, keep.cardRef === at.cardRef ? "" : keep.cardRef)));
+		}
+	}
+	return removeGapsOf(id, plan, deps);
+}
+
+/** "Bring back": puts removed gaps of a whole-figure card in again (all, or only these numbers); the picture follows. Returns the card. */
+export async function restoreCardGaps(id: string, cardId: string, numbers?: readonly number[], deps: CardsDeps = defaultCardsDeps()): Promise<CardDraft> {
+	const page = pageOfCardId(cardId);
+	if (page === null) throw new CreateInputError("Unknown card", 404);
+	const { job, result, release } = claimPage(id, page, deps);
+	try {
+		const card = result.cards.find((c) => c.id === cardId);
+		if (!card) throw new CreateInputError("Unknown card", 404);
+		notAdopted(card);
+		if (!isGapCard(card)) throw new CreateInputError("This card has no gaps to bring back", 400);
+		const before = coverKey(card);
+		if (restoreGaps(card, numbers) === 0) throw new CreateInputError("There is nothing to bring back", 409);
+		if (!card.deleted && card.image && coverKey(card) !== before) await redrawPicture(job, page, card, deps);
+		savePage(id, result, deps);
+		return card;
+	} finally {
+		release();
+	}
+}
+
 /** Cards per call of the content check. */
 const SEMANTIC_BATCH_CARDS = 30;
+/** Gaps per call of the content check of the gaps. */
+const SEMANTIC_BATCH_GAPS = 40;
 
 /**
  * ONE step of the content check over some drafts (a job's, or — with refs — a subject's): the next not-yet-checked
- * candidate cards go to Claude, which says which of them ask for the same thing. What was checked is kept under
- * `cacheKey` — a card is asked about once, never again — so repeating the step works through the whole backlog.
- * Finds what the quick comparison misses: the same question worded differently, or one label at quite another place
- * of a figure. Nothing is removed on its own. A failed call (sign-in, network, unreadable answer) leaves the progress
- * untouched and reports the error.
+ * candidate cards go to Claude, which says which of them ask for the same thing; when no card is left, the same for the
+ * single gaps of the whole-figure cards (which of them name the same structure). What was checked is kept under
+ * `cacheKey` — a card or gap is asked about once, never again — so repeating the step works through the whole backlog.
+ * Finds what the quick comparison misses: the same question worded differently, one label at quite another place of a
+ * figure, one structure under two names. Nothing is removed on its own. A failed call (sign-in, network, unreadable
+ * answer) leaves the progress untouched and reports the error.
  */
 export async function semanticStepOver(
 	scope: { pages: readonly { cards: readonly CardDraft[] }[]; cacheKey: string; cwd: string; threshold?: number; signal?: AbortSignal },
@@ -310,47 +447,90 @@ export async function semanticStepOver(
 	const { pages } = scope;
 	const cache = deps.create.readDedupeCache(scope.cacheKey);
 	const checked = new Set(cache.checked);
+	const gapChecked = new Set(cache.gapChecked ?? []);
 	const groupsNow = () => resolveSemanticGroups(cache.groups, pages.flatMap((p) => p.cards));
+	const gapGroupsNow = () => resolveSemanticGapGroups(cache.gapGroups ?? [], pages);
 
 	const weak = weakCandidates(pages, scope.threshold ?? DEFAULT_THRESHOLD);
 	const unchecked = (w: { a: CardDraft; b: CardDraft }) => !checked.has(w.a.id) || !checked.has(w.b.id);
+	const weakGaps = weakGapPairs(pages);
+	const uncheckedGaps = (w: WeakGapPair) => !gapChecked.has(w.a.ref) || !gapChecked.has(w.b.ref);
 	const pending = weak.filter(unchecked).sort((x, y) => y.score - x.score);
-	if (pending.length === 0) return { checkedNow: 0, remaining: 0, groups: groupsNow(), done: true, error: null };
+	const pendingGaps = weakGaps.filter(uncheckedGaps).sort((x, y) => y.score - x.score);
+	const left = () => weak.filter(unchecked).length + weakGaps.filter(uncheckedGaps).length;
+	const failed = (err: unknown): SemanticStep => ({ checkedNow: 0, remaining: pending.length + pendingGaps.length, groups: groupsNow(), gapGroups: gapGroupsNow(), done: false, error: errorText(err).slice(0, 200) });
+	if (pending.length === 0 && pendingGaps.length === 0) return { checkedNow: 0, remaining: 0, groups: groupsNow(), gapGroups: gapGroupsNow(), done: true, error: null };
+	const signal = scope.signal ?? new AbortController().signal;
 
-	const batch: typeof pending = [];
-	const byId = new Map<string, CardDraft>();
-	for (const w of pending) {
-		if (byId.size >= SEMANTIC_BATCH_CARDS && !byId.has(w.a.id) && !byId.has(w.b.id)) continue;
-		byId.set(w.a.id, w.a);
-		byId.set(w.b.id, w.b);
-		batch.push(w);
-		if (byId.size >= SEMANTIC_BATCH_CARDS) break;
+	if (pending.length > 0) {
+		const batch: typeof pending = [];
+		const byId = new Map<string, CardDraft>();
+		for (const w of pending) {
+			if (byId.size >= SEMANTIC_BATCH_CARDS && !byId.has(w.a.id) && !byId.has(w.b.id)) continue;
+			byId.set(w.a.id, w.a);
+			byId.set(w.b.id, w.b);
+			batch.push(w);
+			if (byId.size >= SEMANTIC_BATCH_CARDS) break;
+		}
+
+		let raw: Record<string, unknown>;
+		try {
+			raw = await askJson(deps, {
+				prompt: dedupePrompt([...byId.values()].map(dedupeBrief), batch.map((w) => [w.a.id, w.b.id] as const)),
+				system: DEDUPE_SYSTEM,
+				cwd: scope.cwd,
+				model: FAST_MODEL,
+				signal,
+			});
+		} catch (err) {
+			return failed(err);
+		}
+
+		const found = (Array.isArray(raw.groups) ? raw.groups : [])
+			.map((ids) => (Array.isArray(ids) ? ids : []).filter((x): x is string => typeof x === "string" && byId.has(x)))
+			.filter((ids) => ids.length >= 2)
+			.map((ids) => ({ cards: ids }));
+		for (const cardId of byId.keys()) checked.add(cardId);
+		cache.checked = [...checked].sort();
+		cache.groups = [...cache.groups, ...found];
+		deps.create.writeDedupeCache(scope.cacheKey, cache);
+
+		const remaining = left();
+		return { checkedNow: byId.size, remaining, groups: groupsNow(), gapGroups: gapGroupsNow(), done: remaining === 0, error: null };
 	}
 
+	const batch: WeakGapPair[] = [];
+	const byRef = new Map<string, WeakGapPair["a"]>();
+	for (const w of pendingGaps) {
+		if (byRef.size >= SEMANTIC_BATCH_GAPS && !byRef.has(w.a.ref) && !byRef.has(w.b.ref)) continue;
+		byRef.set(w.a.ref, w.a);
+		byRef.set(w.b.ref, w.b);
+		batch.push(w);
+		if (byRef.size >= SEMANTIC_BATCH_GAPS) break;
+	}
 	let raw: Record<string, unknown>;
 	try {
 		raw = await askJson(deps, {
-			prompt: dedupePrompt([...byId.values()].map(dedupeBrief), batch.map((w) => [w.a.id, w.b.id] as const)),
-			system: DEDUPE_SYSTEM,
+			prompt: gapDedupePrompt([...byRef.values()].map(gapBrief), batch.map((w) => [w.a.ref, w.b.ref] as const)),
+			system: GAP_DEDUPE_SYSTEM,
 			cwd: scope.cwd,
 			model: FAST_MODEL,
-			signal: scope.signal ?? new AbortController().signal,
+			signal,
 		});
 	} catch (err) {
-		return { checkedNow: 0, remaining: pending.length, groups: groupsNow(), done: false, error: errorText(err).slice(0, 200) };
+		return failed(err);
 	}
-
 	const found = (Array.isArray(raw.groups) ? raw.groups : [])
-		.map((ids) => (Array.isArray(ids) ? ids : []).filter((x): x is string => typeof x === "string" && byId.has(x)))
-		.filter((ids) => ids.length >= 2)
-		.map((ids) => ({ cards: ids }));
-	for (const cardId of byId.keys()) checked.add(cardId);
-	cache.checked = [...checked].sort();
-	cache.groups = [...cache.groups, ...found];
+		.map((refs) => (Array.isArray(refs) ? refs : []).filter((x): x is string => typeof x === "string" && byRef.has(x)))
+		.filter((refs) => refs.length >= 2)
+		.map((refs) => ({ gaps: refs }));
+	for (const ref of byRef.keys()) gapChecked.add(ref);
+	cache.gapChecked = [...gapChecked].sort();
+	cache.gapGroups = [...(cache.gapGroups ?? []), ...found];
 	deps.create.writeDedupeCache(scope.cacheKey, cache);
 
-	const remaining = weak.filter(unchecked).length;
-	return { checkedNow: byId.size, remaining, groups: groupsNow(), done: remaining === 0, error: null };
+	const remaining = left();
+	return { checkedNow: byRef.size, remaining, groups: groupsNow(), gapGroups: gapGroupsNow(), done: remaining === 0, error: null };
 }
 
 /** The content check of one job's drafts (see `semanticStepOver`). */

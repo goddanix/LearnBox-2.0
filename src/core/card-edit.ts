@@ -7,7 +7,8 @@
 import { COVER_WARNING } from "./card-media.ts";
 import { type CardBaseInit, cardLang, expandOcclusion, FALLBACK_HEADER, indexLines } from "./card-occlusion.ts";
 import { cardId, normalizeTextCard, qualityWarnings } from "./card-normalize.ts";
-import { clampBbox, clampTier, cleanTags, cleanText, clozeOk, padBbox, union, validBbox } from "./card-util.ts";
+import { clampBbox, clampTier, cleanTags, cleanText, clozeOk, isGapCard, padBbox, union, validBbox } from "./card-util.ts";
+import { GAPS_GONE_NOTE, restoreGaps } from "./gap-dedupe.ts";
 import type { CardDraft, CardSettings, CardTier, OcclusionCard } from "./contracts/create-cards.ts";
 import type { Box, PageLayout } from "./contracts/page-layout.ts";
 
@@ -64,6 +65,7 @@ export function applyCardEdit(c: CardDraft, body: Record<string, unknown>): void
 		c.deleted = Boolean(body.deleted);
 		if (c.deleted) c.note = "Deleted by hand";
 		else {
+			if (isGapCard(c) && c.note === GAPS_GONE_NOTE) restoreGaps(c); // thrown away because every gap was a duplicate: the gaps come back with it
 			c.restored = true; // brought back by the learner: never thrown away by the machine again
 			delete c.note;
 		}

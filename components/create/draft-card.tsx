@@ -109,6 +109,39 @@ export function CardBody({ c, mediaUrl, pictures = true }: { c: CardDraft; media
 	);
 }
 
+/** The gaps the duplicate check took out of a whole-figure card, each with its way back (the picture follows). */
+export function RemovedGaps({ c, busy, onBringBack }: { c: CardDraft; busy: boolean; onBringBack: (numbers?: number[]) => void }) {
+	if (c.type !== "cloze" || !c.legendCloze || !c.removedGaps || c.removedGaps.length === 0) return null;
+	const gaps = c.removedGaps;
+	return (
+		<div className="mt-2 rounded-md border border-dashed p-2 text-xs text-muted-foreground" data-testid="removed-gaps">
+			<p className="mb-1 flex items-center gap-2">
+				<span>
+					{gaps.length} gap{gaps.length === 1 ? "" : "s"} removed as duplicate{gaps.length === 1 ? "" : "s"}
+				</span>
+				{gaps.length > 1 && (
+					<Button variant="outline" size="xs" disabled={busy} onClick={() => onBringBack()} data-testid="gaps-bring-all-back">
+						Bring all back
+					</Button>
+				)}
+			</p>
+			<ul className="flex flex-col gap-1">
+				{gaps.map((g, i) => (
+					<li key={`${g.n}-${i}`} className="flex flex-wrap items-center gap-x-2" data-testid="removed-gap">
+						<span className="min-w-0 flex-1">
+							<Gaps text={g.line} />
+						</span>
+						<span className="italic">{g.note}</span>
+						<Button variant="ghost" size="xs" disabled={busy} onClick={() => onBringBack([g.n])} data-testid="gap-bring-back">
+							Bring back
+						</Button>
+					</li>
+				))}
+			</ul>
+		</div>
+	);
+}
+
 /** One draft card with its selection box and the throw-away button; `children` (the focus screen's tools) sit under the text. */
 export function DraftCard({
 	c,

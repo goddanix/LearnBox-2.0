@@ -1,17 +1,17 @@
 import { CreateInputError } from "@/src/core";
-import { removeDuplicates, reviewDuplicates, semanticGroups } from "@/src/server";
+import { removeDuplicates, reviewDuplicates, semanticGapGroups, semanticGroups } from "@/src/server";
 import { bodyOf, respond } from "@/app/api/create/respond";
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/create/jobs/:id/duplicates?threshold=0.8 — groups of duplicate cards (the quick comparison) plus the ones Claude found so far. */
+/** GET /api/create/jobs/:id/duplicates?threshold=0.8 — groups of duplicate cards (the quick comparison), the groups of duplicate gaps of whole-figure cards, plus the ones Claude found so far. */
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
 	return respond(() => {
 		const raw = new URL(req.url).searchParams.get("threshold");
 		const threshold = raw === null ? undefined : Number(raw);
 		const review = reviewDuplicates(id, Number.isFinite(threshold) ? threshold : undefined);
-		return { ...review, semantic: semanticGroups(id) };
+		return { ...review, semantic: semanticGroups(id), semanticGaps: semanticGapGroups(id) };
 	});
 }
 
