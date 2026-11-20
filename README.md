@@ -27,7 +27,7 @@ npm run dev        # http://localhost:3000
 npm test           # deterministic, no AI model, no network
 ```
 
-On a Mac, `npm run learnbox:update` builds the desktop app, archives the build, installs it to `/Applications` and starts it. The build is ad-hoc signed for Intel Macs; it is not notarized. See the [development guide](docs/development.md) and [architecture](docs/architecture.md), inherited from LearnHarness.
+On a Mac, `npm run learnbox:update` builds the desktop app, archives the build, installs it to `/Applications` and starts it. The build is for the Mac it runs on (Intel or Apple silicon), ad-hoc signed; it is not notarized. See the [development guide](docs/development.md) and [architecture](docs/architecture.md), inherited from LearnHarness.
 
 ## License
 

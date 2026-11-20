@@ -1,0 +1,14 @@
+# Learnbox — local Apple-silicon (arm64) macOS build. Same as electron-builder.intel.yml, for an M-series Mac:
+# extends the upstream config but only ad-hoc signs, never notarizes, and has no update feed (the upstream
+# publish target must not overwrite Learnbox). The icon is the packed icon.icns (the Icon Composer document
+# needs Xcode's actool; scripts/after-pack.cjs swaps the same file in anyway).
+extends: ./electron-builder.yml
+publish: null
+mac:
+  icon: build/icon.icns
+  # Ad-hoc signature ("-"): no certificate, no Apple account. macOS grants the microphone (and lists the app
+  # under Privacy & Security) only to a SIGNED bundle; a completely unsigned one never appears there. The
+  # signature binds to this exact build, so a rebuild asks for the microphone again.
+  identity: "-"
+  notarize: false
+  hardenedRuntime: false

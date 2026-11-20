@@ -178,13 +178,21 @@ describe("anki-import against a real Anki collection", () => {
 		const rows = "select ntid, ord, name from fields order by ntid, ord";
 		const db = new DatabaseSync(copy);
 		assert.match(sqlOf(db), /unicase/i);
-		const before = db.prepare(rows).all();
-		assert.ok(before.length > 0);
+		// A newer SQLite (Node 22.23's 3.54, like Electron 44's) fails this very query with "no query solution": the symptom itself.
+		let before: unknown[] | null = null;
+		try {
+			before = db.prepare(rows).all();
+			assert.ok(before.length > 0);
+		} catch (err) {
+			if (!/no query solution/.test(String(err))) throw err;
+		}
 		stripUnicase(db);
 		db.close();
 		const patched = new DatabaseSync(copy, { readOnly: true });
 		assert.doesNotMatch(sqlOf(patched), /unicase/i);
-		assert.deepEqual(patched.prepare(rows).all(), before);
+		const after = patched.prepare(rows).all();
+		assert.ok(after.length > 0, "the cure makes the query work");
+		if (before) assert.deepEqual(after, before);
 		assert.equal((patched.prepare("select count(*) c from notes").get() as { c: number }).c, readAnkiCollection(FIXTURE).notes.length);
 		patched.close();
 	});

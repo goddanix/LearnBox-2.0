@@ -1,5 +1,5 @@
 #!/bin/bash
-# Learnbox 2.0 update — build, archive, install, restart (macOS, Intel, local use).
+# Learnbox 2.0 update — build, archive, install, restart (macOS, Intel or Apple silicon, local use).
 #
 #   npm run learnbox:update                 build + archive + replace /Applications/Learnbox 2.0.app + restart
 #   npm run learnbox:update -- --list       the archived releases, newest first
@@ -119,9 +119,12 @@ install_dmg() {
 }
 
 build_and_archive() {
-	say "Building $APP_NAME (a few minutes)"
-	( cd "$ROOT" && npm run desktop:dist:intel )
-	local built_app="$WORK/mac/$APP_NAME.app" built_dmg
+	say "Building $APP_NAME for $(uname -m) (a few minutes)"
+	# the build is for the Mac it runs on: the Intel config on an Intel Mac, the arm64 one on an Apple-silicon Mac
+	if [ "$(uname -m)" = "arm64" ]; then ( cd "$ROOT" && npm run desktop:dist:arm ); else ( cd "$ROOT" && npm run desktop:dist:intel ); fi
+	# electron-builder unpacks the app into mac/ for x64 and mac-arm64/ for arm64
+	local unpacked="mac"; [ "$(uname -m)" = "arm64" ] && unpacked="mac-arm64"
+	local built_app="$WORK/$unpacked/$APP_NAME.app" built_dmg
 	built_dmg="$(ls -1t "$WORK"/Learnbox*.dmg 2>/dev/null | head -1)"
 	[ -d "$built_app" ] && [ -n "$built_dmg" ] || die "the build produced no app or no DMG."
 	verify_signature "$built_app"
