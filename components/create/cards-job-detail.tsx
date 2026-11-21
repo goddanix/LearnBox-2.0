@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeftIcon, CheckIcon, LayersIcon } from "lucide-react";
+import { ArrowLeftIcon, CheckIcon, LayersIcon, RotateCcwIcon } from "lucide-react";
+import { ConfirmDialog } from "@/components/create/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { studyApi as api, postJson } from "@/components/study/api";
@@ -92,6 +93,8 @@ export function CardsJobDetail({
 	const [busy, setBusy] = useState(false);
 	const [focusPage, setFocusPage] = useState<number | null>(null);
 	const [showDuplicates, setShowDuplicates] = useState(false);
+	/** The confirmation before the whole document is made again. */
+	const [confirmRerun, setConfirmRerun] = useState(false);
 
 	const load = useCallback(async () => {
 		try {
@@ -138,6 +141,11 @@ export function CardsJobDetail({
 
 	const start = (body: object) => act(() => api(`/api/create/jobs/${jobId}/start`, postJson(body)));
 	const stop = () => act(() => api(`/api/create/jobs/${jobId}/stop`, postJson({})));
+	/** Every page of the job again: the drafts of the pages are replaced, the learner's own cards and the adopted ones stay (as for one page). */
+	const rerunAll = async () => {
+		await start({ pages: (detail?.pages ?? []).map((p) => p.page) });
+		setConfirmRerun(false);
+	};
 	const reload = useCallback(async () => {
 		await load();
 		onChanged();
@@ -204,11 +212,18 @@ export function CardsJobDetail({
 						Stop
 					</Button>
 				) : (
-					unfinished && (
-						<Button variant="outline" size="sm" disabled={busy} onClick={() => void start({})} data-testid="job-resume">
-							Continue
-						</Button>
-					)
+					<>
+						{unfinished && (
+							<Button variant="outline" size="sm" disabled={busy} onClick={() => void start({})} data-testid="job-resume">
+								Continue
+							</Button>
+						)}
+						{detail.pages.length > 0 && (
+							<Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirmRerun(true)} data-testid="job-rerun-all">
+								<RotateCcwIcon /> Run all pages again
+							</Button>
+						)}
+					</>
 				)}
 			</div>
 
@@ -330,6 +345,20 @@ export function CardsJobDetail({
 						})}
 					</ul>
 				</>
+			)}
+			{confirmRerun && (
+				<ConfirmDialog
+					testid="job-rerun-all"
+					title={`Make all ${detail.pages.length} pages again?`}
+					confirmLabel="Run all pages again"
+					busyLabel="Starting…"
+					busy={busy}
+					onClose={() => setConfirmRerun(false)}
+					onConfirm={() => void rerunAll()}
+				>
+					<p>Claude reads every page of {job.name} again, so this can take a while and uses your plan.</p>
+					<p>The drafts of these pages are replaced. Cards you made yourself and drafts you already added to your cards stay as they are.</p>
+				</ConfirmDialog>
 			)}
 		</div>
 	);
