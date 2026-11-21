@@ -17,6 +17,7 @@ import {
 	adoptQuestions,
 	createMcqJob,
 	deleteCreateJob,
+	deleteCreateJobs,
 	getCreateJob,
 	listCreateJobs,
 	setQuestionDeleted,
@@ -375,6 +376,79 @@ describe("deleting", () => {
 		assert.equal(create.get(summary.id), null);
 		assert.deepEqual(listCreateJobs(deps), []);
 		assert.throws(() => deleteCreateJob(summary.id, deps), (e) => e instanceof CreateInputError && e.status === 404);
+	});
+});
+
+describe("deleting jobs together with their cards", () => {
+	/** Three finished jobs of the same PDF (three attempts); the first two have their questions in the collection, plus one card typed in by hand. */
+	async function attempts() {
+		const made = setup({}, 1);
+		const [a, b, c] = [await runJob(made.deps), await runJob(made.deps), await runJob(made.deps)];
+		for (const id of [a, b, c]) adoptQuestions(id, { courseId: "anatomy" }, made.deps);
+		made.study.upsertCard({ id: "mine", courseId: "anatomy", kind: "basic", fields: { Front: "Q", Back: "A" }, tags: [], core: false, origin: { kind: "manual" }, createdAt: NOW.toISOString() });
+		const cardsOf = (id: string) => made.study.readCards().filter((card) => "jobId" in card.origin && card.origin.jobId === id);
+		return { ...made, a, b, c, cardsOf };
+	}
+
+	it("counts the cards each job made in the job list", async () => {
+		const { deps, a, b, c, cardsOf } = await attempts();
+		assert.ok(cardsOf(a).length > 0);
+		const listed = new Map(listCreateJobs(deps).map((j) => [j.id, j.cards]));
+		assert.deepEqual([listed.get(a), listed.get(b), listed.get(c)], [cardsOf(a).length, cardsOf(b).length, cardsOf(c).length]);
+		assert.equal(getCreateJob(a, deps).job.cards, undefined, "only the list counts them");
+	});
+
+	it("takes the jobs and every card they made, and leaves the other jobs and the learner's own cards alone", async () => {
+		const { deps, create, study, a, b, c, cardsOf } = await attempts();
+		const gone = [...cardsOf(a), ...cardsOf(b)];
+		const kept = cardsOf(c).map((card) => card.id);
+		const out = deleteCreateJobs({ ids: [a, b] }, deps);
+		assert.deepEqual(out, { jobs: 2, cards: gone.length });
+		assert.deepEqual([create.get(a), create.get(b)], [null, null]);
+		assert.ok(create.get(c));
+		assert.deepEqual(study.readCards().map((card) => card.id).sort(), [...kept, "mine"].sort());
+		assert.deepEqual(listCreateJobs(deps).map((j) => j.id), [c]);
+		// deleted like on the Cards screen: tombstoned, so the Cards screen can bring them back
+		assert.equal(study.restoreCards(gone.map((card) => card.id)).length, gone.length);
+	});
+
+	it("is all or nothing: an unknown job or a running one refuses the whole request", async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		let hold = false;
+		const { deps, create, study, a, cardsOf } = await (async () => {
+			const made = setup({ ask: async (req) => (hold ? (await gate, scripted(req)) : scripted(req)) }, 1);
+			const a = await runJob(made.deps);
+			adoptQuestions(a, { courseId: "anatomy" }, made.deps);
+			return { ...made, a, cardsOf: (id: string) => made.study.readCards().filter((card) => "jobId" in card.origin && card.origin.jobId === id) };
+		})();
+		const before = cardsOf(a).length;
+		assert.throws(() => deleteCreateJobs({ ids: [a, "crt_unknown"] }, deps), (e) => e instanceof CreateInputError && e.status === 404);
+
+		hold = true;
+		const busy = await createMcqJob({ lectureId: "lec1", settings: { concurrency: 1 }, autostart: false }, deps);
+		const { settled } = startCreateJob(busy.id, {}, deps);
+		assert.throws(() => deleteCreateJobs({ ids: [a, busy.id] }, deps), (e) => e instanceof CreateInputError && e.status === 409 && /still running/.test(e.message));
+		assert.ok(create.get(a), "the finished job is still there");
+		assert.equal(cardsOf(a).length, before, "and so are its cards");
+		release();
+		await settled;
+		assert.equal(deleteCreateJobs({ ids: [a, busy.id] }, deps).jobs, 2);
+		assert.deepEqual(study.readCards(), []);
+	});
+
+	it("refuses a request that names no job, a list that is not strings and too many jobs", () => {
+		const { deps } = setup();
+		for (const ids of [undefined, [], "x", [1, null, ""], Array.from({ length: 201 }, (_, i) => `crt_${i}`)]) {
+			assert.throws(() => deleteCreateJobs({ ids }, deps), (e) => e instanceof CreateInputError && e.status === 400, JSON.stringify(ids)?.slice(0, 40));
+		}
+	});
+
+	it("counts a job named twice once, and a job without cards takes none", async () => {
+		const { deps, create } = setup({}, 1);
+		const id = await runJob(deps);
+		assert.deepEqual(deleteCreateJobs({ ids: [id, id] }, deps), { jobs: 1, cards: 0 });
+		assert.equal(create.get(id), null);
 	});
 });
 

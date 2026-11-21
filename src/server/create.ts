@@ -32,6 +32,7 @@ import {
 	type CreateJobKind,
 	type CreateJobPageView,
 	type CreateJobSummary,
+	type CreateJobsDeleted,
 	type CreatePage,
 	type McqJob,
 	type McqPageResult,
@@ -60,8 +61,19 @@ export const LECTURE_TEXT_FILE = "lecture.txt";
 
 // ─── reading jobs ────────────────────────────────────────────────────────────
 
+/** The study cards of the collection that a Create job made, counted per job (by the job id in the card's origin). */
+function cardsPerJob(deps: CreateDeps): Map<string, number> {
+	const counts = new Map<string, number>();
+	for (const card of deps.study.readCards()) {
+		const jobId = "jobId" in card.origin ? card.origin.jobId : undefined;
+		if (jobId) counts.set(jobId, (counts.get(jobId) ?? 0) + 1);
+	}
+	return counts;
+}
+
 export function listCreateJobs(deps: CreateDeps = defaultCreateDeps()): CreateJobSummary[] {
-	return deps.create.list().map((job) => summarize(reconciled(job, deps)));
+	const cards = cardsPerJob(deps);
+	return deps.create.list().map((job) => ({ ...summarize(reconciled(job, deps)), cards: cards.get(job.id) ?? 0 }));
 }
 
 /** The job as an MC-test job; a job of another kind is refused with a clean 409. */
@@ -349,6 +361,33 @@ export function deleteCreateJob(id: string, deps: CreateDeps = defaultCreateDeps
 	requireJob(id, deps);
 	if (running.has(id)) throw new CreateInputError("The job is still running — stop it first", 409);
 	deps.create.remove(id);
+}
+
+/** The most jobs one request may delete (a list of attempts is far below it). */
+const JOBS_DELETE_MAX = 200;
+
+/**
+ * Delete whole jobs together with every card of the collection they made (the Create page's "Delete selected"): the jobs' drafts and
+ * pictures go, and the study cards whose origin names one of the jobs are deleted the way the Cards screen deletes them — tombstoned,
+ * their reviews stay, the Cards screen can bring them back. All or nothing: one unknown or still running job refuses the whole request
+ * and nothing is touched. The cards go first, so a request cut short is simply repeated (the jobs that are left delete as before).
+ */
+export function deleteCreateJobs(input: { ids?: unknown }, deps: CreateDeps = defaultCreateDeps()): CreateJobsDeleted {
+	const ids = Array.isArray(input.ids) ? [...new Set(input.ids.filter((id): id is string => typeof id === "string" && id !== ""))] : [];
+	if (ids.length === 0 || ids.length > JOBS_DELETE_MAX) throw new CreateInputError("ids must be a list of the jobs to delete", 400);
+	for (const id of ids) requireJob(id, deps);
+	const busy = ids.filter((id) => running.has(id));
+	if (busy.length > 0) throw new CreateInputError(`${busy.length === 1 ? "A job is" : `${busy.length} jobs are`} still running — stop ${busy.length === 1 ? "it" : "them"} first`, 409);
+	const doomed = new Set(ids);
+	let cards = 0;
+	for (const card of deps.study.readCards()) {
+		if ("jobId" in card.origin && card.origin.jobId && doomed.has(card.origin.jobId)) {
+			deps.study.removeCard(card.id);
+			cards++;
+		}
+	}
+	for (const id of ids) deps.create.remove(id);
+	return { jobs: ids.length, cards };
 }
 
 // ─── drafts ──────────────────────────────────────────────────────────────────

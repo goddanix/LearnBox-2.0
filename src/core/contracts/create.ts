@@ -169,6 +169,15 @@ export interface CreateJobSummary {
 	/** Drafts that are not deleted. */
 	drafts: number;
 	adopted: number;
+	/** Cards in the collection that the job made (counted per card, a gap or two-way card counts each of its cards); only the job list fills it. */
+	cards?: number;
+}
+
+/** POST /api/create/jobs/delete — what a deletion of whole jobs took away. */
+export interface CreateJobsDeleted {
+	jobs: number;
+	/** Cards of the collection that went with them. */
+	cards: number;
 }
 
 /** One page for the draft list. */

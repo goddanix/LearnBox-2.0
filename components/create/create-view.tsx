@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileUpIcon, SparklesIcon } from "lucide-react";
+import { FileUpIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import { CardsJobDetail } from "@/components/create/cards-job-detail";
+import { ConfirmDialog } from "@/components/create/confirm-dialog";
 import { JobDetail } from "@/components/create/job-detail";
 import { LegacyImport } from "@/components/create/legacy-import";
 import { LectureCourse } from "@/components/create/lecture-course";
@@ -11,9 +12,9 @@ import { NewCardsForm } from "@/components/create/new-cards-form";
 import { NewLessonForm } from "@/components/create/new-lesson-form";
 import { NewJobForm } from "@/components/create/new-job-form";
 import { SidebarToggle } from "@/components/sidebar";
-import { studyApi as api } from "@/components/study/api";
+import { studyApi as api, postJson } from "@/components/study/api";
 import { Button } from "@/components/ui/button";
-import type { CreateCourse, CreateJobSummary, LectureSource, LessonSource } from "@/src/core";
+import type { CreateCourse, CreateJobSummary, CreateJobsDeleted, LectureSource, LessonSource } from "@/src/core";
 
 /**
  * The Create area: the PDF library (the same one the lecture picker uses), the
@@ -28,6 +29,8 @@ const KIND_LABEL: Record<CreateJobSummary["kind"], string> = {
 	cards: "Flashcards",
 	lesson: "Lesson cards",
 };
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 const STATE_LABEL: Record<CreateJobSummary["state"], string> = {
 	queued: "Waiting",
@@ -48,10 +51,22 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 	// The statements a lesson-cards form was asked for (null: none asked, or already made into a job).
 	const [lessonFor, setLessonFor] = useState<{ source: LessonSource; nodeIds?: string[] } | null>(null);
 	const fileInput = useRef<HTMLInputElement>(null);
+	// The jobs ticked in the list for "Delete selected", the confirmation, and what the last deletion did.
+	const [selected, setSelected] = useState<Set<string>>(new Set());
+	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [deleting, setDeleting] = useState(false);
+	const [deletedNote, setDeletedNote] = useState<string | null>(null);
 
 	const loadJobs = useCallback(async () => {
 		try {
-			setJobs((await api<{ jobs: CreateJobSummary[] }>("/api/create/jobs")).jobs);
+			const loaded = (await api<{ jobs: CreateJobSummary[] }>("/api/create/jobs")).jobs;
+			setJobs(loaded);
+			// a ticked job that is gone (deleted, or by another window) or now running is not ticked any more
+			setSelected((was) => {
+				const ok = new Set(loaded.filter((j) => !j.running).map((j) => j.id));
+				const next = new Set([...was].filter((id) => ok.has(id)));
+				return next.size === was.size ? was : next;
+			});
 			setError(null);
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
@@ -141,6 +156,37 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 		} finally {
 			setUploading(false);
 			if (fileInput.current) fileInput.current.value = "";
+		}
+	}
+
+	const toggleSelected = (id: string) =>
+		setSelected((was) => {
+			const next = new Set(was);
+			if (!next.delete(id)) next.add(id);
+			return next;
+		});
+	const doomed = (jobs ?? []).filter((j) => selected.has(j.id));
+	const doomedCards = doomed.reduce((sum, j) => sum + (j.cards ?? 0), 0);
+
+	function askToDelete() {
+		setDeletedNote(null);
+		setConfirmDelete(true);
+	}
+
+	async function deleteSelected() {
+		setDeleting(true);
+		try {
+			const out = await api<CreateJobsDeleted>("/api/create/jobs/delete", postJson({ ids: doomed.map((j) => j.id) }));
+			setSelected(new Set());
+			setDeletedNote(`Deleted ${plural(out.jobs, "job")} and ${plural(out.cards, "card")}.`);
+			setError(null);
+			await loadJobs();
+			void loadCourses();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setDeleting(false);
+			setConfirmDelete(false);
 		}
 	}
 
@@ -249,30 +295,60 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 						<section className="flex flex-col gap-2" data-testid="create-jobs">
 							<h2 className="text-xs uppercase tracking-widest text-muted-foreground/70">Drafts</h2>
 							{jobs?.length === 0 && <p className="text-sm text-muted-foreground">Nothing created yet.</p>}
+							{deletedNote && (
+								<p className="text-sm text-emerald-400" role="status" data-testid="create-jobs-deleted">
+									{deletedNote}
+								</p>
+							)}
+							{doomed.length > 0 && (
+								<div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm" data-testid="create-jobs-selection">
+									<span className="min-w-0 flex-1 text-xs text-muted-foreground">
+										{plural(doomed.length, "job")} selected · {plural(doomedCards, "card")} in your collection
+									</span>
+									<Button variant="ghost" size="xs" onClick={() => setSelected(new Set())} data-testid="create-jobs-clear">
+										Clear
+									</Button>
+									<Button variant="outline" size="sm" onClick={askToDelete} data-testid="create-jobs-delete">
+										<Trash2Icon /> Delete selected ({doomed.length})
+									</Button>
+								</div>
+							)}
 							{jobs?.map((j) => (
-								<button
-									key={j.id}
-									type="button"
-									data-testid="create-job"
-									onClick={() => setOpenJob({ id: j.id, kind: j.kind })}
-									className="flex flex-col gap-1.5 rounded-lg border bg-card px-4 py-3 text-left transition-colors hover:bg-accent"
-								>
-									<span className="flex items-center gap-2">
-										<span className="min-w-0 flex-1 truncate text-base">{j.name}</span>
-										<span className="text-xs text-muted-foreground">
-											{KIND_LABEL[j.kind]} · {STATE_LABEL[j.state]}
-											{j.courseId && courses?.some((c) => c.id === j.courseId) && ` · ${courses.find((c) => c.id === j.courseId)?.name}`}
+								<div key={j.id} className="flex items-stretch gap-2" data-testid="create-job-row">
+									<label className="flex items-center px-1" title={j.running ? "Stop the run first" : "Select to delete"}>
+										<input
+											type="checkbox"
+											className="size-4"
+											checked={selected.has(j.id)}
+											disabled={j.running}
+											onChange={() => toggleSelected(j.id)}
+											aria-label={`Select ${j.name} (${new Date(j.createdAt).toLocaleString()})`}
+											data-testid="create-job-select"
+										/>
+									</label>
+									<button
+										type="button"
+										data-testid="create-job"
+										onClick={() => setOpenJob({ id: j.id, kind: j.kind })}
+										className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-lg border bg-card px-4 py-3 text-left transition-colors hover:bg-accent"
+									>
+										<span className="flex items-center gap-2">
+											<span className="min-w-0 flex-1 truncate text-base">{j.name}</span>
+											<span className="text-xs text-muted-foreground">
+												{KIND_LABEL[j.kind]} · {STATE_LABEL[j.state]}
+												{j.courseId && courses?.some((c) => c.id === j.courseId) && ` · ${courses.find((c) => c.id === j.courseId)?.name}`}
+											</span>
 										</span>
-									</span>
-									<span className="h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-										<span className="block h-full bg-sky-400 transition-all" style={{ width: `${j.total === 0 ? 0 : (100 * j.counts.done) / j.total}%` }} />
-									</span>
-									<span className="text-xs text-muted-foreground">
-										{j.counts.done} of {j.total} {j.kind === "lesson" ? "statements" : "pages"} · {j.drafts} drafts · {j.adopted} in your cards
-										{j.counts.error > 0 && <span className="text-red-400"> · {j.counts.error} failed</span>}
-										{j.blocked && <span className="text-red-400"> · needs your attention</span>}
-									</span>
-								</button>
+										<span className="h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+											<span className="block h-full bg-sky-400 transition-all" style={{ width: `${j.total === 0 ? 0 : (100 * j.counts.done) / j.total}%` }} />
+										</span>
+										<span className="text-xs text-muted-foreground">
+											{j.counts.done} of {j.total} {j.kind === "lesson" ? "statements" : "pages"} · {j.drafts} drafts · {j.adopted} in your cards
+											{j.counts.error > 0 && <span className="text-red-400"> · {j.counts.error} failed</span>}
+											{j.blocked && <span className="text-red-400"> · needs your attention</span>}
+										</span>
+									</button>
+								</div>
 							))}
 						</section>
 
@@ -287,6 +363,33 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 					</>
 				)}
 			</div>
+			{confirmDelete && doomed.length > 0 && (
+				<ConfirmDialog
+					testid="jobs-delete"
+					title={`Delete ${plural(doomed.length, "job")}?`}
+					confirmLabel={`Delete ${plural(doomed.length, "job")}`}
+					busyLabel="Deleting…"
+					destructive
+					busy={deleting}
+					onClose={() => setConfirmDelete(false)}
+					onConfirm={() => void deleteSelected()}
+				>
+					<ul className="flex flex-col gap-0.5 text-xs" data-testid="jobs-delete-list">
+						{doomed.map((j) => (
+							<li key={j.id} className="truncate">
+								{j.name} · {new Date(j.createdAt).toLocaleString()} · {plural(j.drafts, "draft")}, {plural(j.cards ?? 0, "card")} in your collection
+							</li>
+						))}
+					</ul>
+					<p>
+						The {doomed.length === 1 ? "job" : "jobs"} and {doomed.length === 1 ? "its" : "their"} drafts and pictures are gone for good.{" "}
+						{doomedCards === 0
+							? "No card in your collection comes from them."
+							: `The ${plural(doomedCards, "card")} made from ${doomed.length === 1 ? "it" : "them"} leave${doomedCards === 1 ? "s" : ""} your collection too — their review history stays.`}
+					</p>
+					{doomedCards > 0 && <p>Your phone drops {doomedCards === 1 ? "it" : "them"} at its next update; answers it gave for {doomedCards === 1 ? "it" : "them"} in the meantime are skipped.</p>}
+				</ConfirmDialog>
+			)}
 		</div>
 	);
 }
