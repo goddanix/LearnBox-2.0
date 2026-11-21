@@ -24,6 +24,7 @@ import {
 	restoreGaps,
 	splitGapRef,
 	textGapNumbers,
+	wantsCovers,
 	weakGapPairs,
 } from "../src/core/gap-dedupe.ts";
 
@@ -250,6 +251,18 @@ describe("the picture follows the text", () => {
 		card.text = "{{c1::Aorta}}"; // typed away by hand
 		assert.deepEqual(Object.keys(liveLabelBoxes(card)), ["1"]);
 		assert.deepEqual(liveLabelBoxes(gapCard("p002-c01", ["Aorta"])), {});
+	});
+
+	it("wants covers for the labels of the gaps still in the text and for the names other cards of the figure ask, nothing else", () => {
+		const image = { bbox: [0, 0, 1, 1] as Box, where: "front" as const, file: "a.png" };
+		assert.equal(wantsCovers(gapCard("p001-c01", ["Aorta"], { image })), false, "no label printed in the picture");
+		assert.equal(wantsCovers(gapCard("p001-c01", ["Aorta"], { image, labelBoxes: { "1": boxes["1"]! } })), true);
+		const gone = gapCard("p001-c01", ["Aorta", "Maxilla"], { image, labelBoxes: { "2": boxes["2"]! } });
+		removeGaps(gone, new Map([[2, "n"]]));
+		assert.equal(wantsCovers(gone), false, "its only label belongs to a gap that was taken out");
+		assert.equal(wantsCovers({ ...gone, otherLabelBoxes: { o1: boxes["3"]! } }), true, "a name another card asks stays covered");
+		assert.equal(wantsCovers(gapCard("p001-c01", ["Aorta"], { image, labelBoxes: { "1": [0.2, 1.4, 0.3, 1.5] } })), false, "a label outside the picture");
+		assert.equal(wantsCovers(gapCard("p001-c01", ["Aorta"], { image: null, labelBoxes: { "1": boxes["1"]! } })), false);
 	});
 
 	const label = (id: string, text: string, bbox: Box, over: Partial<PageLine> = {}): PageLine => ({ id, text, bbox, tight: null, size: 10, src: "pdf", bold: false, italic: false, underline: false, inFigure: true, ...over });

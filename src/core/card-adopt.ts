@@ -80,6 +80,21 @@ export function legendImageHtml(
 	return picture + marks + covers;
 }
 
+const LEGEND_PICTURE = /^<img [^>]*>(?:<span class="legend-(?:mark|cover)"[^>]*><\/span>)*/;
+
+/** The picture part of a whole-figure cloze's Text field (the picture with its markers and covers); "" when the text has none. */
+export const legendPictureOf = (text: string): string => LEGEND_PICTURE.exec(text)?.[0] ?? "";
+
+/**
+ * A study card's Text with its picture part taken from `fresh` (the Text a draft would make now). The gap lines stay as they are:
+ * the learner may have edited them. Unchanged when either text has no picture part.
+ */
+export function withLegendPicture(text: string, fresh: string): string {
+	const old = legendPictureOf(text);
+	const next = legendPictureOf(fresh);
+	return old && next ? next + text.slice(old.length) : text;
+}
+
 /** The job name as a tag part ("Anatomy Lecture 3.pdf" → "Anatomy_Lecture_3_pdf"). */
 export const tagPart = (s: string): string => s.replace(/[^\p{L}\p{N}_-]+/gu, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "") || "Document";
 

@@ -242,11 +242,15 @@ export interface CardPageAdded {
 	redrawn: CardRedrawUndo[];
 }
 
-/** What POST /api/cards/redraw undoes with: a card of the collection and the two pictures it showed before. */
+/**
+ * What POST /api/cards/redraw undoes with: a card of the collection and what it showed before — the two pictures of a mask card, or
+ * (a whole-figure gap card, where `QuestionImage` / `AnswerImage` are "") its Text field.
+ */
 export interface CardRedrawUndo {
 	id: string;
 	QuestionImage: string;
 	AnswerImage: string;
+	Text?: string;
 }
 
 /** POST /api/cards/redraw — the masks of one page (or every page) of a Create job drawn again, and the cards of the collection that now show the new pictures. */

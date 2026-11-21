@@ -1112,7 +1112,7 @@ describe("drawing the masks again", () => {
 
 	it("refuses an undo that is not a list of cards", () => {
 		const { deps } = setup();
-		for (const cards of [undefined, [], "x", [{ id: "a" }], [{ id: "", QuestionImage: "", AnswerImage: "" }], [null]]) {
+		for (const cards of [undefined, [], "x", [{ id: "a" }], [{ id: "", QuestionImage: "", AnswerImage: "" }], [{ id: "a", QuestionImage: "", AnswerImage: "", Text: 5 }], [null]]) {
 			assert.throws(() => undoRedraw({ cards }, deps), (e) => e instanceof StudyInputError && e.status === 400, JSON.stringify(cards));
 		}
 	});
@@ -1420,6 +1420,89 @@ describe("duplicate gaps of whole-figure cards", () => {
 	}
 
 	const SKULL = { 1: ["Aorta", "Vena cava"], 2: ["Aorta", "Pulmonary vein"], 3: ["Valve", "valve"] };
+
+	describe("drawing the pictures of existing gap cards again (the covers lift when the card is turned)", () => {
+		const PICTURE = /^<img [^>]*>(?:<span class="legend-(?:mark|cover)"[^>]*><\/span>)*/;
+		/** The card as it was before the covers were kept apart: its draft has no clean picture, its collection cards show the burned-in picture only. */
+		async function oldCard() {
+			const made = await gapJob(SKULL);
+			const { deps, id, create, study, studyMediaDir } = made;
+			assert.ok((create.readCardPage(id, 1)!.cards[0] as LegendClozeCard).cover, "a new card has its covers apart");
+			adoptCards(id, { courseId: "cardio", cardIds: ["p001-c01"] }, deps);
+			const page = create.readCardPage(id, 1)!; // read after adopting: the draft knows its collection card now
+			const draft = page.cards[0] as LegendClozeCard;
+			const burned = draft.image!.file!;
+			delete draft.cover;
+			create.writeCardPage(id, page);
+			const mine = () => study.readCards().filter((c) => c.origin?.kind === "pdf" && c.origin.draftId === draft.id);
+			for (const c of mine()) {
+				const old = c.fields.Text!.replace(PICTURE, (m) => `<img src="${burned}">${(m.match(/<span class="legend-mark"[^>]*><\/span>/g) ?? []).join("")}`);
+				study.upsertCard({ ...c, fields: { ...c.fields, Text: old.replace("Aorta", "Aorta (my edit)") } });
+			}
+			return { ...made, draft, mine, burned, studyMediaDir };
+		}
+
+		it("is behind while the picture has its covers burned in, and the redraw gives it the clean picture and the covers as pieces", async () => {
+			const { deps, id, create, mine, studyMediaDir } = await oldCard();
+			const before = mine().map((c) => c.fields.Text);
+			assert.equal(before.length, 2);
+			const view = getCardPage({ job: id, page: 1 }, deps);
+			assert.deepEqual([view.cards[0]!.outdated, view.outdated, view.jobOutdated, view.masks, view.jobMasks], [true, 1, 1, 1, 3]);
+
+			const out = await redrawMasks({ job: id, page: 1 }, deps);
+			assert.deepEqual([out.pages, out.pictures, out.cards, out.undo.length, out.failed], [[1], 1, 2, 2, []]);
+			const draft = create.readCardPage(id, 1)!.cards[0] as LegendClozeCard;
+			assert.ok(draft.cover && Object.keys(draft.cover.boxes).length === 2, "the draft keeps its covers apart again");
+			for (const c of mine()) {
+				const text = c.fields.Text!;
+				assert.match(text, /^<img src="[^"]+" data-clean="[^"]+">/);
+				assert.equal((text.match(/class="legend-cover"/g) ?? []).length, 2);
+				assert.ok(text.includes("Aorta (my edit)"), "the gap lines are the learner's, they stay");
+				assert.equal(c.editedAt, NOW.toISOString());
+			}
+			for (const name of [draft.image!.file!, draft.cover!.cleanFile]) assert.ok(fs.existsSync(path.join(studyMediaDir, name)), `${name} is in the collection's media`);
+			assert.deepEqual([getCardPage({ job: id, page: 1 }, deps).outdated, getCardPage({ job: id, page: 1 }, deps).jobOutdated], [0, 0]);
+			assert.deepEqual(out.undo.map((u) => u.Text).sort(), [...before].sort());
+		});
+
+		it("puts the Text back with an undo, and the page then says the card is behind again", async () => {
+			const { deps, id, mine } = await oldCard();
+			const before = mine().map((c) => c.fields.Text);
+			const out = await redrawMasks({ job: id, page: 1 }, deps);
+			assert.notDeepEqual(mine().map((c) => c.fields.Text), before);
+			const undone = undoRedraw({ cards: [...out.undo, { id: "gone", QuestionImage: "", AnswerImage: "", Text: "x" }] }, deps);
+			assert.deepEqual(undone, { restored: 2, missing: 1 });
+			assert.deepEqual(mine().map((c) => c.fields.Text), before);
+			assert.equal(getCardPage({ job: id, page: 1 }, deps).cards[0]!.outdated, true, "the draft has the new picture, the cards are behind");
+			assert.equal((await redrawMasks({ job: id, page: 1 }, deps)).cards, 2, "and drawing it again makes it right");
+		});
+
+		it("leaves a card alone that is already right", async () => {
+			const { deps, id } = await gapJob(SKULL);
+			adoptCards(id, { courseId: "cardio", cardIds: ["p001-c01"] }, deps);
+			const out = await redrawMasks({ job: id, page: 1 }, deps);
+			assert.deepEqual([out.pictures, out.cards, out.undo], [1, 0, []], "a card made today needs nothing");
+		});
+
+		it("points only the cards that are gap cards at the new picture", async () => {
+			const { deps, id, study, mine } = await oldCard();
+			const [first] = mine();
+			study.upsertCard({ ...first!, fields: { ...first!.fields, LegendCloze: "" } });
+			assert.equal((await redrawMasks({ job: id, page: 1 }, deps)).cards, 1, "only the other gap's card shows the new picture");
+		});
+
+		it("does not offer a redraw for a gap card with nothing covered", async () => {
+			const { deps, id, create } = await gapJob(SKULL);
+			const page = create.readCardPage(id, 1)!;
+			const draft = page.cards[0] as LegendClozeCard;
+			delete draft.cover;
+			delete draft.labelBoxes;
+			create.writeCardPage(id, page);
+			const view = getCardPage({ job: id, page: 1 }, deps);
+			assert.deepEqual([view.cards[0]!.outdated, view.masks, view.jobMasks], [false, 0, 2]);
+			await assert.rejects(redrawMasks({ job: id, page: 1 }, deps), (e) => e instanceof StudyInputError && e.status === 400);
+		});
+	});
 
 	it("lists the same term across cards and within one card, apart from the card groups", async () => {
 		const { deps, id, card } = await gapJob(SKULL);

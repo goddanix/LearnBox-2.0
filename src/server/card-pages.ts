@@ -4,13 +4,14 @@
  * and the study ledger; nothing is written here.
  */
 
-import { draftToStudyCards, studyCardId } from "../core/card-adopt.ts";
+import { draftToStudyCards, legendPictureOf, studyCardId } from "../core/card-adopt.ts";
 import { MASK_VERSION } from "../core/card-media.ts";
 import type { CardPageRow, CardPageView } from "../core/contracts/cards.ts";
 import type { CardDraft } from "../core/contracts/create-cards.ts";
 import { CreateInputError } from "../core/contracts.ts";
 import type { StudyCard } from "../core/contracts/study.ts";
 import { pageNumbers } from "../core/create.ts";
+import { wantsCovers } from "../core/gap-dedupe.ts";
 import { StudyInputError } from "../core/study-engine.ts";
 import { cardFaces, plainText } from "../core/study-link.ts";
 import { requireCards } from "./create-cards.ts";
@@ -48,11 +49,26 @@ export function studyCardOf(job: { id: string }, draft: CardDraft, studyById: Re
 	return draft.adopted ? (studyById.get(draft.adopted.cardId) ?? studyById.get(studyCardId(job.id, draft.id))) : undefined;
 }
 
+/** A draft whose picture the redraw draws again: a picture mask, or a whole-figure gap card with names covered in its picture. */
+export function isRedrawable(draft: CardDraft): boolean {
+	if (draft.deleted) return false;
+	if (draft.type === "image_occlusion") return true;
+	return draft.type === "cloze" && draft.legendCloze === true && (draft.cover !== undefined || wantsCovers(draft));
+}
+
 /**
- * An occlusion whose pictures were drawn with an older mask version than today's — or whose card in the collection shows other
- * pictures than the page has now (a redraw that was cut short, or put back). Drawing the page again fixes both.
+ * A picture card whose pictures were drawn with an older rule than today's — an occlusion with an older mask version, a whole-figure
+ * gap card whose covers are still burned into its one picture (they cannot lift when the card is turned) — or whose card in the
+ * collection shows other pictures than the page has now (a redraw that was cut short, or put back). Drawing the page again fixes both.
  */
 export function maskOutdated(job: { id: string; name: string }, draft: CardDraft, study: StudyCard | undefined): boolean {
+	if (draft.type === "cloze") {
+		if (!isRedrawable(draft)) return false;
+		if (!draft.cover) return true;
+		if (!study || study.kind !== "cloze") return false;
+		const fresh = draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: study.courseId, at: "" }).find((c) => c.id === study.id);
+		return Boolean(fresh) && legendPictureOf(fresh!.fields.Text ?? "") !== legendPictureOf(study.fields.Text ?? "");
+	}
 	if (draft.type !== "image_occlusion" || !draft.questionFile) return false;
 	if ((draft.maskV ?? 0) < MASK_VERSION) return true;
 	if (!study || study.kind !== "occlusion") return false;
@@ -110,7 +126,7 @@ export function getCardPage(input: { job?: unknown; page?: unknown }, deps: Crea
 		let jobOutdated = 0;
 		for (const n of pageNumbers(job)) {
 			for (const draft of deps.create.readCardPage(job.id, n)?.cards ?? []) {
-				if (draft.deleted || draft.type !== "image_occlusion") continue;
+				if (!isRedrawable(draft)) continue;
 				jobMasks++;
 				if (maskOutdated(job, draft, studyCardOf(job, draft, studyById))) jobOutdated++;
 			}
@@ -150,7 +166,7 @@ export function getCardPage(input: { job?: unknown; page?: unknown }, deps: Crea
 			skipped: result?.skip ?? false,
 			cards,
 			outdated: cards.filter((c) => c.outdated).length,
-			masks: cards.filter((c) => c.type === "image_occlusion").length,
+			masks: (result?.cards ?? []).filter(isRedrawable).length,
 			jobMasks,
 			jobOutdated,
 			defaults: (() => {

@@ -12,6 +12,7 @@ import type { CardDraft, GapGroup, GapMember, LegendClozeCard, RemovedGap } from
 import type { Box, PageLayout } from "./contracts/page-layout.ts";
 import { bboxOverlapRatio, CLOZE_RE, isGapCard, jaccard, norm, tokens } from "./card-util.ts";
 import { compareRanks, keepRank } from "./card-dedupe.ts";
+import { labelPlacements } from "./card-occlusion.ts";
 
 /** Note of a card thrown away because every one of its gaps was removed. */
 export const GAPS_GONE_NOTE = "All gaps were duplicates";
@@ -237,6 +238,12 @@ export function restoreGaps(card: LegendClozeCard, numbers?: readonly number[]):
 export function liveLabelBoxes(card: LegendClozeCard): Record<string, Box> {
 	const live = textGapNumbers(card.text);
 	return Object.fromEntries(Object.entries(card.labelBoxes ?? {}).filter(([n]) => live.has(n)));
+}
+
+/** Does the picture of this card have labels to cover (the gaps still in the text, and the names other cards of the figure ask)? */
+export function wantsCovers(card: LegendClozeCard): boolean {
+	if (!card.image) return false;
+	return Object.keys(labelPlacements({ ...liveLabelBoxes(card), ...(card.otherLabelBoxes ?? {}) }, card.image.bbox).covers).length > 0;
 }
 
 /** A box lies in the picture when this much of it does. */
