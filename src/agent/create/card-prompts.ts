@@ -334,6 +334,19 @@ der Name, eigene "priority").
 "occlusions". Fehlt eine Verdeckung, ergänze sie. Das Programm zählt danach noch einmal nach.
 `;
 
+/**
+ * Atlas mode only: a card asks at most 10 gaps, so the model splits the labels of a bigger figure into parts of nearly equal size.
+ * The code groups by `part` (card-occlusion.ts `groupLabels`) and cuts any part over 10 by itself.
+ */
+export const LABEL_PART_RULE = `\
+- **Mehr als 10 Beschriftungen: in Teile aufteilen** (nur bei Abbildungen mit MEHR ALS 10 Beschriftungen). Eine Karte fragt \
+höchstens 10 Beschriftungen ab. Gib deshalb JEDER Verdeckung dieser Gruppe zusätzlich "part" an (ganze Zahl: 1, 2, 3 …). Je Teil \
+höchstens 10 Verdeckungen; die Teile sollen möglichst gleich groß sein (23 Beschriftungen → 8 + 8 + 7) und nach Bildregion \
+zusammengehören: benachbarte Strukturen kommen in denselben Teil. Es bleibt bei EINER Gruppe je Abbildung mit EINER Zählung \
+("census") und allen Verdeckungen – lege KEINE zweite Gruppe für dieselbe Abbildung an. Jede Beschriftung gehört in genau einen \
+Teil. Bis 10 Beschriftungen lässt du "part" weg.
+`;
+
 const OCCLUSION_BULLET = /- Nimm NUR wirklich prüfbare[\s\S]*?\(nicht alles auf 1\)\.\n/;
 const BRIEF_FIGURES = /\s*–\s*gilt AUCH für stark beschriftete Abbildungen[\s\S]*?statt sie niedrig zu priorisieren/;
 const EXAMPLE_GROUP = '"figure": {"ref": "F1"}, "occlusions": [{"label": "Aortenklappe"';
@@ -346,16 +359,16 @@ export function cardSystemPrompt(o: CardSystemOptions): string {
 		latin: LATIN_HINTS[o.latin ? "on" : "off"],
 		atlas: ATLAS_HINTS[o.atlas ? "on" : "off"],
 	};
-	const base = o.countLabels ? withLabelCount(SYSTEM_PROMPT) : SYSTEM_PROMPT;
+	const base = o.countLabels ? withLabelCount(SYSTEM_PROMPT, o.atlas) : SYSTEM_PROMPT;
 	if (o.countLabels && o.density === "brief") fill.density = fill.density!.replace(BRIEF_FIGURES, " (beschriftete Abbildungen sind die Ausnahme: dort kommen ALLE Beschriftungen in die Bildverdeckung)");
 	return base.replace(/\{(density|language|latin|atlas)\}/g, (_, key: string) => fill[key]!);
 }
 
 /** MedAnki's prompt with the label-count rule in place of its cap on the labels of a figure. */
-function withLabelCount(prompt: string): string {
+function withLabelCount(prompt: string, atlas: boolean): string {
 	if (!OCCLUSION_BULLET.test(prompt) || !prompt.includes(EXAMPLE_GROUP)) throw new Error("card prompt: the occlusion rule to replace was not found");
 	return prompt
-		.replace(OCCLUSION_BULLET, () => LABEL_COUNT_RULE)
+		.replace(OCCLUSION_BULLET, () => LABEL_COUNT_RULE + (atlas ? LABEL_PART_RULE : ""))
 		.replace("eine Verdeckung je wichtigem Legendeneintrag", "eine Verdeckung je Legendeneintrag")
 		.replace(EXAMPLE_GROUP, () => '"figure": {"ref": "F1"}, "census": {"count": 3, "labels": [["L7"], ["L9"], ["L11"]], "excluded": ["L1"]}, "occlusions": [{"label": "Aortenklappe"');
 }

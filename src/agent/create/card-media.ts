@@ -265,6 +265,8 @@ export async function realizeImage(card: CardDraft, io: PageMediaIo): Promise<vo
 			}
 			covers = placed.covers;
 		}
+		// The names the other cards of a split figure ask stay covered here (always: they are no gap of this card).
+		if (card.otherLabelBoxes) Object.assign(covers, labelPlacements(card.otherLabelBoxes, card.image.bbox).covers);
 		if (!card.edited && Object.values(card.markerNums).some((n) => n.trim() !== "")) {
 			const hiRes = await io.region(card.image.bbox, 2200);
 			const tmp = path.join(io.mediaDir, `.ocr_marker_${card.id}.png`);

@@ -275,6 +275,25 @@ describe("a whole-figure cloze with labels printed in the picture", () => {
 		assert.ok(near(at(picture, 86, 63), [20, 20, 20]), "the label stays visible");
 	});
 
+	it("covers the labels another card of a split figure asks as well, with no gap or marker of its own for them", async () => {
+		const c = cloze({ text: "{{c1::Aorta}}", labelBoxes: { "1": bars[0]! }, otherLabelBoxes: { o1: bars[1]! } });
+		await realizeImage(c, io());
+		const picture = await read(c);
+		assert.ok(near(at(picture, 86, 63), GREY), "its own label is covered");
+		assert.ok(near(at(picture, 280, 190), GREY), "the other card's label is covered too");
+		assert.deepEqual(Object.keys(c.cover!.boxes), ["1", "o1"]);
+		assert.deepEqual(Object.keys(c.markerBoxes), ["1"], "only the own gap has a marker");
+	});
+
+	it("keeps the other cards' labels covered even when the gap of the card itself was taken out of the text", async () => {
+		const c = cloze({ text: "", labelBoxes: { "1": bars[0]! }, otherLabelBoxes: { o1: bars[1]! } });
+		await realizeImage(c, io());
+		const picture = await read(c);
+		assert.ok(near(at(picture, 86, 63), [20, 20, 20]), "the removed gap's label shows");
+		assert.ok(near(at(picture, 280, 190), GREY));
+		assert.deepEqual(Object.keys(c.cover!.boxes), ["o1"]);
+	});
+
 	it("drawLabelCovers fits the masks to the glyphs: the background just outside a label stays", async () => {
 		const r = await pngToRaster((await drawLabelCovers(figure(400, 300, bars), bars)).toBuffer("image/png"));
 		assert.deepEqual(at(r, 86, 63), GREY);

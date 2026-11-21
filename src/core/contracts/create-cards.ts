@@ -147,6 +147,11 @@ export interface LegendClozeCard extends CardBase {
 	 * the shared picture is drawn with these labels covered, the asked one gets its marker from its box. Absent on older cards.
 	 */
 	labelBoxes?: Record<string, Box>;
+	/**
+	 * Labels printed in the picture that the OTHER cards of the same figure ask (a figure with more than 10 labels is split into
+	 * cards of at most 10 gaps): "o1", "o2" … → page-normalised box. They stay covered grey on every face of this card.
+	 */
+	otherLabelBoxes?: Record<string, Box>;
 	/** The covers of the picture as separate pieces, so the review can take the asked label's cover away when it turns the card (absent when nothing is covered, and on older cards). */
 	cover?: LabelCover;
 	/**
@@ -191,6 +196,8 @@ export interface OcclusionCard extends CardBase {
 	maskExact: boolean;
 	label: string;
 	hint: string;
+	/** The part of the figure the model put this label in (1, 2 …; at most 10 labels each): only the whole-figure mode splits a figure by it. */
+	part?: number;
 	/** The mask(s) of THIS card, page-normalised. */
 	boxes: Box[];
 	/** The printed number inside the figure, when the label sits in a legend. */

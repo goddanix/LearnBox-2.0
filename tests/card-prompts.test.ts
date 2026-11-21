@@ -118,6 +118,15 @@ describe("the label-count rule for labelled figures (Learnbox's own, not MedAnki
 		for (const word of ["ZÄHLEN:", "VERDECKEN:", "NACHZÄHLEN:", '"excluded"']) assert.ok(counted.includes(word), word);
 	});
 
+	it("asks for parts of at most 10 labels in the atlas mode only", () => {
+		assert.ok(counted.includes("Mehr als 10 Beschriftungen: in Teile aufteilen"));
+		assert.ok(counted.includes('"part"') && counted.includes("8 + 8 + 7") && counted.includes("höchstens 10"));
+		const notAtlas = cardSystemPrompt({ density: "brief", language: "en", latin: false, atlas: false, countLabels: true });
+		assert.ok(!notAtlas.includes("in Teile aufteilen") && !notAtlas.includes('"part"'), "single masks have no parts");
+		assert.ok(!plain.includes('"part"'), "MedAnki's text is untouched");
+		assert.ok(!/\{(density|language|latin|atlas)\}/.test(counted));
+	});
+
 	it("shows the census in the answer's example and leaves no placeholder behind", () => {
 		assert.ok(counted.includes('"census": {"count": 3, "labels": [["L7"], ["L9"], ["L11"]], "excluded": ["L1"]}'));
 		assert.ok(!/\{(density|language|latin|atlas)\}/.test(counted));

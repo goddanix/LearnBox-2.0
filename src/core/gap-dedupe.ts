@@ -259,7 +259,7 @@ export function placeNewGaps(card: LegendClozeCard, layout: Pick<PageLayout, "li
 		const key = String(g.n);
 		if (card.labelBoxes?.[key] || card.markerBoxes[key]) continue;
 		const term = norm(g.answer);
-		const taken = Object.values(liveLabelBoxes(card)); // a label of a gap that was taken out is free again
+		const taken = [...Object.values(liveLabelBoxes(card)), ...Object.values(card.otherLabelBoxes ?? {})]; // a label of a gap that was taken out is free again; one another card of the figure asks is not
 		const line = layout.lines.find((l) => {
 			if (l.src === "legend" || norm(l.text) !== term) return false;
 			const box = l.tight ?? l.bbox;

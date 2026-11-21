@@ -79,6 +79,14 @@ interface ResolvedLabel {
 	hint: string;
 	markerBbox: Box | null;
 	tier: ReturnType<typeof clampTier>;
+	/** The part of the figure the model put the label in (whole-figure mode); null when it named none. */
+	part: number | null;
+}
+
+/** The "part" of an occlusion: a whole number from 1 on; anything else is no part. */
+function partOf(v: unknown): number | null {
+	const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+	return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 99 ? n : null;
 }
 
 /** Occlusion specs of a raw card → one card per covered label. Refused labels come back in `dropped`. */
@@ -115,6 +123,7 @@ export function expandOcclusion(
 			markerBbox: validBbox(o.marker_bbox) ? clampBbox(o.marker_bbox) : null,
 			// Every label has its own tier (not every structure of a figure is equally important); without one the group's tier counts.
 			tier: "priority" in o ? clampTier(o.priority) : base.tier,
+			part: partOf(o.part),
 		});
 	}
 	if (resolved.length === 0) return { cards: [], dropped: [...dropped, { reason: "No valid occlusion", raw }] };
@@ -167,6 +176,7 @@ export function expandOcclusion(
 			maskExact: Boolean(raw.user_drawn),
 			label: r.label,
 			hint: r.hint,
+			...(r.part ? { part: r.part } : {}),
 			boxes: r.boxes,
 			markerBbox: r.markerBbox,
 			allBoxes: [...allBoxes],
@@ -250,11 +260,66 @@ export function labelPlacements(
 	return { covers, markers };
 }
 
+/** A whole-figure card asks at most this many gaps; a figure with more labels is split into several cards. */
+export const MAX_GAPS_PER_CARD = 10;
+
 /**
- * The atlas mode's alternative to single occlusions: ONE cloze card with the untouched figure (always
- * visible) and its whole legend underneath — each structure its own gap, the printed number stays visible,
- * only the term is hidden. One note makes several cards (one per gap), so every structure is asked on its
- * own and they all share the picture.
+ * Which labels of a figure go on the same card: indices into `labels`, at most `max` per group. The model's own parts
+ * (`part`) are kept; a part with more than `max` labels is cut into pieces of nearly equal size (23 → 8 + 8 + 7), walking
+ * the figure top to bottom, left to right, so each piece is a region. A label the model gave no part (all of them, when it
+ * named none; the ones a recount added) joins the nearest group that still has room, else groups of its own, cut the
+ * same way. Within a group the model's order stays.
+ */
+export function groupLabels(labels: readonly { part: number | null; box: Box }[], max = MAX_GAPS_PER_CARD): number[][] {
+	const centre = (i: number): [number, number] => [(labels[i]!.box[0] + labels[i]!.box[2]) / 2, (labels[i]!.box[1] + labels[i]!.box[3]) / 2];
+	/** One group, or — when it is too big — pieces of nearly equal size along the walk through the figure. */
+	const cut = (members: number[]): number[][] => {
+		if (members.length <= max) return [members];
+		const pieces = Math.ceil(members.length / max);
+		const walk = [...members].sort((a, b) => centre(a)[1] - centre(b)[1] || centre(a)[0] - centre(b)[0] || a - b);
+		const out: number[][] = [];
+		let from = 0;
+		for (let p = 0; p < pieces; p++) {
+			const size = Math.floor(walk.length / pieces) + (p < walk.length % pieces ? 1 : 0);
+			out.push(walk.slice(from, from + size));
+			from += size;
+		}
+		return out;
+	};
+
+	const byPart = new Map<number, number[]>();
+	const free: number[] = [];
+	labels.forEach((l, i) => {
+		if (l.part === null) free.push(i);
+		else byPart.set(l.part, [...(byPart.get(l.part) ?? []), i]);
+	});
+	const groups = [...byPart.keys()].sort((a, b) => a - b).flatMap((key) => cut(byPart.get(key)!));
+	const rest: number[] = [];
+	for (const i of free) {
+		const [x, y] = centre(i);
+		let best: number[] | null = null;
+		let bestDist = Infinity;
+		for (const g of groups) {
+			if (g.length >= max) continue;
+			const d = Math.min(...g.map((k) => Math.hypot(centre(k)[0] - x, centre(k)[1] - y)));
+			if (d < bestDist) {
+				best = g;
+				bestDist = d;
+			}
+		}
+		if (best) best.push(i);
+		else rest.push(i);
+	}
+	groups.push(...(rest.length > 0 ? cut(rest) : []));
+	return groups.map((g) => g.sort((a, b) => a - b));
+}
+
+/**
+ * The atlas mode's alternative to single occlusions: a cloze card with the figure (always visible) and its legend
+ * underneath — each structure its own gap, the printed number stays visible, only the term is hidden. One note makes
+ * several cards (one per gap), so every structure is asked on its own and they all share the picture. A figure with
+ * more than `MAX_GAPS_PER_CARD` labels is split into several such cards (see `groupLabels`); the names printed in the
+ * picture that a card does not ask stay covered on it.
  */
 export function expandWholeImage(
 	raw: Record<string, unknown>,
@@ -271,14 +336,21 @@ export function expandWholeImage(
 	const figHint = resolveFigureHint(raw, layout, prelim);
 	const fig: Box = figHint ? padBbox(figHint, 0.015) : expanded[0]!.figureBbox;
 
-	const gaps: string[] = [];
-	const markerBoxes: Record<string, Box> = {};
-	const markerNums: Record<string, string> = {};
-	const labelBoxes: Record<string, Box> = {};
-	let anyEstimated = false;
-	expanded.forEach((c, k) => {
-		const i = k + 1;
-		if (!c.label) return;
+	/** What one named structure brings to a card: its gap line, and where it stands in the picture. */
+	interface Entry {
+		part: number | null;
+		box: Box;
+		label: string;
+		n: string;
+		estimated: boolean;
+		/** Figure-local box of the printed number in the picture, when the model found it. */
+		marker: Box | null;
+		/** Page-normalised box of the name when it is printed in the picture as text (and so gets covered). */
+		printed: Box | null;
+	}
+	const entries: Entry[] = [];
+	for (const c of expanded) {
+		if (!c.label) continue;
 		let n = "";
 		for (const id of c.sourceIds) {
 			n = leadingNumber(lines.get(id)?.text);
@@ -287,38 +359,59 @@ export function expandWholeImage(
 		// No usable leading number through the referenced lines (e.g. the model marked the digit in the picture
 		// with an estimated box): look for a numbered line near the box.
 		if (!n && c.boxes.length > 0) n = nearbyNumberLabel(layout, c.boxes[0]!);
-		if (c.needsCheck) anyEstimated = true;
-		if (c.markerBbox) {
-			// Figure-local to the picture SHOWN here (`fig`), not to the occlusion's figure box — they can differ.
-			markerBoxes[String(i)] = toLocal(c.markerBbox, fig);
-			markerNums[String(i)] = n;
-		} else if (printedAsText(c, lines) && c.boxes.length > 0) {
+		let printed: Box | null = null;
+		// Figure-local to the picture SHOWN here (`fig`), not to the occlusion's figure box — they can differ.
+		const marker = c.markerBbox ? toLocal(c.markerBbox, fig) : null;
+		if (!marker && printedAsText(c, lines) && c.boxes.length > 0) {
 			// The name stands in the picture as plain text (no printed number to point at): the picture is drawn with it covered and
 			// the gap's marker sits on it — otherwise the figure would show every answer and nothing says which structure is asked.
 			const box = union(c.boxes);
-			if (bboxOverlapRatio(box, fig) >= LABEL_INSIDE_RATIO) labelBoxes[String(i)] = box;
+			if (bboxOverlapRatio(box, fig) >= LABEL_INSIDE_RATIO) printed = box;
 		}
-		gaps.push(`${n ? `${n} ` : ""}{{c${i}::${c.label}}}`);
-	});
-	if (gaps.length === 0) return { cards: [], dropped: [...dropped, { reason: "No named structures for a whole-figure card", raw }] };
+		entries.push({ part: c.part ?? null, box: union(c.boxes), label: c.label, n, estimated: c.needsCheck, marker, printed });
+	}
+	if (entries.length === 0) return { cards: [], dropped: [...dropped, { reason: "No named structures for a whole-figure card", raw }] };
 
-	const placed = labelPlacements(labelBoxes, fig);
-	Object.assign(markerBoxes, placed.markers);
-	for (const key of Object.keys(placed.markers)) markerNums[key] = "";
-	const card: LegendClozeCard = {
-		...base,
-		id: "",
-		type: "cloze",
-		text: gaps.join("\n"),
-		image: { bbox: [...fig] as Box, where: "front", file: null },
-		tags: [...base.tags],
-		legendCloze: true,
-		markerBoxes,
-		markerNums,
-		...(Object.keys(labelBoxes).length > 0 ? { labelBoxes } : {}),
-		warnings: anyEstimated ? ["Some terms are anchored on estimated boxes — please check the picture and the numbering"] : [],
-	};
-	return { cards: [card], dropped, ...(check ? { check } : {}) };
+	const cards = groupLabels(entries).map((members): LegendClozeCard => {
+		const own = new Set(members);
+		const gaps: string[] = [];
+		const markerBoxes: Record<string, Box> = {};
+		const markerNums: Record<string, string> = {};
+		const labelBoxes: Record<string, Box> = {};
+		members.forEach((k, j) => {
+			const e = entries[k]!;
+			const key = String(j + 1);
+			if (e.marker) {
+				markerBoxes[key] = e.marker;
+				markerNums[key] = e.n;
+			} else if (e.printed) labelBoxes[key] = e.printed;
+			gaps.push(`${e.n ? `${e.n} ` : ""}{{c${j + 1}::${e.label}}}`);
+		});
+		// The names of the other cards' gaps stay covered here.
+		const otherLabelBoxes: Record<string, Box> = {};
+		entries.forEach((e, k) => {
+			if (!own.has(k) && e.printed) otherLabelBoxes[`o${Object.keys(otherLabelBoxes).length + 1}`] = e.printed;
+		});
+
+		const placed = labelPlacements(labelBoxes, fig);
+		Object.assign(markerBoxes, placed.markers);
+		for (const key of Object.keys(placed.markers)) markerNums[key] = "";
+		return {
+			...base,
+			id: "",
+			type: "cloze",
+			text: gaps.join("\n"),
+			image: { bbox: [...fig] as Box, where: "front", file: null },
+			tags: [...base.tags],
+			legendCloze: true,
+			markerBoxes,
+			markerNums,
+			...(Object.keys(labelBoxes).length > 0 ? { labelBoxes } : {}),
+			...(Object.keys(otherLabelBoxes).length > 0 ? { otherLabelBoxes } : {}),
+			warnings: members.some((k) => entries[k]!.estimated) ? ["Some terms are anchored on estimated boxes — please check the picture and the numbering"] : [],
+		};
+	});
+	return { cards, dropped, ...(check ? { check } : {}) };
 }
 
 /**

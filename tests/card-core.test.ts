@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { autoMark, DUPLICATE_NOTE, findGroups, hashDistance, keepRank } from "../src/core/card-dedupe.ts";
-import { boxesForIds, expandOcclusion, expandWholeImage, indexLines, labelPlacements, leadingNumber, mergeOcclusionGroups, nearbyNumberLabel } from "../src/core/card-occlusion.ts";
+import { boxesForIds, expandOcclusion, expandWholeImage, groupLabels, indexLines, labelPlacements, leadingNumber, MAX_GAPS_PER_CARD, mergeOcclusionGroups, nearbyNumberLabel } from "../src/core/card-occlusion.ts";
 import { cleanCardSettings } from "../src/core/card-settings.ts";
 import { cardId, evidenceWarnings, isEvidenceWarning, NO_FIGURE_REASON, normalizePage, qualityWarnings } from "../src/core/card-normalize.ts";
 import { NOT_COUNTED_WARNING } from "../src/core/label-census.ts";
@@ -307,6 +307,111 @@ describe("occlusion expansion", () => {
 			assert.ok(markers["1"]![0] < covers["1"]![0] && markers["1"]![2] > covers["1"]![2]);
 			assert.deepEqual(labelPlacements(undefined, [0, 0, 1, 1]), { covers: {}, markers: {} });
 		});
+	});
+
+	describe("a figure with more than 10 labels is split into cards of at most 10 gaps", () => {
+		// 23 names printed in the picture (F1 = [0.1,0.1,0.9,0.7]): a column of rows, top to bottom.
+		const many = (n: number) =>
+			Array.from({ length: n }, (_, i) => {
+				const y = 0.12 + i * 0.02;
+				return line(`O${i + 1}`, `Name ${i + 1}`, [0.7, y, 0.8, y + 0.015], { src: "ocr", tight: [0.7, y + 0.001, 0.8, y + 0.014] });
+			});
+		const split = (n: number, extra: (i: number) => Record<string, unknown> = () => ({})) => {
+			const ls = indexLines(layoutOf(many(n)));
+			const occlusions = Array.from({ length: n }, (_, i) => ({ label: `Term ${i + 1}`, ids: [`O${i + 1}`], ...extra(i) }));
+			return expandWholeImage({ figure: { ref: "F1" }, occlusions }, baseInit(), { figures, lines: [...ls.values()] }, ls, SETTINGS).cards;
+		};
+
+		it("keeps a figure of up to 10 labels on one card, without 'other' labels", () => {
+			const cards = split(MAX_GAPS_PER_CARD);
+			assert.equal(cards.length, 1);
+			assert.equal(cards[0]!.otherLabelBoxes, undefined);
+		});
+
+		it("cuts 23 labels the model gave no part into 8 + 8 + 7 along the figure, each card numbering its gaps from 1", () => {
+			const cards = split(23);
+			assert.deepEqual(cards.map((c) => Object.keys(c.labelBoxes ?? {}).length), [8, 8, 7]);
+			assert.equal(cards[0]!.text.split("\n")[0], "{{c1::Term 1}}");
+			assert.equal(cards[1]!.text.split("\n")[0], "{{c1::Term 9}}");
+			assert.equal(cards[2]!.text.split("\n").at(-1), "{{c7::Term 23}}");
+		});
+
+		it("covers the labels the other cards ask: every label of the figure is covered on every card", () => {
+			for (const c of split(23)) {
+				const own = Object.keys(c.labelBoxes ?? {}).length;
+				const others = Object.keys(c.otherLabelBoxes ?? {});
+				assert.equal(own + others.length, 23);
+				assert.deepEqual(others, others.map((_, i) => `o${i + 1}`));
+				assert.deepEqual(Object.keys(c.markerBoxes), Object.keys(c.labelBoxes ?? {}), "only the own gaps get a marker");
+			}
+			const [first, second] = split(23);
+			const ownOfFirst = Object.values(first!.labelBoxes!).map((b) => b.join());
+			const otherOfSecond = Object.values(second!.otherLabelBoxes!).map((b) => b.join());
+			for (const b of ownOfFirst) assert.ok(otherOfSecond.includes(b), "the first card's labels are covered on the second");
+		});
+
+		it("follows the parts the model gave, in order of the part numbers", () => {
+			const cards = split(14, (i) => ({ part: i < 5 ? 2 : 1 }));
+			assert.deepEqual(cards.map((c) => c.text.split("\n").length), [9, 5]);
+			assert.ok(cards[0]!.text.startsWith("{{c1::Term 6}}"), "part 1 first");
+			assert.ok(cards[1]!.text.startsWith("{{c1::Term 1}}"));
+		});
+
+		it("cuts a part that is over 10 by itself, and ignores a part that is no whole number", () => {
+			assert.deepEqual(split(21, () => ({ part: 1 })).map((c) => c.text.split("\n").length), [7, 7, 7]);
+			assert.equal(split(5, () => ({ part: "x" })).length, 1);
+			assert.equal(split(5, () => ({ part: 0 })).length, 1);
+			assert.equal(split(4, (i) => ({ part: String(i % 2 + 1) })).length, 2, "a part written as text counts");
+		});
+
+		it("numbered figures split too; their printed numbers stay visible (nothing is covered)", () => {
+			const ls = indexLines(layoutOf(Array.from({ length: 12 }, (_, i) => line(`L${i + 1}`, `${i + 1} Structure ${i + 1}`, [0.7, 0.12 + i * 0.03, 0.9, 0.13 + i * 0.03]))));
+			const occlusions = Array.from({ length: 12 }, (_, i) => ({ label: `Structure ${i + 1}`, ids: [`L${i + 1}`], marker_bbox: [0.2 + i * 0.01, 0.3, 0.21 + i * 0.01, 0.31] }));
+			const { cards } = expandWholeImage({ figure: { ref: "F1" }, occlusions }, baseInit(), { figures, lines: [...ls.values()] }, ls, SETTINGS);
+			assert.deepEqual(cards.map((c) => Object.keys(c.markerBoxes).length), [6, 6]);
+			assert.ok(cards.every((c) => c.otherLabelBoxes === undefined && c.labelBoxes === undefined));
+			assert.equal(cards[1]!.text.split("\n")[0], "7 {{c1::Structure 7}}", "the gap keeps its printed number");
+		});
+	});
+});
+
+describe("groupLabels", () => {
+	const at = (part: number | null, y: number, x = 0.5) => ({ part, box: [x, y, x + 0.05, y + 0.02] as Box });
+
+	it("one group for up to 10 labels, whatever order they come in", () => {
+		assert.deepEqual(groupLabels(Array.from({ length: 10 }, (_, i) => at(null, 0.9 - i * 0.05))), [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]);
+	});
+
+	it("walks the figure top to bottom, left to right, and keeps the model's order inside a group", () => {
+		// model order is shuffled; positions: indices 0..11 → y descending for 0..5, ascending for 6..11
+		const labels = [...Array.from({ length: 6 }, (_, i) => at(null, 0.8 - i * 0.1)), ...Array.from({ length: 6 }, (_, i) => at(null, 0.05 + i * 0.1, 0.1))];
+		const groups = groupLabels(labels);
+		assert.deepEqual(groups.map((g) => g.length), [6, 6]);
+		const topHalf = labels.map((l, i) => ({ i, y: l.box[1] })).sort((a, b) => a.y - b.y).slice(0, 6).map((e) => e.i).sort((a, b) => a - b);
+		assert.deepEqual(groups[0], topHalf);
+		for (const g of groups) assert.deepEqual(g, [...g].sort((a, b) => a - b));
+	});
+
+	it("lets a label without a part join the nearest group that has room, else makes its own", () => {
+		const top = Array.from({ length: 10 }, (_, i) => at(1, 0.1 + i * 0.01));
+		const bottom = Array.from({ length: 4 }, (_, i) => at(2, 0.8 + i * 0.01));
+		const groups = groupLabels([...top, ...bottom, at(null, 0.12), at(null, 0.78)]);
+		assert.deepEqual(groups.map((g) => g.length), [10, 6]);
+		assert.ok(groups[1]!.includes(15), "the label near the bottom group joins it");
+		assert.ok(groups[1]!.includes(14), "the top group is full: the label near it goes to the one with room");
+		const none = groupLabels([...top, at(null, 0.12)]);
+		assert.deepEqual(none.map((g) => g.length), [10, 1], "no group has room: it stands alone");
+	});
+
+	it("never makes a group bigger than the limit", () => {
+		for (const n of [1, 10, 11, 20, 21, 55, 100]) {
+			const groups = groupLabels(Array.from({ length: n }, (_, i) => at(null, i / 120)));
+			assert.ok(groups.every((g) => g.length >= 1 && g.length <= MAX_GAPS_PER_CARD), String(n));
+			assert.equal(groups.flat().length, n);
+			assert.equal(new Set(groups.flat()).size, n);
+			const sizes = groups.map((g) => g.length);
+			assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, `${n} → ${sizes}`);
+		}
 	});
 });
 
@@ -680,12 +785,16 @@ describe("counting the labels of a figure", () => {
 		assert.deepEqual(r.labelChecks?.map((c) => [c.rawIndex, c.listed, c.covered, c.missing.length]), [[0, 36, 36, 0]]);
 	});
 
-	it("puts all 36 into the one whole-figure card of the atlas mode", () => {
+	it("splits all 36 into whole-figure cards of the atlas mode with at most 10 gaps each (4 × 9), none lost", () => {
 		const r = normalizePage({ cards: [group(36)] }, layout, 1, { ...SETTINGS, wholeImageCards: true }, 1, { requireCensus: true });
-		assert.equal(r.cards.length, 1);
-		const card = r.cards[0] as CardDraft & { text: string };
-		assert.ok(card.text.includes("{{c36::Structure 36}}"));
-		assert.deepEqual(card.warnings, []);
+		assert.equal(r.cards.length, 4);
+		const texts = r.cards.map((c) => (c as CardDraft & { text: string }).text);
+		assert.deepEqual(texts.map((t) => t.split("\n").length), [9, 9, 9, 9]);
+		const all = texts.join("\n");
+		for (let i = 1; i <= 36; i++) assert.ok(all.includes(`::Structure ${i}}}`), `Structure ${i}`);
+		assert.deepEqual(r.cards.map((c) => c.id), ["p001-c01", "p001-c02", "p001-c03", "p001-c04"]);
+		assert.deepEqual(r.cards.flatMap((c) => c.warnings), []);
+		assert.deepEqual(r.labelChecks?.map((c) => [c.rawIndex, c.listed, c.covered, c.missing.length]), [[0, 36, 36, 0]]);
 	});
 
 	it("shows a gap on the first card of the group: how many, and which labels are missing", () => {
