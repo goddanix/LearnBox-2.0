@@ -7,6 +7,7 @@ import {
 	cardDocument,
 	mcqCorrect,
 	mcqSuggestedGrade,
+	mediaNamesOf,
 	renderCloze,
 	renderFace,
 	resolveMedia,
@@ -126,6 +127,54 @@ describe("study card rendering", () => {
 		assert.match(back.html, /cloze"><span class="legend-gap"[^>]*>Nervus radialis/);
 		assert.match(back.html, /class="extra">Merkhilfe/);
 		assert.match(back.html, /class="source">Skript/);
+	});
+
+	describe("Bildcloze with covers laid over the clean picture", () => {
+		const COVERED = make({
+			kind: "cloze",
+			variant: 1,
+			fields: {
+				Text:
+					'<img src="arm_covered.png" data-clean="arm_clean.png">' +
+					'<span class="legend-mark" data-n="1" data-box="0.1,0.2,0.3,0.4" data-shape="box"></span>' +
+					'<span class="legend-mark" data-n="2" data-box="0.5,0.5,0.75,0.9" data-shape="box"></span>' +
+					'<span class="legend-cover" data-n="1" data-box="0.1,0.2,0.3,0.4"></span>' +
+					'<span class="legend-cover" data-n="2" data-box="0.5,0.5,0.75,0.9"></span>' +
+					'<span class="legend-cover" data-box="0.8,0.1,0.9,0.2"></span><br>' +
+					'<div>1: {{c1::<span class="legend-gap" data-n="1">A</span>}}</div><div>2: {{c2::<span class="legend-gap" data-n="2">B</span>}}</div>',
+				LegendCloze: "1",
+			},
+		});
+		const covers = (html: string): string[] => [...html.matchAll(/<span class="legend-cover" style="([^"]*)"><\/span>/g)].map((m) => m[1]!);
+
+		it("front: the clean picture with every grey field over it, the asked label's frame on top", () => {
+			const front = renderFace(COVERED, "front", resolve).html;
+			assert.match(front, /bcsv-imgwrap"><img src="data:x\/arm_clean\.png">/);
+			assert.doesNotMatch(front, /arm_covered|data-clean/);
+			assert.deepEqual(covers(front), ["left:10%;top:20%;width:20%;height:20%", "left:50%;top:50%;width:25%;height:40%", "left:80%;top:10%;width:10%;height:10%"]);
+			assert.ok(front.indexOf("legend-cover") < front.indexOf("legend-mark"), "the frame sits above the covers");
+		});
+
+		it("back: the asked label's cover is gone, the frame stays, every other cover stays", () => {
+			const back = renderFace(COVERED, "back", resolve).html;
+			assert.deepEqual(covers(back), ["left:10%;top:20%;width:20%;height:20%", "left:80%;top:10%;width:10%;height:10%"]);
+			assert.match(back, /legend-mark" data-shape="box" style="left:50%;top:50%;width:25%;height:40%"/);
+			assert.deepEqual(covers(renderFace({ ...COVERED, variant: 0 }, "back", resolve).html), ["left:50%;top:50%;width:25%;height:40%", "left:80%;top:10%;width:10%;height:10%"]);
+		});
+
+		it("a card without covers (older cards, a picture with printed digits) renders as before", () => {
+			const plain = renderFace(BILD, "back", resolve).html;
+			assert.doesNotMatch(plain, /legend-cover/);
+			assert.match(plain, /bcsv-imgwrap"><img src="data:x\/arm\.png">/);
+		});
+
+		it("the media a phone has to hold is the clean picture, not the covered one", () => {
+			assert.deepEqual(mediaNamesOf(COVERED), ["arm_clean.png"]);
+		});
+
+		it("the cover is styled like the grey fields of the burned-in picture", () => {
+			assert.match(CARD_CSS, /\.legend-cover \{[^}]*position:absolute[^}]*rgb\(110,124,145\)/);
+		});
 	});
 
 	it("Bildcloze with more than 8 gaps wraps the legend in two columns", () => {

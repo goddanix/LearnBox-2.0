@@ -216,6 +216,27 @@ describe("a whole-figure cloze with labels printed in the picture", () => {
 		assert.match(c.image!.file!, /^img_p003-c07_[0-9a-f]{8}\.(png|jpg)$/);
 	});
 
+	it("also saves the clean picture and the grey fields as pieces, where the burned-in picture has them", async () => {
+		const c = cloze();
+		await realizeImage(c, io());
+		assert.match(c.cover!.cleanFile, /^img_p003-c07_clean_[0-9a-f]{8}\.(png|jpg)$/);
+		assert.deepEqual(Object.keys(c.cover!.boxes), ["1", "2"]);
+		const clean = await pngToRaster(fs.readFileSync(path.join(dir, c.cover!.cleanFile)));
+		assert.ok(near(at(clean, 86, 63), [20, 20, 20]), "nothing is covered in the clean picture: the label shows");
+		const [x0, y0, x1, y1] = c.cover!.boxes["1"]!;
+		const covered = await read(c);
+		// the middle of the piece is grey in the burned-in picture, and the piece sits around the label like the grey field does
+		assert.ok(near(at(covered, Math.round(((x0 + x1) / 2) * covered.width), Math.round(((y0 + y1) / 2) * covered.height)), GREY));
+		assert.ok(x0 < bars[0]![0] + 0.01 && x1 > bars[0]![2] - 0.01 && y0 < bars[0]![1] + 0.02 && y1 > bars[0]![3] - 0.02, "it spans the label");
+		assert.ok(near(at(covered, Math.round((x0 - 0.03) * covered.width), Math.round(((y0 + y1) / 2) * covered.height)), [255, 255, 255]), "and ends at the field's edge");
+	});
+
+	it("a picture without covers has no cover pieces and drops the ones of an earlier rendering", async () => {
+		const c = cloze({ cover: { cleanFile: "old.png", boxes: { "1": [0, 0, 0.1, 0.1] } }, labelBoxes: undefined });
+		await realizeImage(c, io());
+		assert.equal(c.cover, undefined);
+	});
+
 	it("puts each gap's marker on its label, framing it, with no number to look for", async () => {
 		const c = cloze();
 		const recognized: string[] = [];

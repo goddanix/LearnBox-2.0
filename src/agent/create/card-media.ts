@@ -144,11 +144,21 @@ export async function drawOcclusionPair(base: Raster, card: Parameters<typeof ma
 	return { question, answer, coverRatio: covered / (base.width * base.height) };
 }
 
+/** The pixel rectangles the labels' grey fields take in the picture (figure-local boxes in, fitted to the glyphs). */
+export function planLabelCovers(base: Raster, covers: readonly Box[]): number[][] {
+	return planMasks(base, [], covers).others;
+}
+
 /** The shared picture of a whole-figure cloze with the labels that stand in it covered grey (figure-local boxes, fitted to the glyphs). */
 export async function drawLabelCovers(base: Raster, covers: readonly Box[]): Promise<Canvas> {
+	return drawLabelCoverRects(base, planLabelCovers(base, covers));
+}
+
+/** The picture with the grey fields at these pixel rectangles. */
+export async function drawLabelCoverRects(base: Raster, rects: readonly (readonly number[])[]): Promise<Canvas> {
 	const canvas = await canvasOf(base);
 	const ctx = canvas.getContext("2d");
-	for (const r of planMasks(base, [], covers).others) drawMask(ctx, r, MASK_INACTIVE, false);
+	for (const r of rects) drawMask(ctx, r, MASK_INACTIVE, false);
 	return canvas;
 }
 
@@ -237,7 +247,7 @@ export async function realizeMedia(result: CardPageResult, io: PageMediaIo): Pro
 /** The context picture of ONE card (a picture question, a process, a whole-figure cloze). */
 export async function realizeImage(card: CardDraft, io: PageMediaIo): Promise<void> {
 	if (!card.image) return;
-	let covers: Box[] = [];
+	let covers: Record<string, Box> = {};
 	if (card.type === "cloze") {
 		// Labels printed in the picture: the shared picture is drawn with them covered, and each gap's marker follows its label
 		// (made anew at every rendering, so a picture the learner re-cuts keeps them on the right place).
@@ -253,7 +263,7 @@ export async function realizeImage(card: CardDraft, io: PageMediaIo): Promise<vo
 				card.markerBoxes[key] = roundBox(box);
 				card.markerNums[key] = "";
 			}
-			covers = Object.values(placed.covers);
+			covers = placed.covers;
 		}
 		if (!card.edited && Object.values(card.markerNums).some((n) => n.trim() !== "")) {
 			const hiRes = await io.region(card.image.bbox, 2200);
@@ -269,9 +279,19 @@ export async function realizeImage(card: CardDraft, io: PageMediaIo): Promise<vo
 		}
 	}
 	const raster = await io.region(card.image.bbox, IMAGE_PX);
-	if (covers.length === 0) {
+	const keys = Object.keys(covers);
+	if (keys.length === 0) {
 		card.image.file = await saveImage(raster, io.mediaDir, `img_${card.id}`);
+		if (card.type === "cloze") delete card.cover;
 		return;
 	}
-	card.image.file = await saveImage(await drawLabelCovers(raster, covers), io.mediaDir, `img_${card.id}`);
+	const rects = planLabelCovers(raster, keys.map((k) => covers[k]!));
+	card.image.file = await saveImage(await drawLabelCoverRects(raster, rects), io.mediaDir, `img_${card.id}`);
+	if (card.type === "cloze") {
+		// The same covers as separate pieces over the clean picture: the review takes the asked label's cover away on the back.
+		card.cover = {
+			cleanFile: await saveImage(raster, io.mediaDir, `img_${card.id}_clean`),
+			boxes: Object.fromEntries(keys.map((k, i) => [k, roundBox([rects[i]![0]! / raster.width, rects[i]![1]! / raster.height, rects[i]![2]! / raster.width, rects[i]![3]! / raster.height])])),
+		};
+	}
 }

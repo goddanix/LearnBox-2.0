@@ -127,27 +127,35 @@ function renderBildcloze(card: StudyCard, face: CardFace): RenderedFace {
 	}
 	// the figure and the marker spans that directly follow it (+ one <br>)
 	const after = raw.slice(imgMatch.index + imgMatch[0].length);
-	const marks = /^(?:\s*<span\b[^>]*class="legend-mark"[^>]*>\s*<\/span>)*(?:\s*<br\s*\/?>)?/i.exec(after);
+	const marks = /^(?:\s*<span\b[^>]*class="legend-(?:mark|cover)"[^>]*>\s*<\/span>)*(?:\s*<br\s*\/?>)?/i.exec(after);
 	const markHtml = marks?.[0] ?? "";
 	const rest = raw.slice(0, imgMatch.index) + after.slice(markHtml.length);
 
 	let mark = "";
+	let covers = "";
+	let picture = imgMatch[0];
+	const clean = /\bdata-clean="([^"]*)"/.exec(picture)?.[1];
 	for (const m of markHtml.matchAll(/<span\b[^>]*>/gi)) {
 		const tag = m[0];
-		if (new RegExp(`data-n="${active}"`).test(tag)) {
-			const box = /data-box="([^"]*)"/.exec(tag)?.[1];
-			const style = box ? markerStyle(box) : null;
+		const box = /data-box="([^"]*)"/.exec(tag)?.[1];
+		const style = box ? markerStyle(box) : null;
+		if (/class="legend-cover"/.test(tag)) {
+			// the grey field of a covered label, laid over the clean picture: all of them on the front, all but the asked one on the back
+			if (clean && style && !(face === "back" && new RegExp(`data-n="${active}"`).test(tag))) covers += `<span class="legend-cover" style="${style}"></span>`;
+		} else if (new RegExp(`data-n="${active}"`).test(tag) && style) {
 			// a marker on a covered label is a frame around text, not a ring around a digit
-			if (style) mark = `<span class="legend-mark"${/data-shape="box"/.test(tag) ? ' data-shape="box"' : ""} style="${style}"></span>`;
+			mark = `<span class="legend-mark"${/data-shape="box"/.test(tag) ? ' data-shape="box"' : ""} style="${style}"></span>`;
 		}
 	}
+	// Older cards (and the Anki export) carry only the picture with its covers burned in; only a card with covers to lay over the clean picture swaps it in.
+	if (clean && /class="legend-cover"/.test(markHtml)) picture = picture.replace(/\bsrc\s*=\s*(?:"[^"]*"|'[^']*')/i, `src="${escapeAttr(clean)}"`).replace(/\s*\bdata-clean="[^"]*"/, "");
 
 	let legend = renderCloze(rest, active, face, true);
 	if ((raw.match(LEGEND_GAP_RE) ?? []).length > WRAP_THRESHOLD) {
 		legend = `<div class="bcsv-legend-grid">${legend}</div>`;
 	}
 	const html =
-		`<div class="bcsv-layout"><div class="bcsv-img"><div class="bcsv-imgwrap">${imgMatch[0]}${mark}</div></div>` +
+		`<div class="bcsv-layout"><div class="bcsv-img"><div class="bcsv-imgwrap">${picture}${covers}${mark}</div></div>` +
 		`<div class="bcsv-text">${legend}${face === "back" ? tail(card) : block("source", card.fields.Source)}</div></div>`;
 	return { html, split: true };
 }
@@ -262,6 +270,7 @@ hr#answer { border:none; border-top:1px solid var(--rule); margin:12px 0; }
 .bcsv-imgwrap img { display:block; max-width:100%; max-height:calc(100vh - 32px); width:auto; height:auto; }
 .legend-mark { position:absolute; box-sizing:border-box; border:3px solid #ff3b30; border-radius:50%; box-shadow:0 0 0 2px rgba(255,59,48,.35); pointer-events:none; }
 .legend-mark[data-shape="box"] { border-radius:6px; }
+.legend-cover { position:absolute; box-sizing:border-box; background:rgb(110,124,145); border:1px solid rgb(35,35,35); border-radius:3px; pointer-events:none; }
 .bcsv-text { width:50%; height:100%; overflow-y:auto; box-sizing:border-box; padding:24px 32px; display:flex; flex-direction:column; justify-content:center; }
 .bcsv-legend-grid { column-count:2; column-gap:28px; }
 .header { font-weight:600; margin-bottom:8px; }

@@ -147,11 +147,25 @@ export interface LegendClozeCard extends CardBase {
 	 * the shared picture is drawn with these labels covered, the asked one gets its marker from its box. Absent on older cards.
 	 */
 	labelBoxes?: Record<string, Box>;
+	/** The covers of the picture as separate pieces, so the review can take the asked label's cover away when it turns the card (absent when nothing is covered, and on older cards). */
+	cover?: LabelCover;
 	/**
 	 * Gaps the duplicate check took out of the text (the gap line with its number), newest last — so "Bring back" can put them in again.
 	 * The boxes of a removed gap stay in `markerBoxes` / `labelBoxes`: the picture only covers the gaps that are still in the text.
 	 */
 	removedGaps?: RemovedGap[];
+}
+
+/**
+ * The covered labels of a whole-figure cloze's picture, kept apart from the picture (Learnbox 2.0, 2026-11-21): `image.file` has them
+ * burned in (Create and the Anki export show that one), the review lays them over `cleanFile` instead — all of them on the front, all but
+ * the asked one on the back.
+ */
+export interface LabelCover {
+	/** The figure as the page shows it, nothing covered (a picture file of the card's job). */
+	cleanFile: string;
+	/** Key → the grey field, figure-local 0..1, where the burned-in picture has it. A gap number ("3"), or "o…" for a label that is no gap of this card. */
+	boxes: Record<string, Box>;
 }
 
 /** One gap of a whole-figure cloze that was removed as a duplicate. */

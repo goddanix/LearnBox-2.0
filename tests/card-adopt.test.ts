@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { mediaRefs } from "../src/core/anki-import.ts";
 import { draftToStudyCards, fmt, fmtClozeColored, legendImageHtml, mediaOf, studyCardId, tagPart } from "../src/core/card-adopt.ts";
 import { isMaskExact, maskInputs, maskModeOf } from "../src/core/card-media.ts";
 import { hashDistance } from "../src/core/card-dedupe.ts";
@@ -139,6 +140,21 @@ describe("draft → study cards", () => {
 		const text = cards[0]!.fields.Text!;
 		assert.match(text, /data-n="1" data-box="0\.1000,0\.2000,0\.1500,0\.2500"><\/span>/, "the digit's marker has no shape");
 		assert.match(text, /data-n="2" data-box="0\.5000,0\.5000,0\.6000,0\.5500" data-shape="box"><\/span>/);
+	});
+
+	it("a whole-figure cloze with a cover keeps both pictures and the grey fields as pieces, but only the covered picture is a media reference", () => {
+		const draft = atlas({
+			markerBoxes: { "1": [0.1, 0.2, 0.15, 0.25] },
+			markerNums: { "1": "" },
+			labelBoxes: { "1": [0.12, 0.21, 0.14, 0.24] },
+			cover: { cleanFile: "img_p003-c06_clean_cc33dd44.jpg", boxes: { "1": [0.1, 0.2, 0.15, 0.25], o1: [0.6, 0.6, 0.7, 0.65] } },
+		});
+		const text = draftToStudyCards(draft, ctx)[0]!.fields.Text!;
+		assert.match(text, /^<img src="img_p003-c06_aa11bb22\.jpg" data-clean="img_p003-c06_clean_cc33dd44\.jpg"><span class="legend-mark"/);
+		assert.match(text, /<span class="legend-cover" data-n="1" data-box="0\.1000,0\.2000,0\.1500,0\.2500"><\/span>/);
+		assert.match(text, /<span class="legend-cover" data-box="0\.6000,0\.6000,0\.7000,0\.6500"><\/span>/, "a label that is no gap of this card has no number");
+		assert.deepEqual(mediaOf(draft), ["img_p003-c06_aa11bb22.jpg", "img_p003-c06_clean_cc33dd44.jpg"]);
+		assert.deepEqual(mediaRefs({ Text: text }), ["img_p003-c06_aa11bb22.jpg"], "the Anki export carries the covered picture only");
 	});
 
 	it("makes an occlusion card from the two rendered pictures, and none before they exist", () => {

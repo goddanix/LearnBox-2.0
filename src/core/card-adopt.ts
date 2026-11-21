@@ -55,14 +55,29 @@ const img = (name: string | null | undefined): string => (name ? `<img src="${na
 /**
  * The figure of a whole-figure cloze with one (hidden until its turn) marker per gap whose number stands in the picture.
  * `coveredLabels` names the gaps whose marker sits on a covered LABEL (a box around text, not a ring around a digit).
+ * With `cover`, the picture also names its clean twin (`data-clean`) and the covers follow as `legend-cover` pieces: the review
+ * lays those over the clean picture and takes the asked label's away on the back; everything else (Anki, the Create screens) just
+ * shows the picture with the covers burned in.
  */
-export function legendImageHtml(file: string | null | undefined, markerBoxes: Record<string, readonly number[]>, coveredLabels: ReadonlySet<string> = new Set()): string {
-	const picture = img(file);
-	if (!picture || Object.keys(markerBoxes).length === 0) return picture;
+export function legendImageHtml(
+	file: string | null | undefined,
+	markerBoxes: Record<string, readonly number[]>,
+	coveredLabels: ReadonlySet<string> = new Set(),
+	cover?: { cleanFile: string; boxes: Record<string, readonly number[]> },
+): string {
+	if (!file) return "";
+	const clean = cover && Object.keys(cover.boxes).length > 0 ? cover : undefined;
+	const picture = clean ? `<img src="${file}" data-clean="${escapeHtml(clean.cleanFile).replace(/"/g, "&quot;")}">` : img(file);
+	const box = (b: readonly number[]): string => b.map((v) => v.toFixed(4)).join(",");
 	const marks = Object.entries(markerBoxes)
-		.map(([n, b]) => `<span class="legend-mark" data-n="${escapeHtml(n).replace(/"/g, "&quot;")}" data-box="${b.map((v) => v.toFixed(4)).join(",")}"${coveredLabels.has(n) ? ' data-shape="box"' : ""}></span>`)
+		.map(([n, b]) => `<span class="legend-mark" data-n="${escapeHtml(n).replace(/"/g, "&quot;")}" data-box="${box(b)}"${coveredLabels.has(n) ? ' data-shape="box"' : ""}></span>`)
 		.join("");
-	return picture + marks;
+	const covers = clean
+		? Object.entries(clean.boxes)
+				.map(([k, b]) => `<span class="legend-cover"${/^\d+$/.test(k) ? ` data-n="${k}"` : ""} data-box="${box(b)}"></span>`)
+				.join("")
+		: "";
+	return picture + marks + covers;
 }
 
 /** The job name as a tag part ("Anatomy Lecture 3.pdf" → "Anatomy_Lecture_3_pdf"). */
@@ -85,7 +100,7 @@ export const studyCardId = (jobId: string, draftId: string, k = 0): string => `c
 
 /** The picture files of a draft that its study cards will reference. */
 export function mediaOf(c: CardDraft): string[] {
-	const names = c.type === "image_occlusion" ? [c.questionFile, c.answerFile] : [c.image?.file];
+	const names = c.type === "image_occlusion" ? [c.questionFile, c.answerFile] : [c.image?.file, c.type === "cloze" ? c.cover?.cleanFile : null];
 	return names.filter((n): n is string => Boolean(n));
 }
 
@@ -114,7 +129,7 @@ export function draftToStudyCards(c: CardDraft, ctx: AdoptContext): StudyCard[] 
 	if (c.type === "cloze") {
 		let text = fmtClozeColored(c.text);
 		if (c.image?.file) {
-			if (c.image.where === "front") text = `${legendImageHtml(c.image.file, c.markerBoxes, new Set(Object.keys(c.labelBoxes ?? {})))}<br>${text}`;
+			if (c.image.where === "front") text = `${legendImageHtml(c.image.file, c.markerBoxes, new Set(Object.keys(c.labelBoxes ?? {})), c.cover)}<br>${text}`;
 			else extra += (extra ? "<br>" : "") + img(c.image.file);
 		}
 		const fields = { Text: text, Extra: extra, Source: source, LegendCloze: "1" };
