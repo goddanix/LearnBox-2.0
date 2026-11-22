@@ -159,6 +159,71 @@ export interface LegendClozeCard extends CardBase {
 	 * The boxes of a removed gap stay in `markerBoxes` / `labelBoxes`: the picture only covers the gaps that are still in the text.
 	 */
 	removedGaps?: RemovedGap[];
+	/**
+	 * The highest gap number this card has ever used (the gap editor, Learnbox 2.0, 2026-11-22): a gap added by hand gets a number above it,
+	 * so a number once taken — by a gap deleted since, whose card in the collection may come back with Undo — is never given again.
+	 */
+	lastGap?: number;
+}
+
+/** One gap of a whole-figure card as the gap editor shows it: its place in the picture (figure-local 0..1), or none yet. */
+export interface GapSpot {
+	/** The gap number (`{{cN::…}}`). */
+	n: number;
+	/** The hidden term. */
+	term: string;
+	/** What stands before the gap on its line (the printed number), "" when nothing. */
+	number: string;
+	/** "cover": the name stands in the picture and is covered grey; "point": the box marks a printed number that stays visible. */
+	kind: "cover" | "point";
+	box: Box | null;
+}
+
+/** What the gap editor needs to show one whole-figure card: the picture's part of the page and every gap on it. */
+export interface GapEditorView {
+	jobId: string;
+	cardId: string;
+	page: number;
+	/** The rendered page (the editor shows only the figure's part of it, nothing covered). */
+	imageUrl: string;
+	/** The figure's part of the page (page-normalised). */
+	figure: Box;
+	gaps: GapSpot[];
+	/** The labels the OTHER cards of the same figure ask (figure-local): grey, not changed here. */
+	others: Box[];
+	/** Gaps of lines the editor cannot take apart (a line with two gaps, a number used twice): they stay as they are. */
+	fixedGaps: number;
+	/** The most gaps one card may have. */
+	max: number;
+	/** The card is in the collection already (its gaps are study cards). */
+	adopted: boolean;
+}
+
+/** One gap as the editor sends it back: `n` for a gap the card has, none for a new one. The box is figure-local. */
+export interface GapEditInput {
+	n?: number;
+	term: string;
+	number?: string;
+	kind: "cover" | "point";
+	box: Box;
+}
+
+/** What a save in the gap editor changed. */
+export interface GapEditChanges {
+	removed: number[];
+	added: number[];
+	moved: number[];
+	renamed: number[];
+}
+
+/** The answer to a save (or an undo) in the gap editor. */
+export interface GapEditResult {
+	view: GapEditorView;
+	changes: GapEditChanges;
+	/** What happened to the cards in the collection (only for a card that is in it). */
+	study: { updated: number; removed: number; created: number } | null;
+	/** There is a save to put back (`undoGapEdit`). */
+	undo: boolean;
 }
 
 /**

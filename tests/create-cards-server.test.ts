@@ -15,7 +15,7 @@ import { CRITIC_SYSTEM, DEDUPE_SYSTEM, GAP_DEDUPE_SYSTEM } from "../src/agent/cr
 import { studyCardId } from "../src/core/card-adopt.ts";
 import { MASK_VERSION } from "../src/core/card-media.ts";
 import { CreateInputError, type LectureSource } from "../src/core/contracts.ts";
-import type { FrontBackCard, LegendClozeCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
+import type { FrontBackCard, GapEditorView, LegendClozeCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
 import { GAPS_GONE_NOTE } from "../src/core/gap-dedupe.ts";
 import type { Box, PageLayout, PageLine } from "../src/core/contracts/page-layout.ts";
 import type { LibraryStore } from "../src/core/ports.ts";
@@ -23,6 +23,7 @@ import { StudyInputError } from "../src/core/study-engine.ts";
 import { getCardPage } from "../src/server/card-pages.ts";
 import { addPageCard } from "../src/server/card-page-add.ts";
 import { redrawMasks, undoRedraw } from "../src/server/card-redraw.ts";
+import { editCardGaps, gapEditorView, undoGapEdit } from "../src/server/card-gaps.ts";
 import {
 	adoptCards,
 	cardMediaFile,
@@ -1420,6 +1421,65 @@ describe("duplicate gaps of whole-figure cards", () => {
 	}
 
 	const SKULL = { 1: ["Aorta", "Vena cava"], 2: ["Aorta", "Pulmonary vein"], 3: ["Valve", "valve"] };
+
+	describe("the gap editor (the gaps of a whole-figure card on its big picture)", () => {
+		const listOf = (v: GapEditorView) => v.gaps.map((g) => ({ n: g.n, term: g.term, number: g.number, kind: g.kind, box: g.box! }));
+
+		it("shows every gap with its place in the picture, the page as the picture and the most gaps a card may have", async () => {
+			const { deps, id } = await gapJob(SKULL);
+			const view = gapEditorView(id, "p001-c01", deps);
+			assert.deepEqual(view.gaps.map((g) => [g.n, g.term, g.kind, g.box !== null]), [[1, "Aorta", "cover", true], [2, "Vena cava", "cover", true]]);
+			assert.equal(view.imageUrl, `/api/create/jobs/${id}/pages/1/image`);
+			assert.deepEqual([view.max, view.adopted, view.fixedGaps], [10, false, 0]);
+			assert.throws(() => gapEditorView(id, "p001-c99", deps), (e) => e instanceof CreateInputError && e.status === 404);
+		});
+
+		it("moves, takes out and adds gaps in one save, draws the picture again, and Undo puts it all back", async () => {
+			const { deps, id, card } = await gapJob(SKULL);
+			const before = card(1);
+			const gaps = listOf(gapEditorView(id, "p001-c01", deps)).filter((g) => g.n !== 2);
+			gaps[0]!.box = [0.05, 0.05, 0.3, 0.15];
+			const out = await editCardGaps(id, "p001-c01", [...gaps, { term: "Septum", kind: "point", box: [0.6, 0.6, 0.7, 0.7] }], deps);
+			assert.deepEqual(out.changes, { removed: [2], added: [3], moved: [1], renamed: [] });
+			assert.equal(out.undo, true);
+			const after = card(1);
+			assert.equal(after.text, "{{c1::Aorta}}\n{{c3::Septum}}");
+			assert.notEqual(after.image!.file, before.image!.file, "the picture follows the gaps");
+			assert.ok(fileOnDisk(deps, id, after.image!.file));
+			assert.deepEqual(Object.keys(after.cover?.boxes ?? {}), ["1"], "only the name still asked is covered");
+			assert.deepEqual(out.view.gaps.map((g) => g.n), [1, 3]);
+
+			const back = await undoGapEdit(id, "p001-c01", deps);
+			assert.equal(back.undo, false);
+			const again = card(1);
+			assert.equal(again.text, before.text);
+			assert.deepEqual(again.labelBoxes, before.labelBoxes);
+			assert.equal(again.image!.file, before.image!.file, "the same gaps make the same picture");
+			assert.ok(fileOnDisk(deps, id, again.image!.file));
+			await assert.rejects(undoGapEdit(id, "p001-c01", deps), (e) => e instanceof CreateInputError && e.status === 409, "one step only");
+		});
+
+		it("renames a term without drawing the picture again", async () => {
+			const { deps, id, card } = await gapJob(SKULL);
+			const file = card(2).image!.file;
+			const gaps = listOf(gapEditorView(id, "p002-c01", deps));
+			gaps[1]!.term = "Left pulmonary vein";
+			const out = await editCardGaps(id, "p002-c01", gaps, deps);
+			assert.deepEqual(out.changes.renamed, [2]);
+			assert.equal(card(2).text, "{{c1::Aorta}}\n{{c2::Left pulmonary vein}}");
+			assert.equal(card(2).image!.file, file);
+		});
+
+		it("refuses a bad list with the reason and leaves the card as it was", async () => {
+			const { deps, id, card } = await gapJob(SKULL);
+			const before = JSON.stringify(card(1));
+			await assert.rejects(editCardGaps(id, "p001-c01", [], deps), (e) => e instanceof CreateInputError && e.status === 400 && /at least one gap/.test(e.message));
+			assert.equal(JSON.stringify(card(1)), before);
+			const same = await editCardGaps(id, "p001-c01", listOf(gapEditorView(id, "p001-c01", deps)), deps);
+			assert.equal(same.undo, false, "nothing changed: nothing to put back");
+			assert.equal(JSON.stringify(card(1)), before, "not even marked edited");
+		});
+	});
 
 	describe("drawing the pictures of existing gap cards again (the covers lift when the card is turned)", () => {
 		const PICTURE = /^<img [^>]*>(?:<span class="legend-(?:mark|cover)"[^>]*><\/span>)*/;

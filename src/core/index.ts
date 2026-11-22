@@ -23,6 +23,8 @@ export * from "./render-settings.ts";
 export * from "./question-core.ts";
 // Drawing and dragging boxes on a page picture (the Create focus screen).
 export * from "./box-edit.ts";
+// The colour of each gap of a whole-figure card (the gap editor paints its boxes in them).
+export { CLOZE_COLORS } from "./card-adopt.ts";
 // Subjects: their topics, the drafts of a subject across PDFs, and how well it was remembered (Create).
 export * from "./course-topics.ts";
 export * from "./course-cards.ts";

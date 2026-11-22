@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { studyApi as api, postJson } from "@/components/study/api";
 import { AddCardForm, CardEditor } from "@/components/create/card-editor";
 import { DraftCard, RemovedGaps } from "@/components/create/draft-card";
+import { GapEditor } from "@/components/create/gap-editor";
 import { type Marker, PagePicture } from "@/components/create/page-picture";
 import type { Box, CardDraft, CardJobPageView, CardsJobDetail } from "@/src/core";
 
@@ -138,6 +139,9 @@ export function CardsFocus({
 		}
 	}, []);
 
+	/** The whole-figure card whose gaps are open in the big gap editor. */
+	const [gapCardId, setGapCardId] = useState<string | null>(null);
+
 	const cards = useMemo(() => p?.cards ?? [], [p]);
 	const numberOf = (c: CardDraft) => cards.indexOf(c) + 1;
 
@@ -194,6 +198,7 @@ export function CardsFocus({
 	const done = p.status === "done";
 	return (
 		<div className="flex flex-col gap-3" data-testid="cards-focus">
+			{gapCardId && <GapEditor jobId={jobId} cardId={gapCardId} onClose={() => setGapCardId(null)} onSaved={() => void reload.current()} />}
 			<div className="flex flex-wrap items-center gap-2">
 				<Button variant="ghost" size="sm" onClick={onClose}>
 					<ArrowLeftIcon /> Pages
@@ -305,6 +310,11 @@ export function CardsFocus({
 											{c.type !== "image_occlusion" && c.image && (
 												<Button variant="outline" size="xs" disabled={busy || tool !== null} onClick={() => startEdit(c, "image")}>
 													Picture part
+												</Button>
+											)}
+											{c.type === "cloze" && c.legendCloze && c.image && (
+												<Button variant="outline" size="xs" disabled={busy || tool !== null} onClick={() => setGapCardId(c.id)} data-testid="card-edit-gaps">
+													Edit gaps
 												</Button>
 											)}
 										</div>

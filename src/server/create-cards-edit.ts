@@ -46,7 +46,7 @@ function editablePage(id: string, page: number, deps: CreateDeps): { job: CardsJ
 }
 
 /** `editablePage`, held for the length of an async operation (released by the caller). */
-function claimPage(id: string, page: number, deps: CreateDeps): { job: CardsJob; result: CardPageResult; release: () => void } {
+export function claimPage(id: string, page: number, deps: CreateDeps): { job: CardsJob; result: CardPageResult; release: () => void } {
 	const held = editablePage(id, page, deps);
 	const key = pageKey(id, page);
 	busy.add(key);
@@ -86,7 +86,7 @@ export function patchCard(id: string, cardId: string, body: Record<string, unkno
 }
 
 /** Draws the picture of a card again; the file it had goes when the new one has another name. */
-async function redrawPicture(job: CardsJob, page: number, card: CardDraft, deps: CardsDeps): Promise<void> {
+export async function redrawPicture(job: CardsJob, page: number, card: CardDraft, deps: CardsDeps): Promise<void> {
 	const old = card.image?.file;
 	await withPdf(job, page, deps, (io) => realizeImage(card, io));
 	if (old && old !== card.image?.file) fs.rmSync(path.join(deps.create.mediaDir(job.id), path.basename(old)), { force: true });
