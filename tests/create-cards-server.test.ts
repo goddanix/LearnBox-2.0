@@ -47,6 +47,7 @@ import {
 	semanticDedupeStep,
 	semanticGapGroups,
 	semanticGroups,
+	balanceGapsOf,
 	setAsideGapDuplicates,
 	setFocus,
 	setInclude,
@@ -1652,6 +1653,41 @@ describe("duplicate gaps of whole-figure cards", () => {
 		assert.deepEqual(review.groups, []);
 		assert.deepEqual(review.gapGroups.map((g) => g.gaps.map((m) => m.ref)), [["p001-c01#1", "p002-c01#1"], ["p003-c01#1", "p003-c01#2"]]);
 		assert.equal(review.gapGroups[0]!.keep, "p001-c01#1");
+	});
+
+	describe("evening out a split figure in the collection (the learner's clean-up)", () => {
+		const SIX = { 1: ["Aorta", "Vena cava", "Pulmonary vein", "Septum", "Apex", "Valve"] };
+
+		it("moves each gap's study card along: same id and reviews, its new card and number, the new picture", async () => {
+			const { deps, id, create, study } = await gapJob(SIX);
+			// split the figure by hand: card 1 asks five names, card 2 the sixth (1 + 5 instead of one card of 6)
+			const page = create.readCardPage(id, 1)!;
+			const one = page.cards[0] as LegendClozeCard;
+			assert.equal((one.text.match(/\{\{c/g) ?? []).length, 6);
+			const two: LegendClozeCard = { ...structuredClone(one), id: "p001-c02", text: "{{c1::Valve}}", labelBoxes: { "1": one.labelBoxes!["6"]! }, markerBoxes: {}, markerNums: {} };
+			one.text = one.text.split("\n").slice(0, 5).join("\n");
+			delete one.labelBoxes!["6"];
+			page.cards.push(two);
+			create.writeCardPage(id, page);
+			adoptCards(id, { courseId: "cardio", cardIds: ["p001-c01", "p001-c02"] }, deps);
+			const mine = () => study.readCards().filter((c) => c.origin.kind === "pdf" && c.origin.jobId === id);
+			const ids = mine().map((c) => c.id).sort();
+			const valve = mine().find((c) => c.origin.kind === "pdf" && c.origin.draftId === "p001-c02")!;
+			study.appendReview({ cardId: valve.id, at: NOW.toISOString(), grade: 3 });
+
+			assert.deepEqual(await balanceGapsOf(id, deps), { cards: 0, studyMoved: 0 }, "the run's own step leaves the collection alone");
+			assert.deepEqual(await balanceGapsOf(id, deps, { withCollection: true }), { cards: 2, studyMoved: 6 });
+			const after = create.readCardPage(id, 1)!.cards as LegendClozeCard[];
+			assert.equal((after[0]!.text.match(/\{\{c/g) ?? []).length, 6, "one card of six");
+			assert.equal(after[1]!.deleted, true);
+			assert.deepEqual(mine().map((c) => c.id).sort(), ids, "no study card made, none deleted");
+			const moved = mine().find((c) => c.id === valve.id)!;
+			assert.deepEqual([moved.origin.kind === "pdf" && moved.origin.draftId, moved.variant], ["p001-c01", 5], "Valve is gap 6 of card 1 now");
+			assert.match(moved.fields.Text!, /\{\{c6::<span[^>]*>Valve</);
+			assert.ok(moved.fields.Text!.includes(after[0]!.image!.file!), "with that card's picture");
+			assert.ok(study.readReviews().some((r) => r.cardId === valve.id), "its reviews stay");
+			assert.equal(getCardPage({ job: id, page: 1 }, deps).cards[0]!.fate, "mine");
+		});
 	});
 
 	describe("the duplicate check at the end of a run", () => {

@@ -4,7 +4,8 @@
  * the gaps still asked are dealt out again over as few cards as the limit needs, as evenly as possible (13 → 7 + 6), in the order they
  * had (card by card, line by line — the model's regions stay together). Pure; drawing the pictures again is the server's job.
  *
- * Only drafts the run made are dealt out: a figure with a card in the collection, a card made or edited by hand, or a line with two gaps
+ * Drafts are dealt out; a figure whose cards are ALL in the collection only with `withCollection` (the learner's clean-up: the server then
+ * moves each gap's study card along, see `moves`). A figure partly in the collection, with a card made by hand, or with a line of two gaps
  * is left as it is.
  */
 
@@ -42,10 +43,22 @@ const renumber = (line: string, n: number): string => line.replace(/\{\{c\d+::/,
 /** The sizes of `k` piles for `n` gaps, as even as can be (13, 2 → [7, 6]). */
 export const evenSizes = (n: number, k: number): number[] => Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
 
+/** Where a gap went: from gap `fromN` of card `from` to gap `toN` of card `to` (`aside`: a gap set aside, travelling with its card). */
+export interface GapMove {
+	from: string;
+	fromN: number;
+	to: string;
+	toN: number;
+	aside?: true;
+}
+
 /** Can this figure's cards be dealt out again? Returns the live cards in their order, or null. */
-function dealable(cards: readonly LegendClozeCard[]): LegendClozeCard[] | null {
-	if (cards.some((c) => c.adopted || c.manual || c.edited)) return null;
+function dealable(cards: readonly LegendClozeCard[], withCollection: boolean): LegendClozeCard[] | null {
+	if (cards.some((c) => c.manual)) return null;
 	const live = cards.filter((c) => !c.deleted);
+	const adopted = live.filter((c) => c.adopted).length;
+	// drafts only, unless asked; and never a figure partly in the collection (its gaps could not all keep their cards)
+	if (adopted > 0 && (!withCollection || adopted < live.length)) return null;
 	if (live.length < 2) return null;
 	for (const c of live) if (gapsOf(c).length !== textGapNumbers(c.text).size) return null; // a line the dealing cannot take apart
 	return live;
@@ -55,7 +68,8 @@ function dealable(cards: readonly LegendClozeCard[]): LegendClozeCard[] | null {
  * Deals the gaps of each split figure of a page out again (see the file's comment). Changes the cards in place and returns the ids of the
  * cards whose pictures must be drawn again (the live ones of every figure that changed, and the ones left empty and thrown away).
  */
-export function balanceGapCards(pageCards: readonly CardDraft[], max = MAX_GAPS_PER_CARD): string[] {
+export function balanceGapCards(pageCards: readonly CardDraft[], opts: { max?: number; withCollection?: boolean } = {}): { changed: string[]; moves: GapMove[] } {
+	const max = opts.max ?? MAX_GAPS_PER_CARD;
 	const byFigure = new Map<string, LegendClozeCard[]>();
 	for (const c of pageCards) {
 		if (!isGapCard(c) || !c.image) continue;
@@ -63,18 +77,19 @@ export function balanceGapCards(pageCards: readonly CardDraft[], max = MAX_GAPS_
 		byFigure.set(key, [...(byFigure.get(key) ?? []), c]);
 	}
 	const changed: string[] = [];
+	const moves: GapMove[] = [];
 	for (const cards of byFigure.values()) {
-		const live = dealable(cards);
+		const live = dealable(cards, opts.withCollection === true);
 		if (!live) continue;
 
 		// every gap still asked, in order; every gap set aside, with the card it is on
-		const dealt: Dealt[] = live.flatMap((c) =>
-			gapsOf(c).map((g): Dealt => {
+		const dealt: (Dealt & { from: string; fromN: number })[] = live.flatMap((c) =>
+			gapsOf(c).map((g) => {
 				const key = String(g.n);
 				const label = c.labelBoxes?.[key];
-				if (label) return { line: g.line, label: [...label] as Box };
+				if (label) return { from: c.id, fromN: g.n, line: g.line, label: [...label] as Box };
 				const marker = c.markerBoxes[key];
-				return { line: g.line, ...(marker ? { marker: [...marker] as Box, markerNum: c.markerNums[key] ?? "" } : {}) };
+				return { from: c.id, fromN: g.n, line: g.line, ...(marker ? { marker: [...marker] as Box, markerNum: c.markerNums[key] ?? "" } : {}) };
 			}),
 		);
 		const k = Math.ceil(dealt.length / max);
@@ -91,12 +106,12 @@ export function balanceGapCards(pageCards: readonly CardDraft[], max = MAX_GAPS_
 			for (const b of Object.values(c.labelBoxes ?? {})) addPrinted(b);
 			for (const b of Object.values(c.otherLabelBoxes ?? {})) addPrinted(b);
 		}
-		const asides = new Map<string, Aside[]>(
+		const asides = new Map<string, (Aside & { from: string })[]>(
 			live.map((c) => [
 				c.id,
-				(c.removedGaps ?? []).map((gap): Aside => {
+				(c.removedGaps ?? []).map((gap): Aside & { from: string } => {
 					const key = String(gap.n);
-					return { gap, ...(c.labelBoxes?.[key] ? { label: [...c.labelBoxes[key]!] as Box } : {}), ...(c.markerBoxes[key] ? { marker: [...c.markerBoxes[key]!] as Box, markerNum: c.markerNums[key] ?? "" } : {}) };
+					return { from: c.id, gap, ...(c.labelBoxes?.[key] ? { label: [...c.labelBoxes[key]!] as Box } : {}), ...(c.markerBoxes[key] ? { marker: [...c.markerBoxes[key]!] as Box, markerNum: c.markerNums[key] ?? "" } : {}) };
 				}),
 			]),
 		);
@@ -121,11 +136,13 @@ export function balanceGapCards(pageCards: readonly CardDraft[], max = MAX_GAPS_
 			};
 			const lines = mine.map((d, j) => {
 				place(j + 1, d);
+				moves.push({ from: d.from, fromN: d.fromN, to: card.id, toN: j + 1 });
 				return renumber(d.line, j + 1);
 			});
 			const removed = (asides.get(card.id) ?? []).map((a, j) => {
 				const n = mine.length + j + 1;
 				place(n, a);
+				moves.push({ from: a.from, fromN: a.gap.n, to: card.id, toN: n, aside: true });
 				return { ...a.gap, n, line: renumber(a.gap.line, n) };
 			});
 			const own = [...Object.values(labelBoxes)];
@@ -151,5 +168,5 @@ export function balanceGapCards(pageCards: readonly CardDraft[], max = MAX_GAPS_
 			changed.push(c.id);
 		}
 	}
-	return changed;
+	return { changed, moves };
 }

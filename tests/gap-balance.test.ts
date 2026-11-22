@@ -58,8 +58,10 @@ describe("evening out a split figure", () => {
 		const a = card("p001-c01", 0, 10);
 		const b = card("p001-c02", 10, 2);
 		const c = card("p001-c03", 12, 1, { removedGaps: [{ n: 2, line: "{{c2::T13}}", note: "Duplicate of p002-c01 gap 1" }], labelBoxes: { "1": labelOf(12), "2": labelOf(13) } });
-		const changed = balanceGapCards([a, b, c]);
+		const { changed, moves } = balanceGapCards([a, b, c]);
 		assert.deepEqual(changed, ["p001-c01", "p001-c02", "p001-c03"]);
+		assert.deepEqual(moves.find((m) => m.from === "p001-c03" && !m.aside), { from: "p001-c03", fromN: 1, to: "p001-c02", toN: 6 });
+		assert.deepEqual(moves.find((m) => m.aside), { from: "p001-c03", fromN: 2, to: "p001-c01", toN: 8, aside: true });
 		assert.equal(a.text.split("\n").length, 7);
 		assert.equal(b.text, ["{{c1::T7}}", "{{c2::T8}}", "{{c3::T9}}", "{{c4::T10}}", "{{c5::T11}}", "{{c6::T12}}"].join("\n"), "in their order, numbered anew");
 		assert.deepEqual(b.labelBoxes!["6"], labelOf(12), "each gap takes its box along");
@@ -71,17 +73,20 @@ describe("evening out a split figure", () => {
 		assert.equal(a.cover, undefined, "the picture is drawn anew");
 	});
 
-	it("leaves an even figure, a single card, and a figure with a card in the collection or edited by hand as they are", () => {
-		assert.deepEqual(balanceGapCards([card("p001-c01", 0, 7), card("p001-c02", 7, 6)]), [], "already 7 + 6");
-		assert.deepEqual(balanceGapCards([card("p001-c01", 0, 3)]), []);
-		const adopted = card("p001-c02", 10, 1, { adopted: { courseId: "x", cardId: "y", at: "" } });
-		assert.deepEqual(balanceGapCards([card("p001-c01", 0, 10), adopted]), []);
-		assert.deepEqual(balanceGapCards([card("p001-c01", 0, 10, { edited: true }), card("p001-c02", 10, 1)]), []);
+	it("leaves an even figure, a single card, a card made by hand, and a figure partly in the collection as they are", () => {
+		const none = (cards: LegendClozeCard[], opts = {}) => balanceGapCards(cards, opts).changed;
+		assert.deepEqual(none([card("p001-c01", 0, 7), card("p001-c02", 7, 6)]), [], "already 7 + 6");
+		assert.deepEqual(none([card("p001-c01", 0, 3)]), []);
+		assert.deepEqual(none([card("p001-c01", 0, 10, { manual: true }), card("p001-c02", 10, 1)]), []);
+		const adopted = (c: LegendClozeCard) => ({ ...c, adopted: { courseId: "x", cardId: `crt_${c.id}`, at: "" } }) as LegendClozeCard;
+		assert.deepEqual(none([card("p001-c01", 0, 10), adopted(card("p001-c02", 10, 1))], { withCollection: true }), [], "partly in the collection: never");
+		assert.deepEqual(none([adopted(card("p001-c01", 0, 10)), adopted(card("p001-c02", 10, 1))]), [], "in the collection: only when asked");
+		assert.deepEqual(none([adopted(card("p001-c01", 0, 10)), adopted(card("p001-c02", 10, 1))], { withCollection: true }), ["p001-c01", "p001-c02"]);
 	});
 
 	it("keeps the figures of a page apart", () => {
 		const other = card("p001-c03", 0, 1, { image: { bbox: [0, 0, 0.5, 0.5], where: "front", file: "x.png" } });
-		const changed = balanceGapCards([card("p001-c01", 0, 10), card("p001-c02", 10, 1), other]);
+		const { changed } = balanceGapCards([card("p001-c01", 0, 10), card("p001-c02", 10, 1), other]);
 		assert.deepEqual(changed, ["p001-c01", "p001-c02"]);
 		assert.equal(other.text, "{{c1::T0}}");
 	});

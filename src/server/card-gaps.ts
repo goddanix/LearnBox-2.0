@@ -177,6 +177,12 @@ export function followInCollection(
 ): { counts: NonNullable<GapEditResult["study"]>; undo: NonNullable<GapSnapshot["study"]> } {
 	const at = deps.now().toISOString();
 	const revived = new Set(revive.size > 0 ? deps.study.restoreCards([...revive.values()]) : []);
+	if (revived.size > 0) {
+		// a card brought back belongs to the gap's card and number of today (the gap may have moved since: the gaps evened out)
+		const gapOf = new Map([...revive].map(([n, cid]) => [cid, n]));
+		const back = deps.study.readCards().filter((c) => revived.has(c.id));
+		deps.study.upsertCards(back.map((c) => ({ ...c, origin: { ...c.origin, draftId: card.id } as StudyCard["origin"], variant: gapOf.get(c.id)! - 1 })));
+	}
 	const all = deps.study.readCards();
 	const byGap = gapCardsOf(job, card, all);
 	const removed = new Set(changes.removed.map((n) => n - 1));

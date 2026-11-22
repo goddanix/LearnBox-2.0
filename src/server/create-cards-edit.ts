@@ -18,7 +18,9 @@ import { applyCardEdit, applyImageEdit, applyMaskEdit, buildManualCard, CardEdit
 import { cleanTopics, isGapCard } from "../core/card-util.ts";
 import { findGapGroups, gapBrief, liveLabelBoxes, silentLabelBoxes, placeNewGaps, removeGaps, resolveSemanticGapGroups, restoreGaps, splitGapRef, textGapNumbers, weakGapPairs, type WeakGapPair } from "../core/gap-dedupe.ts";
 import { followInCollection } from "./card-gaps.ts";
-import { balanceGapCards } from "../core/gap-balance.ts";
+import { balanceGapCards, type GapMove } from "../core/gap-balance.ts";
+import { draftToStudyCards, mediaOf } from "../core/card-adopt.ts";
+import type { StudyCard } from "../core/contracts/study.ts";
 import { gapCardsOf } from "./card-pages.ts";
 import { CreateInputError, type CardsJob } from "../core/contracts.ts";
 import type { CardDraft, CardPageResult, DuplicateGroup, DuplicateReview, GapGroup, LegendClozeCard, SemanticStep } from "../core/contracts/create-cards.ts";
@@ -455,26 +457,84 @@ export async function setAsideGapDuplicates(id: string, deps: CardsDeps = defaul
 }
 
 /**
- * Evens out the gaps of the split figures of a job's drafts (see core/gap-balance.ts): the pages whose cards changed get their pictures
- * drawn again. A page being worked on is left as it is. Returns how many cards were dealt out again.
+ * Evens out the gaps of the split figures of a job (see core/gap-balance.ts): the pages whose cards changed get their pictures drawn
+ * again. Drafts only, unless `withCollection` (the learner's clean-up of cards already in the collection): then each moved gap takes its
+ * study card along — same id, same reviews — to the card and number it has now, and those cards show the new picture and lines. A page
+ * being worked on is left as it is. Returns how many cards were dealt out again and how many study cards moved.
  */
-export async function balanceGapsOf(id: string, deps: CardsDeps = defaultCardsDeps()): Promise<number> {
+export async function balanceGapsOf(id: string, deps: CardsDeps = defaultCardsDeps(), opts: { withCollection?: boolean } = {}): Promise<{ cards: number; studyMoved: number }> {
 	const job = requireCards(id, deps);
-	let n = 0;
+	let cards = 0;
+	let studyMoved = 0;
 	for (const page of pageNumbers(job)) {
 		if (!pageIsFree(requireCards(id, deps), page) || !deps.create.readCardPage(id, page)) continue;
 		const { result, release } = claimPage(id, page, deps);
 		try {
-			const changed = new Set(balanceGapCards(result.cards));
-			if (changed.size === 0) continue;
-			for (const card of result.cards) if (changed.has(card.id) && !card.deleted && card.image) await redrawPicture(job, page, card, deps);
+			// the study cards of the page's gap drafts, by draft and gap, read before anything moves
+			const before = new Map<string, StudyCard>();
+			if (opts.withCollection) {
+				for (const c of deps.study.readCards()) {
+					if (c.origin.kind === "pdf" && c.origin.jobId === id && c.origin.draftId && c.variant !== undefined && c.kind === "cloze") before.set(`${c.origin.draftId}#${c.variant + 1}`, c);
+				}
+			}
+			const { changed, moves } = balanceGapCards(result.cards, { withCollection: opts.withCollection === true });
+			if (changed.length === 0) continue;
+			const changedSet = new Set(changed);
+			for (const card of result.cards) if (changedSet.has(card.id) && !card.deleted && card.image) await redrawPicture(job, page, card, deps);
+			if (opts.withCollection) studyMoved += moveStudyCards(job, result, moves, before, deps);
 			savePage(id, result, deps);
-			n += changed.size;
+			cards += changed.length;
 		} finally {
 			release();
 		}
 	}
-	return n;
+	return { cards, studyMoved };
+}
+
+/** The study cards of moved gaps follow their gap (see `balanceGapsOf`); the drafts name their first card. Returns how many moved. */
+function moveStudyCards(job: CardsJob, result: CardPageResult, moves: readonly GapMove[], before: ReadonlyMap<string, StudyCard>, deps: CardsDeps): number {
+	const at = deps.now().toISOString();
+	const byId = new Map(result.cards.map((c) => [c.id, c]));
+	const textOf = new Map<string, string>();
+	const freshText = (draftId: string): string => {
+		if (!textOf.has(draftId)) {
+			const draft = byId.get(draftId)!;
+			textOf.set(draftId, draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: "", at })[0]?.fields.Text ?? "");
+		}
+		return textOf.get(draftId)!;
+	};
+	const out: StudyCard[] = [];
+	const media = new Set<string>();
+	for (const m of moves) {
+		const draft = byId.get(m.to);
+		if (!draft || !isGapCard(draft)) continue;
+		if (m.aside) {
+			// a gap set aside: its deleted card is brought back (by "Bring back") to where the gap is now
+			const r = draft.removedGaps?.find((x) => x.n === m.toN);
+			const study = before.get(`${m.from}#${m.fromN}`);
+			if (r && study && !r.studyCardId) r.studyCardId = study.id;
+			continue;
+		}
+		const study = before.get(`${m.from}#${m.fromN}`);
+		if (!study) continue;
+		out.push({ ...study, origin: { ...study.origin, draftId: m.to } as StudyCard["origin"], variant: m.toN - 1, fields: { ...study.fields, Text: freshText(m.to) }, editedAt: at });
+		for (const name of mediaOf(draft)) media.add(name);
+	}
+	if (out.length === 0) return 0;
+	fs.mkdirSync(deps.studyMediaDir, { recursive: true });
+	for (const name of media) {
+		const target = path.join(deps.studyMediaDir, name);
+		const from = path.join(deps.create.mediaDir(job.id), name);
+		if (!fs.existsSync(target) && fs.existsSync(from)) fs.copyFileSync(from, target);
+	}
+	deps.study.upsertCards(out);
+	// each draft names its first card in the collection again (the page view finds the draft's cards by it)
+	for (const draft of result.cards) {
+		if (!isGapCard(draft) || !draft.adopted || draft.deleted) continue;
+		const first = out.filter((c) => c.origin.kind === "pdf" && c.origin.draftId === draft.id).sort((a, b) => (a.variant ?? 0) - (b.variant ?? 0))[0];
+		if (first) draft.adopted = { ...draft.adopted, cardId: first.id };
+	}
+	return out.length;
 }
 
 /** "Bring back": puts removed gaps of a whole-figure card in again (all, or only these numbers); the picture follows. Returns the card. */
