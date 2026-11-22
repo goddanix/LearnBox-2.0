@@ -576,6 +576,12 @@ export function adoptCards(id: string, input: { courseId: string; cardIds?: stri
 	for (const n of pageNumbers(job)) {
 		const result = deps.create.readCardPage(id, n);
 		if (!result) continue;
+		// a page being made right now is left alone: the run saves its fresh drafts over it when it is done, and a mark made
+		// here would be lost (the study cards would then belong to drafts that are no longer there). Adopt it afterwards.
+		if (job.pages[String(n)]?.status === "running") {
+			skipped += result.cards.filter((d) => (wanted ? wanted.has(d.id) : d.include) && !d.deleted && !d.adopted).length;
+			continue;
+		}
 		let changed = false;
 		for (const draft of result.cards) {
 			if (wanted ? !wanted.has(draft.id) : !draft.include) continue; // not selected: stays a draft

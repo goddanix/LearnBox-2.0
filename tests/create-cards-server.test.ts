@@ -269,6 +269,19 @@ describe("running a cards job", () => {
 		assert.ok(pagesAsked.every((r) => (r.system ?? "").includes("# Klinik-Kästen auslassen")));
 	});
 
+	it("does not adopt the drafts of a page that is being made right now", async () => {
+		const { deps, create, study } = setup();
+		const id = await runJob(deps);
+		create.update(id, (j) => {
+			if (j.kind === "cards") j.pages["2"]!.status = "running";
+		});
+		const out = adoptCards(id, { courseId: "cardio" }, deps);
+		assert.ok(out.skipped > 0, "the running page's drafts are skipped");
+		assert.ok(create.readCardPage(id, 2)!.cards.every((c) => !c.adopted));
+		assert.ok(study.readCards().every((c) => c.origin.kind !== "pdf" || c.origin.page !== 2));
+		assert.ok(create.readCardPage(id, 1)!.cards.some((c) => c.adopted), "the other pages are adopted");
+	});
+
 	it("makes draft cards for every page, with the run-level preparation done once", async () => {
 		const { deps, asked, layoutCalls } = setup();
 		const id = await runJob(deps);
