@@ -499,8 +499,10 @@ async function runJob(jobId: string, pages: number[], controller: AbortControlle
 		if (!controller.signal.aborted) {
 			finalizeDuplicates(jobId, deps);
 			// the gaps of the drafts that name a structure another gap of this PDF asks: set aside, still covered (a failure leaves them as they are)
-			const { setAsideGapDuplicates } = await import("./create-cards-edit.ts");
+			const { balanceGapsOf, setAsideGapDuplicates } = await import("./create-cards-edit.ts");
 			await setAsideGapDuplicates(jobId, deps).catch(() => 0);
+			// then the gaps still asked are dealt out evenly over the cards of each split figure (13 → 7 + 6, not 10 + 3)
+			await balanceGapsOf(jobId, deps).catch(() => 0);
 		}
 	} catch (err) {
 		fatal = errorText(err).slice(0, 400);

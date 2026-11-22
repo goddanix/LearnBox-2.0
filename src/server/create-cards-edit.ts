@@ -18,6 +18,7 @@ import { applyCardEdit, applyImageEdit, applyMaskEdit, buildManualCard, CardEdit
 import { cleanTopics, isGapCard } from "../core/card-util.ts";
 import { findGapGroups, gapBrief, liveLabelBoxes, silentLabelBoxes, placeNewGaps, removeGaps, resolveSemanticGapGroups, restoreGaps, splitGapRef, textGapNumbers, weakGapPairs, type WeakGapPair } from "../core/gap-dedupe.ts";
 import { followInCollection } from "./card-gaps.ts";
+import { balanceGapCards } from "../core/gap-balance.ts";
 import { gapCardsOf } from "./card-pages.ts";
 import { CreateInputError, type CardsJob } from "../core/contracts.ts";
 import type { CardDraft, CardPageResult, DuplicateGroup, DuplicateReview, GapGroup, LegendClozeCard, SemanticStep } from "../core/contracts/create-cards.ts";
@@ -451,6 +452,29 @@ export async function setAsideGapDuplicates(id: string, deps: CardsDeps = defaul
 	}
 	if (plan.size === 0) return 0;
 	return (await removeGapsOf(id, plan, deps, { draftsOnly: true })).removed;
+}
+
+/**
+ * Evens out the gaps of the split figures of a job's drafts (see core/gap-balance.ts): the pages whose cards changed get their pictures
+ * drawn again. A page being worked on is left as it is. Returns how many cards were dealt out again.
+ */
+export async function balanceGapsOf(id: string, deps: CardsDeps = defaultCardsDeps()): Promise<number> {
+	const job = requireCards(id, deps);
+	let n = 0;
+	for (const page of pageNumbers(job)) {
+		if (!pageIsFree(requireCards(id, deps), page) || !deps.create.readCardPage(id, page)) continue;
+		const { result, release } = claimPage(id, page, deps);
+		try {
+			const changed = new Set(balanceGapCards(result.cards));
+			if (changed.size === 0) continue;
+			for (const card of result.cards) if (changed.has(card.id) && !card.deleted && card.image) await redrawPicture(job, page, card, deps);
+			savePage(id, result, deps);
+			n += changed.size;
+		} finally {
+			release();
+		}
+	}
+	return n;
 }
 
 /** "Bring back": puts removed gaps of a whole-figure card in again (all, or only these numbers); the picture follows. Returns the card. */
