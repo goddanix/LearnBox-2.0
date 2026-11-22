@@ -260,6 +260,14 @@ describe("creating a cards job", () => {
 });
 
 describe("running a cards job", () => {
+	it("tells the model on every page to leave clinical boxes out", async () => {
+		const { deps, asked } = setup();
+		await runJob(deps);
+		const pagesAsked = asked.filter((r) => pageOf(r) > 0);
+		assert.ok(pagesAsked.length > 0);
+		assert.ok(pagesAsked.every((r) => (r.system ?? "").includes("# Klinik-Kästen auslassen")));
+	});
+
 	it("makes draft cards for every page, with the run-level preparation done once", async () => {
 		const { deps, asked, layoutCalls } = setup();
 		const id = await runJob(deps);

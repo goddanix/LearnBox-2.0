@@ -110,6 +110,20 @@ export const GAP_ONLY_HINT =
 export const gapOnlyHint = (on: boolean): string => (on ? GAP_ONLY_HINT : "");
 
 /**
+ * Clinical boxes are never material (Learnbox 2.0, 2026-11-22, the learner's rule for every PDF): Thieme's "Clinical box …" panels — their
+ * text, their pictures and the labels in them — give no card and no gap. Learnbox's own addition, appended to MedAnki's prompt.
+ */
+export const CLINICAL_HINT =
+	"\n# Klinik-Kästen auslassen\n" +
+	"Ein Kasten mit der Überschrift „Clinical box …“ (auch „Clinical“, „Klinik“, „Klinischer Bezug“, „Klinischer Hinweis“; meist mit eigenem " +
+	"Symbol, farbiger Kopfleiste und hinterlegtem Text) ist für den Nutzer NIE Lernstoff. Lass ihn KOMPLETT aus: seinen Text, seine " +
+	"Abbildungen (Röntgen-, MRT-, Ultraschallbilder, Schemata, Fotos), deren Beschriftungen und Bildunterschriften.\n" +
+	"- Daraus entstehen KEINE Karten und KEINE Verdeckungen; im \"census\" stehen seine Zeilen unter \"excluded\", nie unter \"labels\".\n" +
+	"- Steht der Kasten neben oder unter einer normalen Abbildung, gilt das nur für den Kasten: die normale Abbildung wird wie immer " +
+	"vollständig verdeckt.\n" +
+	'- Besteht eine Seite nur aus Klinik-Kästen, ist sie ein skip ("skip_reason": "clinical box only").\n';
+
+/**
  * A subject that was remembered badly lately gets somewhat more core-knowledge cards (MedAnki's retention.py; the
  * number comes from Learnbox's own review ledger now, see core/retention.ts, so the wording names the weeks, not an
  * Anki deadline).

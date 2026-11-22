@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
+	CLINICAL_HINT,
 	cardPagePrompt,
 	cardSystemPrompt,
 	CRITIC_SYSTEM,
@@ -179,5 +180,14 @@ describe("the 'only gap images' hint (Learnbox's own)", () => {
 	it("is appended, not woven into MedAnki's system prompt", () => {
 		const system = cardSystemPrompt({ density: "brief", language: "en", latin: false, atlas: true, countLabels: true });
 		assert.ok(!system.includes("Nur Lückenbilder"));
+	});
+});
+
+describe("clinical boxes", () => {
+	it("are left out of every PDF run: no card, no gap, their lines excluded from the label count", () => {
+		assert.match(CLINICAL_HINT, /Clinical box/);
+		assert.match(CLINICAL_HINT, /KEINE Karten und KEINE Verdeckungen/);
+		assert.match(CLINICAL_HINT, /"excluded"/);
+		assert.match(CLINICAL_HINT, /normale Abbildung wird wie immer/);
 	});
 });

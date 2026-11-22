@@ -117,7 +117,7 @@ export function RemovedGaps({ c, busy, onBringBack }: { c: CardDraft; busy: bool
 		<div className="mt-2 rounded-md border border-dashed p-2 text-xs text-muted-foreground" data-testid="removed-gaps">
 			<p className="mb-1 flex items-center gap-2">
 				<span>
-					{gaps.length} gap{gaps.length === 1 ? "" : "s"} set aside as duplicate{gaps.length === 1 ? "" : "s"} — still covered in the picture
+					{gaps.length} gap{gaps.length === 1 ? "" : "s"} set aside — still covered in the picture
 				</span>
 				{gaps.length > 1 && (
 					<Button variant="outline" size="xs" disabled={busy} onClick={() => onBringBack()} data-testid="gaps-bring-all-back">

@@ -30,6 +30,7 @@ import {
 	glossaryPrompt,
 	glossarySystemPrompt,
 	gapOnlyHint,
+	CLINICAL_HINT,
 	kindHint,
 	labelCompletionPrompt,
 	labelCompletionSystem,
@@ -298,7 +299,8 @@ function systemFor(job: CardsJob): string {
 		(job.retentionHint ?? "") +
 		focusHint(s.focusTopics, s.focusStrict) +
 		kindHint(s.kind) +
-		gapOnlyHint(s.gapImagesOnly)
+		gapOnlyHint(s.gapImagesOnly) +
+		CLINICAL_HINT
 	);
 }
 
