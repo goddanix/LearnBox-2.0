@@ -167,22 +167,37 @@ export function gapTextAfter(old: string, fresh: string, changes: GapEditChanges
  * learning progress stays), the card of a gap taken out is deleted (a tombstone: Undo brings it back with its reviews), a new gap is a
  * new card in the same course and subdeck. Answers with the counts and what it takes to put it back.
  */
-function followInCollection(job: CardsJob, card: LegendClozeCard, changes: GapEditChanges, deps: CardsDeps): { counts: NonNullable<GapEditResult["study"]>; undo: NonNullable<GapSnapshot["study"]> } {
+export function followInCollection(
+	job: CardsJob,
+	card: LegendClozeCard,
+	changes: GapEditChanges,
+	deps: CardsDeps,
+	/** Gaps that come back ("Bring back"): gap number → the card deleted with it, brought back (with its reviews) instead of a new one. */
+	revive: ReadonlyMap<number, string> = new Map(),
+): { counts: NonNullable<GapEditResult["study"]>; undo: NonNullable<GapSnapshot["study"]> } {
 	const at = deps.now().toISOString();
+	const revived = new Set(revive.size > 0 ? deps.study.restoreCards([...revive.values()]) : []);
 	const all = deps.study.readCards();
 	const byGap = gapCardsOf(job, card, all);
 	const removed = new Set(changes.removed.map((n) => n - 1));
-	const template = [...byGap.entries()].sort((a, b) => a[0] - b[0]).find(([v]) => !removed.has(v))?.[1];
+	const template = [...byGap.entries()].sort((a, b) => a[0] - b[0]).find(([v, c]) => !removed.has(v) && !revived.has(c.id))?.[1] ?? [...byGap.values()].find((c) => revived.has(c.id));
 	const fresh = draftToStudyCards(card, { jobId: job.id, jobName: job.name, courseId: template?.courseId ?? card.adopted!.courseId, ...(template?.topic ? { defaultTopic: template.topic } : {}), at });
 	const freshText = fresh[0]?.fields.Text ?? "";
 
 	const previous: StudyCard[] = [];
 	const changed: StudyCard[] = [];
 	for (const [variant, study] of byGap) {
-		if (removed.has(variant)) continue;
+		if (removed.has(variant) || revived.has(study.id)) continue;
 		const Text = gapTextAfter(study.fields.Text ?? "", freshText, changes);
 		if (Text === study.fields.Text) continue;
 		previous.push(study);
+		changed.push({ ...study, fields: { ...study.fields, Text }, editedAt: at });
+	}
+	// a card brought back shows what its siblings show now (it was put away with the Text of that day)
+	for (const study of byGap.values()) {
+		if (!revived.has(study.id)) continue;
+		const like = changed.find((c) => c.id === template?.id && !revived.has(c.id));
+		const Text = like?.fields.Text ?? gapTextAfter(study.fields.Text ?? "", freshText, changes);
 		changed.push({ ...study, fields: { ...study.fields, Text }, editedAt: at });
 	}
 	const gone: string[] = [];
@@ -193,6 +208,7 @@ function followInCollection(job: CardsJob, card: LegendClozeCard, changes: GapEd
 	const created: StudyCard[] = [];
 	const taken = new Set(all.map((c) => c.id));
 	for (const n of changes.added) {
+		if (byGap.has(n - 1)) continue; // brought back with its own card
 		const made = fresh.find((c) => c.variant === n - 1);
 		if (!made) continue;
 		let cid = `${studyCardId(job.id, card.id)}_g${n}`;
@@ -222,5 +238,5 @@ function followInCollection(job: CardsJob, card: LegendClozeCard, changes: GapEd
 	const first = [...gapCardsOf(job, card, deps.study.readCards()).entries()].sort((a, b) => a[0] - b[0])[0]?.[1];
 	if (first && card.adopted) card.adopted = { ...card.adopted, cardId: first.id };
 
-	return { counts: { updated: changed.length, removed: gone.length, created: created.length }, undo: { previous, removed: gone, created: created.map((c) => c.id) } };
+	return { counts: { updated: changed.length - revived.size, removed: gone.length, created: created.length + revived.size }, undo: { previous, removed: gone, created: created.map((c) => c.id) } };
 }

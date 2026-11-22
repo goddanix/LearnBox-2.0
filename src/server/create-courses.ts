@@ -507,7 +507,7 @@ export async function removeCourseGapDuplicates(
 	courseId: string,
 	groups: readonly { keep: string; remove: readonly string[] }[],
 	deps: CardsDeps = defaultCardsDeps(),
-): Promise<{ removed: number; cardsGone: number }> {
+): Promise<{ removed: number; cardsGone: number; studyRemoved: number }> {
 	requireCourse(courseId, deps);
 	const jobs = jobsOf(courseId, deps);
 	const own = new Set(jobs.map((j) => j.id));
@@ -530,10 +530,12 @@ export async function removeCourseGapDuplicates(
 	}
 	let removed = 0;
 	let cardsGone = 0;
+	let studyRemoved = 0;
 	for (const [jobId, plan] of plans) {
 		const done = await removeGapsOf(jobId, plan, deps);
 		removed += done.removed;
 		cardsGone += done.cardsGone;
+		studyRemoved += done.studyRemoved;
 	}
-	return { removed, cardsGone };
+	return { removed, cardsGone, studyRemoved };
 }

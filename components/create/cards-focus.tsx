@@ -277,9 +277,7 @@ export function CardsFocus({
 								onSelect={(on) => setInclude([c.id], on)}
 								onToggleDeleted={() => void call(() => api(`/api/create/jobs/${jobId}/cards/${c.id}`, patch({ deleted: !c.deleted })))}
 							>
-								{!c.adopted && (
-									<RemovedGaps c={c} busy={busy} onBringBack={(numbers) => void call(() => api(`/api/create/jobs/${jobId}/cards/${c.id}/gaps`, postJson(numbers ? { numbers } : {})))} />
-								)}
+								<RemovedGaps c={c} busy={busy} onBringBack={(numbers) => void call(() => api(`/api/create/jobs/${jobId}/cards/${c.id}/gaps`, postJson(numbers ? { numbers } : {})))} />
 								{editingId === c.id ? (
 									<CardEditor
 										c={c}

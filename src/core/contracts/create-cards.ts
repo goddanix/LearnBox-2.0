@@ -246,6 +246,8 @@ export interface RemovedGap {
 	line: string;
 	/** Why it went (names the gap kept, learner-facing English). */
 	note: string;
+	/** The card of the collection the gap had when it went (deleted with it): "Bring back" brings it back with its progress. */
+	studyCardId?: string;
 }
 
 /** One covered label of a labelled figure; the labels of one figure are separate cards sharing the picture. */

@@ -16,7 +16,9 @@ import { DEDUPE_SYSTEM, GAP_DEDUPE_SYSTEM, dedupePrompt, gapDedupePrompt } from 
 import { DEFAULT_THRESHOLD, DUPLICATE_NOTE, dedupeBrief, findGroups, resolveSemanticGroups, weakCandidates } from "../core/card-dedupe.ts";
 import { applyCardEdit, applyImageEdit, applyMaskEdit, buildManualCard, CardEditError, nextCardIndex } from "../core/card-edit.ts";
 import { cleanTopics, isGapCard } from "../core/card-util.ts";
-import { findGapGroups, gapBrief, liveLabelBoxes, placeNewGaps, removeGaps, resolveSemanticGapGroups, restoreGaps, splitGapRef, weakGapPairs, type WeakGapPair } from "../core/gap-dedupe.ts";
+import { findGapGroups, gapBrief, liveLabelBoxes, placeNewGaps, removeGaps, resolveSemanticGapGroups, restoreGaps, splitGapRef, textGapNumbers, weakGapPairs, type WeakGapPair } from "../core/gap-dedupe.ts";
+import { followInCollection } from "./card-gaps.ts";
+import { gapCardsOf } from "./card-pages.ts";
 import { CreateInputError, type CardsJob } from "../core/contracts.ts";
 import type { CardDraft, CardPageResult, DuplicateGroup, DuplicateReview, GapGroup, LegendClozeCard, SemanticStep } from "../core/contracts/create-cards.ts";
 import type { PageLayout } from "../core/contracts/page-layout.ts";
@@ -344,35 +346,51 @@ export function removeDuplicates(id: string, groups: readonly { keep: string; re
 /**
  * Takes single gaps out of whole-figure cards of ONE job: `plan` is card id → (gap number → why it goes). Only the gap lines
  * go; a card left without a gap is thrown away (soft); a card whose picture covered a removed label gets the picture drawn
- * again. Study cards stay. Every page must be free, else nothing is changed (409). Returns the gaps removed and the cards gone.
+ * again. On a card already in the collection the card of each removed gap is deleted too (a tombstone; "Bring back" brings it back
+ * with its progress). Every page must be free, else nothing is changed (409). Returns the gaps removed, the cards gone, and the
+ * collection's cards deleted.
  */
 export async function removeGapsOf(
 	id: string,
 	plan: ReadonlyMap<string, ReadonlyMap<number, string>>,
 	deps: CardsDeps = defaultCardsDeps(),
-): Promise<{ removed: number; cardsGone: number }> {
+): Promise<{ removed: number; cardsGone: number; studyRemoved: number }> {
 	const pages = [...new Set([...plan.keys()].flatMap((cardId) => pageOfCardId(cardId) ?? []))].sort((a, b) => a - b);
 	const claims: ReturnType<typeof claimPage>[] = [];
 	try {
 		for (const page of pages) claims.push(claimPage(id, page, deps)); // one busy page stops it before anything is changed
 		let removed = 0;
 		let cardsGone = 0;
+		let studyRemoved = 0;
 		for (const { job, result } of claims) {
 			let touched = false;
 			for (const card of result.cards) {
 				const notes = plan.get(card.id);
-				if (!notes || card.adopted || card.deleted || !isGapCard(card)) continue;
+				if (!notes || card.deleted || !isGapCard(card)) continue;
 				const before = coverKey(card);
+				const had = textGapNumbers(card.text);
 				const n = removeGaps(card, notes);
 				if (n === 0) continue;
 				removed += n;
 				touched = true;
 				if (card.deleted) cardsGone++;
 				else if (card.image && coverKey(card) !== before) await redrawPicture(job, result.page, card, deps);
+				if (card.adopted) {
+					// a card of the collection: the card of each gap taken out goes too (a tombstone — "Bring back" brings it back)
+					const now = textGapNumbers(card.text);
+					const gone = [...had].filter((k) => !now.has(k)).map(Number);
+					const byGap = gapCardsOf(job, card, deps.study.readCards());
+					const out = followInCollection(job, card, { removed: gone, added: [], moved: [], renamed: [] }, deps);
+					studyRemoved += out.counts.removed;
+					for (const r of card.removedGaps ?? []) {
+						const study = gone.includes(r.n) ? byGap.get(r.n - 1) : undefined;
+						if (study && !r.studyCardId) r.studyCardId = study.id;
+					}
+				}
 			}
 			if (touched) savePage(id, result, deps);
 		}
-		return { removed, cardsGone };
+		return { removed, cardsGone, studyRemoved };
 	} finally {
 		for (const claim of claims) claim.release();
 	}
@@ -390,7 +408,7 @@ export async function removeGapDuplicates(
 	id: string,
 	groups: readonly { keep: string; remove: readonly string[] }[],
 	deps: CardsDeps = defaultCardsDeps(),
-): Promise<{ removed: number; cardsGone: number }> {
+): Promise<{ removed: number; cardsGone: number; studyRemoved: number }> {
 	requireCards(id, deps);
 	const kept = new Set(groups.map((g) => g.keep));
 	const plan = new Map<string, Map<number, string>>();
@@ -414,11 +432,18 @@ export async function restoreCardGaps(id: string, cardId: string, numbers?: read
 	try {
 		const card = result.cards.find((c) => c.id === cardId);
 		if (!card) throw new CreateInputError("Unknown card", 404);
-		notAdopted(card);
 		if (!isGapCard(card)) throw new CreateInputError("This card has no gaps to bring back", 400);
 		const before = coverKey(card);
+		const had = textGapNumbers(card.text);
+		const cardsOf = new Map((card.removedGaps ?? []).flatMap((r) => (r.studyCardId ? [[r.n, r.studyCardId] as const] : [])));
 		if (restoreGaps(card, numbers) === 0) throw new CreateInputError("There is nothing to bring back", 409);
 		if (!card.deleted && card.image && coverKey(card) !== before) await redrawPicture(job, page, card, deps);
+		if (card.adopted) {
+			// a card of the collection: each gap comes back with the card it had (its progress too), or a new one
+			const back = [...textGapNumbers(card.text)].filter((k) => !had.has(k)).map(Number);
+			const revive = new Map(back.flatMap((n) => (cardsOf.has(n) ? [[n, cardsOf.get(n)!] as const] : [])));
+			followInCollection(job, card, { removed: [], added: back, moved: [], renamed: [] }, deps, revive);
+		}
 		savePage(id, result, deps);
 		return card;
 	} finally {

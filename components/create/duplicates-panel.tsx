@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/create/confirm-dialog";
 import { studyApi as api, postJson } from "@/components/study/api";
 import { CardBody, Picture } from "@/components/create/draft-card";
 import type { CardDraft, CourseDuplicateGroup, CourseDuplicateReview, CourseSemanticStep, DuplicateGroup, DuplicateReview, GapGroup, SemanticStep } from "@/src/core";
@@ -146,13 +147,31 @@ export function DuplicatesPanel({ scope, onChanged }: { scope: DuplicatesScope; 
 	const gapGroups: ViewGapGroup[] = review ? [...(review.gapGroups ?? []), ...("semanticGaps" in review ? (review.semanticGaps ?? []) : [])].map((g) => viewGapGroup(g, jobId)) : [];
 	const gapKeeperOf = (g: ViewGapGroup) => (g.gaps.some((m) => m.ref === keep[g.id]) ? keep[g.id]! : g.keep);
 
-	/** Takes only the single gaps out of their cards (the rest of a card stays). */
+	/** Gaps of cards already in the collection that a removal would take out: their study cards go with them (asked first). */
+	const collectionGaps = (chosen: ViewGapGroup[]): number => chosen.reduce((n, g) => n + g.gaps.filter((m) => m.ref !== gapKeeperOf(g) && Boolean(m.card.adopted)).length, 0);
+
+	/** A removal waiting for the learner's yes: it would delete study cards. */
+	const [confirmGaps, setConfirmGaps] = useState<ViewGapGroup[] | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
+
+	/** Takes only the single gaps out of their cards (the rest of a card stays); asks first when cards of the collection would go. */
+	function askRemoveGaps(chosen: ViewGapGroup[]) {
+		if (collectionGaps(chosen) > 0) setConfirmGaps(chosen);
+		else void removeGaps(chosen);
+	}
+
 	async function removeGaps(chosen: ViewGapGroup[]) {
 		setBusy(true);
 		setError(null);
+		setNotice(null);
 		try {
 			const body = { groups: chosen.map((g) => ({ keep: gapKeeperOf(g), remove: g.gaps.map((m) => m.ref).filter((ref) => ref !== gapKeeperOf(g)) })) };
-			await api(`${base}/duplicates/gaps`, postJson(body));
+			const out = await api<{ removed: number; cardsGone: number; studyRemoved?: number }>(`${base}/duplicates/gaps`, postJson(body));
+			const study = out.studyRemoved ?? 0;
+			setNotice(
+				`Removed ${out.removed} gap${out.removed === 1 ? "" : "s"}${out.cardsGone > 0 ? ` (${out.cardsGone} card${out.cardsGone === 1 ? "" : "s"} left without a gap)` : ""}${study > 0 ? `; ${study} card${study === 1 ? "" : "s"} of your collection deleted with ${study === 1 ? "it" : "them"}` : ""}. Bring any of them back on its page (“Bring back”)${study > 0 ? " — with its progress" : ""}.`,
+			);
+			setConfirmGaps(null);
 			await load();
 			onChanged();
 		} catch (e) {
@@ -260,7 +279,29 @@ export function DuplicatesPanel({ scope, onChanged }: { scope: DuplicatesScope; 
 					</li>
 				))}
 			</ul>
-			<GapGroupList groups={gapGroups} keeperOf={gapKeeperOf} onKeep={(groupId, ref) => setKeep((prev) => ({ ...prev, [groupId]: ref }))} busy={busy} onRemove={(chosen) => void removeGaps(chosen)} />
+			{notice && (
+				<p className="text-xs text-muted-foreground" role="status" data-testid="gap-remove-notice">
+					{notice}
+				</p>
+			)}
+			<GapGroupList groups={gapGroups} keeperOf={gapKeeperOf} onKeep={(groupId, ref) => setKeep((prev) => ({ ...prev, [groupId]: ref }))} busy={busy} onRemove={askRemoveGaps} />
+			{confirmGaps && (
+				<ConfirmDialog
+					testid="gap-remove-confirm"
+					title="Delete cards from your collection?"
+					confirmLabel={`Remove and delete ${collectionGaps(confirmGaps)} card${collectionGaps(confirmGaps) === 1 ? "" : "s"}`}
+					busyLabel="Removing…"
+					destructive
+					busy={busy}
+					onClose={() => setConfirmGaps(null)}
+					onConfirm={() => void removeGaps(confirmGaps)}
+				>
+					<p>
+						{collectionGaps(confirmGaps)} of the gaps to remove {collectionGaps(confirmGaps) === 1 ? "is" : "are"} on cards already in your collection. Each of {collectionGaps(confirmGaps) === 1 ? "it" : "them"} is a study card of its own: it is deleted with the gap, and the other gaps of its card get the new picture.
+					</p>
+					<p>Nothing is lost: “Bring back” on the card’s page puts the gap back with the same study card and its progress.</p>
+				</ConfirmDialog>
+			)}
 		</section>
 	);
 }
