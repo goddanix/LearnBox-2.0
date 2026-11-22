@@ -16,6 +16,7 @@ import { bulkNotice } from "./bulk-text";
 import { CardEditorPanel, type CardChanges } from "./card-editor-panel";
 import { pageViewHref } from "./card-page-view";
 import { CardPreview } from "./card-preview";
+import { GapEditor } from "@/components/create/gap-editor";
 import { CardsBulkBar } from "./cards-bulk-bar";
 import { CardsFilterPane } from "./cards-filter-pane";
 import { CardsTable, type RowClick } from "./cards-table";
@@ -434,10 +435,24 @@ function DetailPane({
 	return (
 		<>
 			<CardPreview card={detail} />
+			{detail.gapCard && <GapButton job={detail.gapCard.jobId} card={detail.gapCard.cardId} />}
 			{/* one editor per card and per saved version: a draft never leaks into another card, and a save starts a fresh one */}
 			<CardEditorPanel key={`${detail.id}:${detail.editedAt ?? ""}`} card={detail} courses={courses} tagSuggestions={tagSuggestions} busy={saving} error={saveError} onSave={onSave} />
 			<CardFacts card={detail} />
 		</>
+	);
+}
+
+/** "Edit gaps" for a gap of a whole-figure card: the gap editor of its draft; a save makes every screen that shows cards read again. */
+function GapButton({ job, card }: { job: string; card: string }) {
+	const [open, setOpen] = useState(false);
+	return (
+		<div>
+			<Button variant="outline" size="xs" onClick={() => setOpen(true)} data-testid="card-edit-gaps">
+				Edit gaps
+			</Button>
+			{open && <GapEditor jobId={job} cardId={card} onClose={() => setOpen(false)} onSaved={() => window.dispatchEvent(new Event(STUDY_CHANGED))} />}
+		</div>
 	);
 }
 

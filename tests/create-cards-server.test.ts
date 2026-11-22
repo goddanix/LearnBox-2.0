@@ -15,7 +15,7 @@ import { CRITIC_SYSTEM, DEDUPE_SYSTEM, GAP_DEDUPE_SYSTEM } from "../src/agent/cr
 import { studyCardId } from "../src/core/card-adopt.ts";
 import { MASK_VERSION } from "../src/core/card-media.ts";
 import { CreateInputError, type LectureSource } from "../src/core/contracts.ts";
-import type { FrontBackCard, GapEditorView, LegendClozeCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
+import type { FrontBackCard, GapEditInput, GapEditorView, LegendClozeCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
 import { GAPS_GONE_NOTE } from "../src/core/gap-dedupe.ts";
 import type { Box, PageLayout, PageLine } from "../src/core/contracts/page-layout.ts";
 import type { LibraryStore } from "../src/core/ports.ts";
@@ -1468,6 +1468,65 @@ describe("duplicate gaps of whole-figure cards", () => {
 			assert.deepEqual(out.changes.renamed, [2]);
 			assert.equal(card(2).text, "{{c1::Aorta}}\n{{c2::Left pulmonary vein}}");
 			assert.equal(card(2).image!.file, file);
+		});
+
+		describe("a card already in the collection", () => {
+			async function adopted() {
+				const made = await gapJob(SKULL);
+				adoptCards(made.id, { courseId: "cardio", cardIds: ["p001-c01"] }, made.deps);
+				const mine = () =>
+					made.study
+						.readCards()
+						.filter((c) => c.origin.kind === "pdf" && c.origin.draftId === "p001-c01")
+						.sort((a, b) => (a.variant ?? 0) - (b.variant ?? 0));
+				// the learner's own words on the line of gap 2, and a review of gap 2's card
+				const [one, two] = mine();
+				made.study.upsertCard({ ...two!, fields: { ...two!.fields, Text: two!.fields.Text!.replace("Vena cava</span>}}", "Vena cava</span>}} (my note)") } });
+				made.study.appendReview({ cardId: two!.id, at: NOW.toISOString(), grade: 3 });
+				return { ...made, mine, one: one!, two: two! };
+			}
+
+			it("deletes the card of a gap taken out, keeps the other cards (ids, progress, the learner's words) and gives them the new picture", async () => {
+				const { deps, id, mine, one, two, card, studyMediaDir } = await adopted();
+				const view = gapEditorView(id, "p001-c01", deps);
+				assert.equal(view.adopted, true);
+				const out = await editCardGaps(id, "p001-c01", view.gaps.filter((g) => g.n !== 1).map((g) => ({ n: g.n, term: g.term, kind: g.kind, box: g.box! })), deps);
+				assert.deepEqual(out.study, { updated: 1, removed: 1, created: 0 });
+				const now = mine();
+				assert.deepEqual(now.map((c) => c.id), [two.id], "gap 1's card is gone, gap 2's card keeps its id");
+				const text = now[0]!.fields.Text!;
+				assert.ok(!text.includes("{{c1::"), "the line of the gap taken out is gone");
+				assert.ok(text.includes("(my note)"), "the learner's words stay");
+				assert.ok(text.includes(card(1).image!.file!), "the new picture");
+				assert.ok(fs.existsSync(path.join(studyMediaDir, card(1).image!.file!)), "copied into the collection's pictures");
+				assert.equal(card(1).adopted!.cardId, two.id, "the draft names a card that is still there");
+				assert.equal(getCardPage({ job: id, page: 1 }, deps).cards[0]!.fate, "mine");
+
+				await undoGapEdit(id, "p001-c01", deps);
+				assert.deepEqual(mine().map((c) => [c.id, c.fields.Text]), [[one.id, one.fields.Text], [two.id, two.fields.Text!.replace("Vena cava</span>}}", "Vena cava</span>}} (my note)")]], "all back as it was");
+				assert.equal(card(1).adopted!.cardId, one.id);
+			});
+
+			it("adds a new card for a new gap in the same course and subdeck, and a redraw afterwards still finds every card by its gap", async () => {
+				const { deps, id, mine, two } = await adopted();
+				const view = gapEditorView(id, "p001-c01", deps);
+				const gaps: GapEditInput[] = [...view.gaps.filter((g) => g.n !== 1).map((g) => ({ n: g.n, term: g.term, kind: g.kind, box: g.box! })), { term: "Septum", number: "5", kind: "point", box: [0.6, 0.6, 0.7, 0.7] }];
+				const out = await editCardGaps(id, "p001-c01", gaps, deps);
+				assert.deepEqual(out.study, { updated: 1, removed: 1, created: 1 });
+				const now = mine();
+				assert.deepEqual(now.map((c) => c.variant), [1, 2]);
+				const added = now[1]!;
+				assert.equal(added.id, `${studyCardId(id, "p001-c01")}_g3`);
+				assert.deepEqual([added.courseId, added.topic, added.kind], [two.courseId, two.topic, "cloze"]);
+				assert.ok(added.fields.Text!.includes("5 {{c3::"), "the new line");
+				assert.ok(added.fields.Text!.includes("(my note)"), "the same Text as its sibling");
+				assert.ok(now[0]!.fields.Text!.includes("{{c3::"), "the sibling shows the new gap too");
+
+				const before = now.map((c) => c.fields.Text);
+				await redrawMasks({ job: id, page: 1 }, deps);
+				assert.deepEqual(mine().map((c) => c.id), now.map((c) => c.id), "the redraw keeps the cards");
+				assert.ok(mine().every((c, i) => c.fields.Text!.slice(c.fields.Text!.indexOf("<br>")) === before[i]!.slice(before[i]!.indexOf("<br>"))), "and their lines");
+			});
 		});
 
 		it("refuses a bad list with the reason and leaves the card as it was", async () => {

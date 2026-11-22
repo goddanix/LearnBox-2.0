@@ -44,6 +44,7 @@ const row = (over: Partial<CardPageRow> & Pick<CardPageRow, "id" | "number">): C
 	maskBox: null,
 	figureBox: null,
 	outdated: false,
+	gaps: false,
 	...over,
 });
 
@@ -66,7 +67,7 @@ function pageOf(n: number): PageView {
 	};
 	if (n === 4) {
 		const cards = [
-			row({ id: "p004-c01", number: 1, tier: 1, fate: "mine", studyCardId: "c2", question: "The aorta leaves the …", sourceBox: [0.1, 0.2, 0.9, 0.3] }),
+			row({ id: "p004-c01", number: 1, tier: 1, fate: "mine", studyCardId: "c2", question: "The aorta leaves the …", sourceBox: [0.1, 0.2, 0.9, 0.3], gaps: true }),
 			row({
 				id: "p004-c02",
 				number: 2,
@@ -181,6 +182,17 @@ describe("the page view", () => {
 		assert.equal($("page-outdated-p004-c01"), null);
 		assert.deepEqual(markers().map((m) => m.getAttribute("aria-label")), ["Card 1", "Card 2", "Card 3"], "one box per card on the picture");
 		assert.equal($$("page-body-p004-c01").length, 0, "nothing is opened at first");
+	});
+
+	it("offers the gap editor for a whole-figure card and opens it big over the page", async () => {
+		await mount();
+		await click($("page-row-p004-c01")!.querySelector("button"));
+		assert.ok($("page-edit-gaps-p004-c01"), "a gap card of the collection");
+		await click($("page-row-p004-c02")!.querySelector("button"));
+		assert.equal($("page-edit-gaps-p004-c02"), null, "a picture mask has no gaps");
+		await click($("page-edit-gaps-p004-c01"));
+		assert.ok($("gap-editor"));
+		assert.ok(requests.includes("/api/create/jobs/j1/cards/p004-c01/gaps/edit"));
 	});
 
 	it("opening a card of the collection shows the real card; a draft shows its two lines", async () => {

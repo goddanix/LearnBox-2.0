@@ -49,6 +49,19 @@ export function studyCardOf(job: { id: string }, draft: CardDraft, studyById: Re
 	return draft.adopted ? (studyById.get(draft.adopted.cardId) ?? studyById.get(studyCardId(job.id, draft.id))) : undefined;
 }
 
+/**
+ * The collection's cards of one whole-figure draft, by gap: variant (gap number − 1) → card. Matched by the draft and the gap, not by the
+ * card id — a gap taken out in the gap editor moves the later gaps up the list, while their cards keep their ids.
+ */
+export function gapCardsOf(job: { id: string }, draft: CardDraft, cards: Iterable<StudyCard>): Map<number, StudyCard> {
+	const out = new Map<number, StudyCard>();
+	for (const c of cards) {
+		if (c.origin.kind !== "pdf" || c.origin.jobId !== job.id || c.origin.draftId !== draft.id || c.kind !== "cloze" || c.variant === undefined) continue;
+		if (!out.has(c.variant)) out.set(c.variant, c);
+	}
+	return out;
+}
+
 /** A draft whose picture the redraw draws again: a picture mask, or a whole-figure gap card with names covered in its picture. */
 export function isRedrawable(draft: CardDraft): boolean {
 	if (draft.deleted) return false;
@@ -66,7 +79,7 @@ export function maskOutdated(job: { id: string; name: string }, draft: CardDraft
 		if (!isRedrawable(draft)) return false;
 		if (!draft.cover) return true;
 		if (!study || study.kind !== "cloze") return false;
-		const fresh = draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: study.courseId, at: "" }).find((c) => c.id === study.id);
+		const fresh = draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: study.courseId, at: "" }).find((c) => c.variant === study.variant);
 		return Boolean(fresh) && legendPictureOf(fresh!.fields.Text ?? "") !== legendPictureOf(study.fields.Text ?? "");
 	}
 	if (draft.type !== "image_occlusion" || !draft.questionFile) return false;
@@ -154,6 +167,7 @@ export function getCardPage(input: { job?: unknown; page?: unknown }, deps: Crea
 				maskBox: occlusion ? (draft.boxes[0] ?? null) : null,
 				figureBox: occlusion ? draft.figureBbox : (draft.image?.bbox ?? null),
 				outdated: maskOutdated(job, draft, study),
+				gaps: draft.type === "cloze" && draft.legendCloze === true && Boolean(draft.image),
 			});
 		}
 		return {

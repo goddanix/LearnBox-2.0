@@ -128,6 +128,8 @@ export interface CardDetail {
 	source: string;
 	/** The PDF page the card was made from, when its Create job is known (the page view opens there). */
 	page?: { jobId: string; page: number };
+	/** A gap of a whole-figure card made from a PDF: the draft whose gaps the gap editor changes. */
+	gapCard?: { jobId: string; cardId: string };
 	/** Both faces as script-free HTML, media inlined (like the review screen). */
 	front: string;
 	back: string;
@@ -203,6 +205,8 @@ export interface CardPageRow {
 	figureBox: Box | null;
 	/** An occlusion picture drawn with an older mask version than the current one (it can be drawn again). */
 	outdated: boolean;
+	/** A whole-figure gap card with a picture: its gaps can be changed in the gap editor. */
+	gaps: boolean;
 }
 
 /** GET /api/cards/page?job=&page= — the rendered PDF page with the boxes of its cards, and the cards. */

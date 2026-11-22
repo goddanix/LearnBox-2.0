@@ -286,6 +286,7 @@ export function cardDetail(f: CardFacts, all: readonly StudyCard[], history: rea
 		buried: f.buried,
 		source: sourceLabel(card, f.pdfName),
 		...(card.origin.kind === "pdf" && card.origin.page !== undefined ? { page: { jobId: card.origin.jobId, page: card.origin.page } } : {}),
+		...(card.origin.kind === "pdf" && card.origin.draftId && card.kind === "cloze" && card.fields.LegendCloze === "1" ? { gapCard: { jobId: card.origin.jobId, cardId: card.origin.draftId } } : {}),
 		front: front.html,
 		back: back.html,
 		split: front.split,

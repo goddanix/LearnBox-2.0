@@ -7,6 +7,8 @@ import { SidebarToggle } from "@/components/sidebar";
 import { studyApi as api, postJson } from "@/components/study/api";
 import { Button } from "@/components/ui/button";
 import { AddCardForm } from "@/components/create/card-editor";
+import { GapEditor } from "@/components/create/gap-editor";
+import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
 import { PagePicture, type Marker } from "@/components/create/page-picture";
 import { cn } from "@/lib/utils";
 import type { Box, CardDetail, CardFacetCourse, CardFacets, CardPageAdded, CardPageRow, CardPageView as PageView, CardRedrawResult, CardRedrawUndo, CardRedrawUndone } from "@/src/core";
@@ -61,6 +63,8 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 	const [notice, setNotice] = useState<{ text: string; undo: CardRedrawUndo[] | null; problem: boolean } | null>(null);
 	/** Counts the changes made to the cards shown, so an opened card is read again. */
 	const [generation, setGeneration] = useState(0);
+	/** The whole-figure card whose gaps are open in the big gap editor. */
+	const [gapCardId, setGapCardId] = useState<string | null>(null);
 	/** "Add card": the form is open, the courses it can file into, the box the learner is drawing on the page right now, and the boxes drawn so far. */
 	const [adding, setAdding] = useState(false);
 	const [courses, setCourses] = useState<CardFacetCourse[] | null>(null);
@@ -227,6 +231,18 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 
 	return (
 		<div className="flex h-dvh flex-col" data-testid="card-page-view">
+			{gapCardId && (
+				<GapEditor
+					jobId={jobId}
+					cardId={gapCardId}
+					onClose={() => setGapCardId(null)}
+					onSaved={() => {
+						setGeneration((g) => g + 1);
+						void load(page);
+						window.dispatchEvent(new Event(STUDY_CHANGED));
+					}}
+				/>
+			)}
 			<header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-2">
 				<SidebarToggle />
 				<Button asChild variant="ghost" size="sm">
@@ -373,7 +389,7 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 							)}
 							<ul>
 								{cards.map((c) => (
-									<PageRow key={c.id} row={c} active={c.id === activeId} open={open.has(c.id)} generation={generation} onToggle={() => toggle(c.id)} />
+									<PageRow key={c.id} row={c} active={c.id === activeId} open={open.has(c.id)} generation={generation} onToggle={() => toggle(c.id)} onEditGaps={() => setGapCardId(c.id)} />
 								))}
 							</ul>
 						</div>
@@ -385,7 +401,7 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 }
 
 /** One card of the list: its line, and — opened — the card itself. */
-function PageRow({ row, active, open, generation, onToggle }: { row: CardPageRow; active: boolean; open: boolean; generation: number; onToggle: () => void }) {
+function PageRow({ row, active, open, generation, onToggle, onEditGaps }: { row: CardPageRow; active: boolean; open: boolean; generation: number; onToggle: () => void; onEditGaps: () => void }) {
 	return (
 		<li id={`page-row-${row.id}`} data-testid={`page-row-${row.id}`} data-fate={row.fate} data-active={active || undefined} className={cn("border-b", active && "bg-sky-400/10")}>
 			<button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-accent/40">
@@ -408,13 +424,13 @@ function PageRow({ row, active, open, generation, onToggle }: { row: CardPageRow
 					</span>
 				</span>
 			</button>
-			{open && <RowBody row={row} generation={generation} />}
+			{open && <RowBody row={row} generation={generation} onEditGaps={onEditGaps} />}
 		</li>
 	);
 }
 
 /** The card of a row: the real card (both faces) when it is in the collection, else the two lines of the draft. */
-function RowBody({ row, generation }: { row: CardPageRow; generation: number }) {
+function RowBody({ row, generation, onEditGaps }: { row: CardPageRow; generation: number; onEditGaps: () => void }) {
 	const [detail, setDetail] = useState<CardDetail | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const id = row.studyCardId;
@@ -449,6 +465,13 @@ function RowBody({ row, generation }: { row: CardPageRow; generation: number }) 
 					<dt className="text-[10px] uppercase tracking-widest text-muted-foreground">Back</dt>
 					<dd className="break-words">{row.answer || "—"}</dd>
 				</dl>
+			)}
+			{row.gaps && row.fate !== "removed" && (
+				<div>
+					<Button variant="outline" size="xs" onClick={onEditGaps} data-testid={`page-edit-gaps-${row.id}`}>
+						Edit gaps
+					</Button>
+				</div>
 			)}
 			{row.fate === "draft" && <p className="text-xs text-muted-foreground">Not in your collection yet — take it in from the PDF run in Create.</p>}
 			{row.fate === "removed" && <p className="text-xs text-muted-foreground">This card was in your collection and has been deleted.</p>}

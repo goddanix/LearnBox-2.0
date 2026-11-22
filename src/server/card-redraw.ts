@@ -21,7 +21,7 @@ import { pageNumbers } from "../core/create.ts";
 import { StudyInputError } from "../core/study-engine.ts";
 import { type CardsDeps, defaultCardsDeps, requireCards } from "./create-cards.ts";
 import { pageIsFree, redrawPage } from "./create-cards-edit.ts";
-import { asStudyErrorAsync, isRedrawable, studyCardOf } from "./card-pages.ts";
+import { asStudyErrorAsync, gapCardsOf, isRedrawable, studyCardOf } from "./card-pages.ts";
 import { errorText } from "./create-shared.ts";
 
 /** The most cards one undo may name (a whole PDF of picture cards is far below it). */
@@ -41,10 +41,12 @@ export function repoint(job: CardsJob, result: CardPageResult, deps: CardsDeps, 
 		if (draft.type === "cloze") {
 			// A whole-figure gap card: one study card per gap, all showing the same picture — only its part of the Text changes.
 			const fresh = draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: "", at });
+			const byGap = gapCardsOf(job, draft, studyById.values());
 			const first = studyCardOf(job, draft, studyById);
 			let any = false;
 			fresh.forEach((f, k) => {
-				const study = k === 0 ? (first ?? studyById.get(f.id)) : studyById.get(f.id);
+				// by gap; a card that does not name its draft (older imports) only by its id, as before
+				const study = byGap.size > 0 ? byGap.get(f.variant ?? -1) : k === 0 ? (first ?? studyById.get(f.id)) : studyById.get(f.id);
 				if (!study || study.kind !== "cloze" || study.fields.LegendCloze !== "1") return;
 				const Text = withLegendPicture(study.fields.Text ?? "", f.fields.Text ?? "");
 				if (Text === study.fields.Text) return;

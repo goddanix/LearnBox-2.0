@@ -290,6 +290,12 @@ export function CardsFocus({
 											await reload.current();
 										}}
 									/>
+								) : c.adopted && !c.deleted && c.type === "cloze" && c.legendCloze && c.image ? (
+									<div className="mt-2 flex flex-wrap gap-1">
+										<Button variant="outline" size="xs" disabled={busy || tool !== null} onClick={() => setGapCardId(c.id)} data-testid="card-edit-gaps">
+											Edit gaps
+										</Button>
+									</div>
 								) : (
 									!c.deleted &&
 									!c.adopted && (
