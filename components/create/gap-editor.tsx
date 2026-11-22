@@ -114,13 +114,22 @@ export function GapEditor({ jobId, cardId, onClose, onSaved }: { jobId: string; 
 		return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
 	};
 
+	/** Keep the pointer while dragging, also outside the picture (a pointer the browser no longer knows is let go). */
+	const capture = (e: React.PointerEvent<HTMLDivElement>) => {
+		try {
+			e.currentTarget.setPointerCapture(e.pointerId);
+		} catch {
+			// no active pointer of that id: the drag still works inside the picture
+		}
+	};
+
 	function down(e: React.PointerEvent<HTMLDivElement>) {
 		if (busy) return;
 		if (drawing) {
 			const p = point(e);
 			setAnchor(p);
 			setLive(boxBetween(p, p));
-			e.currentTarget.setPointerCapture(e.pointerId);
+			capture(e);
 			return;
 		}
 		const el = e.target as HTMLElement;
@@ -134,7 +143,7 @@ export function GapEditor({ jobId, cardId, onClose, onSaved }: { jobId: string; 
 		if (!row?.box) return;
 		setSelected(key);
 		drag.current = { key, kind, from: point(e), box: row.box };
-		e.currentTarget.setPointerCapture(e.pointerId);
+		capture(e);
 	}
 
 	function move(e: React.PointerEvent<HTMLDivElement>) {
@@ -230,6 +239,12 @@ export function GapEditor({ jobId, cardId, onClose, onSaved }: { jobId: string; 
 							onPointerDown={down}
 							onPointerMove={move}
 							onPointerUp={up}
+							onLostPointerCapture={() => {
+								// the pointer went away (window left, a system gesture): the drag ends where it is
+								drag.current = null;
+								setAnchor(null);
+								setLive(null);
+							}}
 							data-testid="gap-picture"
 						>
 							{/* the page, cut to the figure: nothing covered while the boxes are placed */}
