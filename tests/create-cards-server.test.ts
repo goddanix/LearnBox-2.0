@@ -47,6 +47,7 @@ import {
 	semanticDedupeStep,
 	semanticGapGroups,
 	semanticGroups,
+	setAsideGapDuplicates,
 	setFocus,
 	setInclude,
 } from "../src/server/create-cards-edit.ts";
@@ -1377,7 +1378,7 @@ describe("duplicate gaps of whole-figure cards", () => {
 
 	/** A job whose pages each have one figure with these printed labels (`unused` ones are in the picture but get no gap). */
 	type Reply = { text: string; costUsd: number; durationMs: number };
-	async function gapJob(spec: Record<number, string[]>, unused: Record<number, string[]> = {}, dedupe?: (req: AskClaudeRequest) => Reply, courseId?: string) {
+	async function gapJob(spec: Record<number, string[]>, unused: Record<number, string[]> = {}, dedupe?: (req: AskClaudeRequest) => Reply, courseId?: string, keepSetAside = false) {
 		const idsOf = (n: number) => [...(spec[n] ?? []), ...(unused[n] ?? [])].map((_, i) => `L${10 + i}`);
 		const layout = (n: number): PageLayout => {
 			const base = layoutFor(n);
@@ -1413,6 +1414,18 @@ describe("duplicate gaps of whole-figure cards", () => {
 		const make = async () => {
 			const summary = await createCardsJob({ lectureId: "lec1", ...(courseId ? { courseId } : {}), settings: { gapImagesOnly: true }, autostart: false }, made.deps);
 			await startCardsJob(summary.id, {}, made.deps).settled;
+			if (!keepSetAside) {
+				// most tests here are about the duplicates themselves: put back what the check at the end of the run set aside
+				for (const n of Object.keys(spec).map(Number)) {
+					for (const c of made.create.readCardPage(summary.id, n)?.cards ?? []) {
+						if (c.type === "cloze" && c.removedGaps?.length) await restoreCardGaps(summary.id, c.id, undefined, made.deps);
+					}
+					const page = made.create.readCardPage(summary.id, n);
+					if (!page) continue;
+					for (const c of page.cards) if (c.type === "cloze") delete c.keptGaps;
+					made.create.writeCardPage(summary.id, page);
+				}
+			}
 			return summary.id;
 		};
 		const id = await make();
@@ -1633,9 +1646,39 @@ describe("duplicate gaps of whole-figure cards", () => {
 		assert.equal(review.gapGroups[0]!.keep, "p001-c01#1");
 	});
 
-	it("takes only the gap out, keeps the other gaps and their numbers, and draws the picture again", async () => {
+	describe("the duplicate check at the end of a run", () => {
+		it("sets the duplicate gaps of the PDF aside: one question per structure, the others stay covered without a question", async () => {
+			const { deps, id, card } = await gapJob(SKULL, {}, undefined, undefined, true);
+			assert.equal(card(1).text, "{{c1::Aorta}}\n{{c2::Vena cava}}", "the first one is kept");
+			assert.equal(card(2).text, "{{c2::Pulmonary vein}}");
+			assert.deepEqual(card(2).removedGaps!.map((r) => [r.n, r.note]), [[1, "Duplicate of p001-c01 gap 1"]]);
+			assert.ok(card(2).cover!.boxes.s1, "Aorta is still covered on page 2");
+			assert.equal(card(3).text, "{{c1::Valve}}", "the same term twice on one card");
+			const review = reviewDuplicates(id, 0.8, deps);
+			assert.deepEqual([review.gapGroups.length, review.setAsideGaps], [0, 2]);
+		});
+
+		it("leaves a gap the learner brought back alone the next time", async () => {
+			const { deps, id, card } = await gapJob(SKULL, {}, undefined, undefined, true);
+			await restoreCardGaps(id, "p002-c01", [1], deps);
+			assert.deepEqual(card(2).keptGaps, [1]);
+			assert.equal(await setAsideGapDuplicates(id, deps), 0);
+			assert.equal(card(2).text, "{{c1::Aorta}}\n{{c2::Pulmonary vein}}");
+		});
+
+		it("never touches a card in the collection, and keeps its gap in a group", async () => {
+			const { deps, id, card } = await gapJob(SKULL);
+			adoptCards(id, { courseId: "cardio", cardIds: ["p002-c01"] }, deps);
+			assert.equal(await setAsideGapDuplicates(id, deps), 2);
+			assert.equal(card(2).text, "{{c1::Aorta}}\n{{c2::Pulmonary vein}}", "the collection's card is not changed");
+			assert.equal(card(1).text, "{{c2::Vena cava}}", "the draft's Aorta goes, the collection's one is kept");
+		});
+	});
+
+	it("takes only the gap out, keeps the other gaps and their numbers, and keeps its name covered", async () => {
 		const { deps, id, card } = await gapJob(SKULL);
 		const oldFile = card(2).image!.file;
+		const before2 = card(2).cover;
 		const untouched = card(1).image!.file;
 		assert.ok(fileOnDisk(deps, id, oldFile));
 		const out = await removeGapDuplicates(id, [{ keep: "p001-c01#1", remove: ["p002-c01#1", "p001-c01#1"] }], deps);
@@ -1644,9 +1687,9 @@ describe("duplicate gaps of whole-figure cards", () => {
 		assert.equal(after.text, "{{c2::Pulmonary vein}}", "c2 stays c2");
 		assert.deepEqual(after.removedGaps, [{ n: 1, line: "{{c1::Aorta}}", note: "Duplicate of p001-c01 gap 1" }]);
 		assert.equal(after.deleted, false);
-		assert.notEqual(after.image!.file, oldFile, "the picture follows: the label of the removed gap is not covered any more");
+		assert.deepEqual(after.cover!.boxes.s1, before2!.boxes["1"], "the name of the gap set aside stays covered, under a key that never lifts");
+		assert.equal(after.cover!.boxes["1"], undefined);
 		assert.ok(fileOnDisk(deps, id, after.image!.file));
-		assert.equal(fileOnDisk(deps, id, oldFile), false, "the old picture is gone");
 		assert.equal(card(1).text, "{{c1::Aorta}}\n{{c2::Vena cava}}");
 		assert.equal(card(1).image!.file, untouched, "the keeper's card is not touched");
 		assert.equal(reviewDuplicates(id, 0.8, deps).gapGroups.length, 1, "the group is gone");
@@ -1720,7 +1763,8 @@ describe("duplicate gaps of whole-figure cards", () => {
 		assert.deepEqual(await removeGapDuplicates(id, [{ keep: "p002-c01#2", remove: ["p001-c01#2"] }], deps), { removed: 1, cardsGone: 0, studyRemoved: 1 });
 		assert.equal(card(1).text, "{{c1::Aorta}}");
 		assert.equal(card(1).removedGaps![0]!.studyCardId, cava!.id, "the deleted card is remembered");
-		assert.notEqual(card(1).image!.file, oldFile, "the picture follows");
+		assert.equal(card(1).image!.file, oldFile, "the name stays covered: the same picture");
+		assert.deepEqual(Object.keys(card(1).cover!.boxes).sort(), ["1", "s2"], "but its cover never lifts any more");
 		assert.deepEqual(mine().map((c) => c.id), [aorta!.id]);
 		assert.ok(!mine()[0]!.fields.Text!.includes("{{c2::"), "the remaining card lost the line");
 

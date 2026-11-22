@@ -497,13 +497,13 @@ describe("duplicate gaps of whole-figure cards", () => {
 	it("shows what was removed from a card, each with 'Bring back'", () => {
 		const card: LegendClozeCard = { ...gapCard, removedGaps: [{ n: 1, line: "{{c1::Orbital plate}}", note: "Duplicate of p001-c01 gap 1" }, { n: 3, line: "{{c3::Femur}}", note: "Duplicate of gap 2" }] };
 		const html = renderToStaticMarkup(<RemovedGaps c={card} busy={false} onBringBack={noop} />);
-		assert.match(html, /2 gaps removed as duplicates/);
+		assert.match(html, /2 gaps set aside as duplicates — still covered in the picture/);
 		assert.match(html, /Orbital plate/);
 		assert.match(html, /Duplicate of p001-c01 gap 1/);
 		assert.equal((html.match(/data-testid="gap-bring-back"/g) ?? []).length, 2);
 		assert.match(html, /Bring all back/);
 		const one = renderToStaticMarkup(<RemovedGaps c={{ ...card, removedGaps: [card.removedGaps![0]!] }} busy={false} onBringBack={noop} />);
-		assert.match(one, /1 gap removed as duplicate</);
+		assert.match(one, /1 gap set aside as duplicate — still covered/);
 		assert.doesNotMatch(one, /Bring all back/);
 	});
 

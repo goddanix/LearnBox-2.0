@@ -11,7 +11,7 @@
 import { CardEditError } from "./card-edit.ts";
 import { MAX_GAPS_PER_CARD } from "./card-occlusion.ts";
 import { CLOZE_RE, clampBbox, cleanText, clozeOk, validBbox } from "./card-util.ts";
-import { gapsOf, NO_PLACE_PREFIX } from "./gap-dedupe.ts";
+import { gapsOf, NO_PLACE_PREFIX, silentLabelBoxes } from "./gap-dedupe.ts";
 import { toLocal } from "./mask-plan.ts";
 import type { GapEditChanges, GapEditInput, GapSpot, LegendClozeCard } from "./contracts/create-cards.ts";
 import type { Box } from "./contracts/page-layout.ts";
@@ -51,7 +51,8 @@ export function gapSpots(card: LegendClozeCard): { gaps: GapSpot[]; others: Box[
 	});
 	const editable = new Set(gaps.map((g) => g.n));
 	const fixedGaps = new Set(allNumbers(card.text).filter((n) => !editable.has(n))).size;
-	const others = Object.values(card.otherLabelBoxes ?? {}).map((b) => local(b, fig));
+	// the names other cards of the figure ask, and the ones set aside as duplicates: covered, but no gap here
+	const others = [...Object.values(card.otherLabelBoxes ?? {}), ...Object.values(silentLabelBoxes(card))].map((b) => local(b, fig));
 	return { gaps, others, fixedGaps };
 }
 

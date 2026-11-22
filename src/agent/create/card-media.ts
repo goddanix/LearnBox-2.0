@@ -12,7 +12,7 @@ import * as path from "node:path";
 import { COVER_WARNING, MASK_VERSION, MAX_COVER_RATIO, maskInputs } from "../../core/card-media.ts";
 import { labelPlacements } from "../../core/card-occlusion.ts";
 import { padBbox } from "../../core/card-util.ts";
-import { liveLabelBoxes } from "../../core/gap-dedupe.ts";
+import { liveLabelBoxes, silentLabelBoxes } from "../../core/gap-dedupe.ts";
 import type { CardDraft, CardPageResult, LegendClozeCard } from "../../core/contracts/create-cards.ts";
 import type { Box, Raster } from "../../core/contracts/page-layout.ts";
 import { dhash } from "../../core/image-hash.ts";
@@ -251,7 +251,7 @@ export async function realizeImage(card: CardDraft, io: PageMediaIo): Promise<vo
 	if (card.type === "cloze") {
 		// Labels printed in the picture: the shared picture is drawn with them covered, and each gap's marker follows its label
 		// (made anew at every rendering, so a picture the learner re-cuts keeps them on the right place).
-		// Only the labels whose gap is still in the text: a gap the duplicate check (or the learner) took out is not covered any more.
+		// The markers only for the gaps still in the text; a gap set aside as a duplicate keeps its cover without a marker (below).
 		if (card.labelBoxes) {
 			const live = liveLabelBoxes(card);
 			const placed = labelPlacements(live, card.image.bbox);
@@ -265,6 +265,8 @@ export async function realizeImage(card: CardDraft, io: PageMediaIo): Promise<vo
 			}
 			covers = placed.covers;
 		}
+		// The names of gaps set aside as duplicates stay covered (no marker: they are asked on another card), keyed "s<n>" so they never lift.
+		Object.assign(covers, labelPlacements(silentLabelBoxes(card), card.image.bbox).covers);
 		// The names the other cards of a split figure ask stay covered here (always: they are no gap of this card).
 		if (card.otherLabelBoxes) Object.assign(covers, labelPlacements(card.otherLabelBoxes, card.image.bbox).covers);
 		if (!card.edited && Object.values(card.markerNums).some((n) => n.trim() !== "")) {

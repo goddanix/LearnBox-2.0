@@ -244,6 +244,11 @@ export function DuplicatesPanel({ scope, onChanged }: { scope: DuplicatesScope; 
 				)}
 			</div>
 			{progress && <p className="text-xs text-muted-foreground">{progress}</p>}
+			{review && "setAsideGaps" in review && (review.setAsideGaps ?? 0) > 0 && (
+				<p className="text-xs text-muted-foreground" data-testid="gaps-set-aside">
+					{review.setAsideGaps} duplicate gap{review.setAsideGaps === 1 ? " was" : "s were"} set aside — {review.setAsideGaps === 1 ? "its name stays" : "their names stay"} covered in the picture, but nothing asks {review.setAsideGaps === 1 ? "it" : "them"}. Bring any back on its card’s page (“Bring back”).
+				</p>
+			)}
 			{review && review.autoRemoved > 0 && <p className="text-xs text-muted-foreground">{review.autoRemoved} almost identical card{review.autoRemoved === 1 ? " was" : "s were"} removed automatically — bring them back from their page if you want them.</p>}
 			{error && (
 				<p className="text-sm text-red-400" role="alert">

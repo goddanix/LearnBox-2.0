@@ -16,7 +16,7 @@ import { DEDUPE_SYSTEM, GAP_DEDUPE_SYSTEM, dedupePrompt, gapDedupePrompt } from 
 import { DEFAULT_THRESHOLD, DUPLICATE_NOTE, dedupeBrief, findGroups, resolveSemanticGroups, weakCandidates } from "../core/card-dedupe.ts";
 import { applyCardEdit, applyImageEdit, applyMaskEdit, buildManualCard, CardEditError, nextCardIndex } from "../core/card-edit.ts";
 import { cleanTopics, isGapCard } from "../core/card-util.ts";
-import { findGapGroups, gapBrief, liveLabelBoxes, placeNewGaps, removeGaps, resolveSemanticGapGroups, restoreGaps, splitGapRef, textGapNumbers, weakGapPairs, type WeakGapPair } from "../core/gap-dedupe.ts";
+import { findGapGroups, gapBrief, liveLabelBoxes, silentLabelBoxes, placeNewGaps, removeGaps, resolveSemanticGapGroups, restoreGaps, splitGapRef, textGapNumbers, weakGapPairs, type WeakGapPair } from "../core/gap-dedupe.ts";
 import { followInCollection } from "./card-gaps.ts";
 import { gapCardsOf } from "./card-pages.ts";
 import { CreateInputError, type CardsJob } from "../core/contracts.ts";
@@ -95,7 +95,7 @@ export async function redrawPicture(job: CardsJob, page: number, card: CardDraft
 }
 
 /** What of a whole-figure card's picture depends on its text: which labels are covered, and where. */
-const coverKey = (card: CardDraft): string => (isGapCard(card) ? JSON.stringify(liveLabelBoxes(card)) : "");
+const coverKey = (card: CardDraft): string => (isGapCard(card) ? JSON.stringify([liveLabelBoxes(card), silentLabelBoxes(card)]) : "");
 
 /**
  * `patchCard`, and the picture follows the text: when the change moves the covered labels of a whole-figure card — a gap
@@ -292,7 +292,8 @@ export function reviewDuplicates(id: string, threshold = DEFAULT_THRESHOLD, deps
 	const job = requireCards(id, deps);
 	const pages = allPages(job, deps);
 	const autoRemoved = pages.reduce((n, p) => n + p.cards.filter((c) => c.deleted && (c.note ?? "").startsWith(DUPLICATE_NOTE)).length, 0);
-	return { groups: findGroups(pages, Math.min(1, Math.max(0.3, threshold))), gapGroups: findGapGroups(pages), autoRemoved };
+	const setAsideGaps = pages.reduce((n, p) => n + p.cards.reduce((k, c) => k + (isGapCard(c) && !c.deleted ? (c.removedGaps ?? []).filter((r) => r.note.startsWith(DUPLICATE_NOTE)).length : 0), 0), 0);
+	return { groups: findGroups(pages, Math.min(1, Math.max(0.3, threshold))), gapGroups: findGapGroups(pages), autoRemoved, setAsideGaps };
 }
 
 /** Claude's groups found so far (the check is done step by step, see `semanticDedupeStep`). */
@@ -354,6 +355,7 @@ export async function removeGapsOf(
 	id: string,
 	plan: ReadonlyMap<string, ReadonlyMap<number, string>>,
 	deps: CardsDeps = defaultCardsDeps(),
+	opts: { draftsOnly?: boolean } = {},
 ): Promise<{ removed: number; cardsGone: number; studyRemoved: number }> {
 	const pages = [...new Set([...plan.keys()].flatMap((cardId) => pageOfCardId(cardId) ?? []))].sort((a, b) => a - b);
 	const claims: ReturnType<typeof claimPage>[] = [];
@@ -366,7 +368,7 @@ export async function removeGapsOf(
 			let touched = false;
 			for (const card of result.cards) {
 				const notes = plan.get(card.id);
-				if (!notes || card.deleted || !isGapCard(card)) continue;
+				if (!notes || card.deleted || !isGapCard(card) || (opts.draftsOnly && card.adopted)) continue;
 				const before = coverKey(card);
 				const had = textGapNumbers(card.text);
 				const n = removeGaps(card, notes);
@@ -422,6 +424,33 @@ export async function removeGapDuplicates(
 		}
 	}
 	return removeGapsOf(id, plan, deps);
+}
+
+/**
+ * The duplicate check at the end of a run (Learnbox 2.0, 2026-11-22): the gaps of the job's whole-figure DRAFTS that name a structure
+ * another gap of the same PDF asks already are set aside — the gap is no question any more, its name stays covered in the picture (see
+ * `silentLabelBoxes`), and "Bring back" makes it a question again. Cards in the collection are never touched, and in a group with one
+ * of them that one is kept. Gaps the learner brought back are left alone. Returns how many gaps were set aside.
+ */
+export async function setAsideGapDuplicates(id: string, deps: CardsDeps = defaultCardsDeps()): Promise<number> {
+	const job = requireCards(id, deps);
+	const pages = allPages(job, deps);
+	const cards = new Map(pages.flatMap((p) => p.cards).map((c) => [c.id, c]));
+	const plan = new Map<string, Map<number, string>>();
+	for (const g of findGapGroups(pages)) {
+		const keepRef = g.gaps.find((m) => cards.get(splitGapRef(m.ref)?.cardRef ?? "")?.adopted)?.ref ?? g.keep;
+		const keep = splitGapRef(keepRef);
+		if (!keep) continue;
+		for (const m of g.gaps) {
+			if (m.ref === keepRef) continue;
+			const at = splitGapRef(m.ref);
+			const card = at ? cards.get(at.cardRef) : undefined;
+			if (!at || !card || card.adopted || card.deleted || !isGapCard(card) || card.keptGaps?.includes(at.n)) continue;
+			plan.set(at.cardRef, (plan.get(at.cardRef) ?? new Map()).set(at.n, gapNote(keep.n, keep.cardRef === at.cardRef ? "" : keep.cardRef)));
+		}
+	}
+	if (plan.size === 0) return 0;
+	return (await removeGapsOf(id, plan, deps, { draftsOnly: true })).removed;
 }
 
 /** "Bring back": puts removed gaps of a whole-figure card in again (all, or only these numbers); the picture follows. Returns the card. */

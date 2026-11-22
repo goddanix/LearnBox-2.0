@@ -164,6 +164,8 @@ export interface LegendClozeCard extends CardBase {
 	 * so a number once taken — by a gap deleted since, whose card in the collection may come back with Undo — is never given again.
 	 */
 	lastGap?: number;
+	/** Gaps the learner brought back after the duplicate check set them aside: the check at the end of a run leaves them alone. */
+	keptGaps?: number[];
 }
 
 /** One gap of a whole-figure card as the gap editor shows it: its place in the picture (figure-local 0..1), or none yet. */
@@ -356,6 +358,8 @@ export interface DuplicateReview {
 	/** Gaps of whole-figure cards (compared apart from the cards — only single gaps are removed). */
 	gapGroups: GapGroup[];
 	autoRemoved: number;
+	/** Gaps of whole-figure drafts set aside as duplicates (by the check at the end of a run, or by hand): still covered, no question. */
+	setAsideGaps?: number;
 }
 
 /** What Claude's content check of duplicates has done so far in a job: every card is asked about only once. */

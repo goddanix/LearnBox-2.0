@@ -494,7 +494,12 @@ async function runJob(jobId: string, pages: number[], controller: AbortControlle
 			}
 		};
 		await Promise.all(Array.from({ length: Math.min(job.settings.concurrency, pages.length) }, worker));
-		if (!controller.signal.aborted) finalizeDuplicates(jobId, deps);
+		if (!controller.signal.aborted) {
+			finalizeDuplicates(jobId, deps);
+			// the gaps of the drafts that name a structure another gap of this PDF asks: set aside, still covered (a failure leaves them as they are)
+			const { setAsideGapDuplicates } = await import("./create-cards-edit.ts");
+			await setAsideGapDuplicates(jobId, deps).catch(() => 0);
+		}
 	} catch (err) {
 		fatal = errorText(err).slice(0, 400);
 	} finally {

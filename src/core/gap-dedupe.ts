@@ -223,6 +223,10 @@ export function restoreGaps(card: LegendClozeCard, numbers?: readonly number[]):
 		back++;
 	}
 	if (back === 0) return 0;
+	// brought back by the learner: the duplicate check at the end of a run leaves these gaps alone from now on
+	const kept = new Set(card.keptGaps ?? []);
+	for (const r of card.removedGaps ?? []) if (!rest.includes(r)) kept.add(r.n);
+	card.keptGaps = [...kept].sort((a, b) => a - b);
 	if (rest.length > 0) card.removedGaps = rest;
 	else delete card.removedGaps;
 	if (card.deleted && card.note === GAPS_GONE_NOTE) {
@@ -240,10 +244,26 @@ export function liveLabelBoxes(card: LegendClozeCard): Record<string, Box> {
 	return Object.fromEntries(Object.entries(card.labelBoxes ?? {}).filter(([n]) => live.has(n)));
 }
 
-/** Does the picture of this card have labels to cover (the gaps still in the text, and the names other cards of the figure ask)? */
+/**
+ * The covered labels of gaps set aside as duplicates (Learnbox 2.0, 2026-11-22): the gap is no question any more, but its name stays
+ * covered in the picture — the learner asked it on another card, the picture must not give it away here. Keyed "s<n>", so the review
+ * never lifts the cover (only a gap number does).
+ */
+export function silentLabelBoxes(card: LegendClozeCard): Record<string, Box> {
+	const live = textGapNumbers(card.text);
+	const out: Record<string, Box> = {};
+	for (const r of card.removedGaps ?? []) {
+		const key = String(r.n);
+		const box = card.labelBoxes?.[key];
+		if (box && !live.has(key)) out[`s${key}`] = box;
+	}
+	return out;
+}
+
+/** Does the picture of this card have labels to cover (the gaps still in the text, the gaps set aside, and the names other cards of the figure ask)? */
 export function wantsCovers(card: LegendClozeCard): boolean {
 	if (!card.image) return false;
-	return Object.keys(labelPlacements({ ...liveLabelBoxes(card), ...(card.otherLabelBoxes ?? {}) }, card.image.bbox).covers).length > 0;
+	return Object.keys(labelPlacements({ ...liveLabelBoxes(card), ...silentLabelBoxes(card), ...(card.otherLabelBoxes ?? {}) }, card.image.bbox).covers).length > 0;
 }
 
 /** A box lies in the picture when this much of it does. */
