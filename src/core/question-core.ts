@@ -286,6 +286,7 @@ export const probeQuizInputSchema = quizInputBase;
 export const quizDisplayInputSchema = Type.Object({
 	...quizInputBase.properties,
 	type: Type.Optional(Type.String()),
+	pages: Type.Optional(Type.String()),
 });
 
 // ─── the explain tool (free-recall quizzing, owner 2026-09-27) ─────────────
@@ -337,6 +338,31 @@ export const explainInputObject = Type.Object({
 	...explainInputBase.properties,
 });
 
+/** The lecture-source fields of a teach question (exam-prep rule, 2026-11). Only lecture sessions get them: they lead with the required
+ *  pair, for the same reason the pair leads (fields generated first get dropped least), and the commitment stays last. */
+const lectureSourceFields = {
+	topic: Type.String({ description: "REQUIRED. The topic id from the lecture context (t3, or L2:t3 with several lectures)." }),
+	pages: Type.String({
+		description: "REQUIRED. The slides this question and its answer come from, e.g. \"12-13\". They must already be read. Shown to the learner after answering.",
+	}),
+};
+
+/** The teach quiz of a lecture session. */
+export const lectureQuizInputObject = Type.Object({
+	type: quizInputObject.properties.type,
+	nodeId: quizInputObject.properties.nodeId,
+	...lectureSourceFields,
+	...quizInputBase.properties,
+});
+
+/** The teach explain of a lecture session. */
+export const lectureExplainInputObject = Type.Object({
+	type: explainInputObject.properties.type,
+	nodeId: explainInputObject.properties.nodeId,
+	...lectureSourceFields,
+	...explainInputBase.properties,
+});
+
 /** The DISPLAY parse for persisted explain calls (tool-parts.ts): the
  *  base + `type` as an OPTIONAL plain string — exactly the quiz display
  *  pattern. Old records carry none; questionNeedsReveal treats them as
@@ -345,6 +371,7 @@ export const explainInputObject = Type.Object({
 export const explainDisplayInputSchema = Type.Object({
 	...explainInputBase.properties,
 	type: Type.Optional(Type.String()),
+	pages: Type.Optional(Type.String()),
 });
 
 /** The explain authoring contract: the commitment must exist. Empty

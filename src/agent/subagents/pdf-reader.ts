@@ -162,6 +162,12 @@ function toolText(toolCallId: string, toolName: string, value: string): ToolResu
 const UNREAD_FINISH_MESSAGE =
 	"You finished without consulting any page of the PDF — your brief would be invention, not reading. Extract or render the relevant pages first, then write the brief from what you actually saw.";
 
+/** A lecture read (exam-prep rule, 2026-11): every page, everything on it — this replaces the short brief. */
+const LECTURE_PAGES_RULE = `Exam-prep read of pages {pages}. This overrides the triage strategy and the 2-6 sentence limit:
+- Extract EVERY one of these pages, and render every page with a figure, table or scheme. Read no other pages.
+- Go page by page. For each page list every named part, structure, component, step, type, number and definition the slide gives, with what the slide says about it, in the slide's exact terms, each cited as (p. N). Leave nothing out because it seems minor.
+- Keep to what the pages say.`;
+
 export async function runPdfReaderAgent(
 	input: PdfReaderInput,
 	opts: PdfReaderOptions = {},
@@ -190,6 +196,7 @@ export async function runPdfReaderAgent(
 	const prompt = [
 		`PDF path: ${pdfPath}`,
 		`Question (what the teacher needs from this document): ${input.question || "(no question — give a structural overview)"}`,
+		...(input.pages ? [LECTURE_PAGES_RULE.replace("{pages}", input.pages)] : []),
 		"",
 		"Read the document per your doctrine, then produce your final brief in the required format.",
 	].join("\n");

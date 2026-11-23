@@ -17,6 +17,7 @@ import {
 import { practiceTools, type PracticeToolContext } from "./tools/practice.ts";
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserTool } from "./tools/send-to-user.ts";
+import { lectureCoverage } from "../core/lecture-coverage.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, type EnabledTools } from "../core/pending.ts";
 import { toLlmMessages, nativeInputCause, newQuestionNudgeMessage, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
@@ -312,7 +313,8 @@ export function createTeacherAgent(
 	const guard: QuestionGuardSource | undefined = ctx
 		? () => {
 				const record = ctx.chatStore.getChat(ctx.chatId);
-				return { tree: record?.tree ?? null, done: Boolean(record?.doneAt) };
+				const coverage = record ? lectureCoverage(record.messages, ctx.jobStore.listJobs(ctx.chatId)) : null;
+				return { tree: record?.tree ?? null, done: Boolean(record?.doneAt), reading: coverage?.reading ?? false };
 			}
 		: undefined;
 	return baseAgentOptions("teacher", opts, Object.values(tools), guard);

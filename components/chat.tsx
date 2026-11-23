@@ -1385,7 +1385,7 @@ export function Chat({
 											case "data-graph-context":
 												return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
 											case "data-lecture-context":
-												return <LectureContextCard key={pi} data={part.data as LectureContextData} />;
+												return <LectureContextCard key={pi} data={part.data as LectureContextData} chatId={chatId} refreshKey={messages.length} />;
 											case "data-study-context":
 												return <StudyContextCard key={pi} data={part.data as StudyContextData} />;
 											case "data-compaction":

@@ -11,10 +11,13 @@ import {
 	probeQuizInputSchema,
 	quizInputObject,
 	quizInputProblems,
+	lectureExplainInputObject,
+	lectureQuizInputObject,
 } from "../core/question-core.ts";
+import { coverageText, lectureCoverage, lectureQuestionProblems, lectureReadProblem, type LectureCoverage } from "../core/lecture-coverage.ts";
 import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
 import type { JobRecord } from "../core/contracts.ts";
-import type { JobStore } from "../core/ports.ts";
+import type { ChatStore, JobStore } from "../core/ports.ts";
 import { jobTools, type DemoInput, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
 import { planTools, type PlanToolContext } from "./tools/plan.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
@@ -219,19 +222,20 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
 /** The teacher's free-recall variant (nodeId-validated, same seam as the
  *  teach quiz — phases/plan recognize BOTH tool names). */
 export function teachExplainToolFor(
-	ctx: Pick<PlanToolContext, "chatId" | "chatStore">,
+	ctx: Pick<PlanToolContext, "chatId" | "chatStore"> & { jobStore?: JobStore },
 ): AgentTool<typeof explainInputObject> {
 	return {
 		name: "explain",
 		label: "explain",
 		description: explainDescription("explain", true),
-		parameters: explainInputObject,
+		parameters: coverageOf(ctx) ? (lectureExplainInputObject as unknown as typeof explainInputObject) : explainInputObject,
 		prepareArguments: prepareQuestionArguments,
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const problems = [...explainInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
+			problems.push(...lectureQuestionProblems(coverageOf(ctx), input as { topic?: unknown; pages?: unknown }));
 			if (problems.length > 0) return invalidInputResult("explain", problems);
 			return questionResult();
 		},
@@ -298,6 +302,7 @@ export function createProberTools(
 		jobStore: ctx.jobStore,
 		spawn: ctx.spawn,
 		searchAvailable: ctx.searchAvailable,
+		pdfReadProblem: (input) => lectureReadProblem(coverageOf(ctx), input),
 	});
 	// Quizzing mechanics (owner 2026-09-27): free-recall swaps the probe
 	// quiz for the probe explain — one quizzing tool at a time, whichever
@@ -349,6 +354,26 @@ export function createProberTools(
 
 // ─── the teacher's question tools (quiz carries the position field) ──────────
 
+/** What this lecture session has covered, read fresh from the record and its jobs; null when it is no lecture session. */
+function coverageOf(ctx: { chatId: string; chatStore: ChatStore; jobStore?: JobStore }): LectureCoverage | null {
+	const record = ctx.chatStore?.getChat(ctx.chatId);
+	return record ? lectureCoverage(record.messages, ctx.jobStore?.listJobs(ctx.chatId) ?? []) : null;
+}
+
+/** The teacher's look at the lecture's gaps: before moving on and before closing the lesson. */
+const lectureCoverageInput = Type.Object({});
+function lectureCoverageTool(ctx: { chatId: string; chatStore: ChatStore; jobStore: JobStore }): AgentTool<typeof lectureCoverageInput> {
+	return {
+		name: "lecture_coverage",
+		label: "lecture coverage",
+		description:
+			"Lecture sessions: which pages of the chosen topics are unread and which topics have no check yet. Call it before you close the " +
+			"lesson and whenever you are unsure what is left.",
+		parameters: lectureCoverageInput,
+		execute: serverExecute("lecture_coverage", lectureCoverageInput, () => coverageText(coverageOf(ctx))),
+	};
+}
+
 /** The nodeId-against-live-tree check the teacher's quiz chains after the
  *  shared authoring contract (the old superRefine, verbatim). */
 function nodeIdProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore">, nodeId: string): string | null {
@@ -372,18 +397,19 @@ function nodeIdProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore">, nodeI
  *  nodeId is REQUIRED (owner ruling 2026-09-26): the untagged ad-hoc quiz is
  *  gone — off-map checks route through ask_user_question, and the teach
  *  seam (first tagged quiz) is structurally guaranteed. */
-export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore">): AgentTool<typeof quizInputObject> {
+export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore"> & { jobStore?: JobStore }): AgentTool<typeof quizInputObject> {
 	return {
 		name: "quiz",
 		label: "quiz",
 		description: quizDescription({ name: "quiz", nodeId: true, types: true }),
-		parameters: quizInputObject,
+		parameters: coverageOf(ctx) ? (lectureQuizInputObject as unknown as typeof quizInputObject) : quizInputObject,
 		prepareArguments: prepareQuestionArguments,
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const problems = [...quizInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
+			problems.push(...lectureQuestionProblems(coverageOf(ctx), input as { topic?: unknown; pages?: unknown }));
 			if (problems.length > 0) return invalidInputResult("quiz", problems);
 			return questionResult();
 		},
@@ -458,7 +484,14 @@ export function createTeacherTools(
 			find: findTool,
 			grep: grepTool,
 			...planTools(ctx),
-			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
+			...(coverageOf(ctx) ? { lecture_coverage: lectureCoverageTool(ctx) } : {}),
+			...jobTools({
+				chatId: ctx.chatId,
+				jobStore: ctx.jobStore,
+				spawn: ctx.spawn,
+				searchAvailable: ctx.searchAvailable,
+				pdfReadProblem: (input) => lectureReadProblem(coverageOf(ctx), input),
+			}),
 		},
 		withoutMechanics(enabled),
 		),

@@ -28,6 +28,7 @@ import { ROLE_SLOT, modelsNotConfigured, type ModelSlotName, type ProviderKeyMis
 import type { ChatStore, JobStore } from "../../core/ports.ts";
 import { runDemoBuilder } from "./demo-builder.ts";
 import { runPdfReaderAgent } from "./pdf-reader.ts";
+import { pageRanges, parsePageSpec } from "../../core/lecture-coverage.ts";
 import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
 
@@ -496,16 +497,20 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 		try {
 			jobStore.updateJob(jobId, { activity: "reading pdf" });
-			const result = await runPdfReaderAgent(
-				{ path, question },
-			{
-				engine: model,
-				abortSignal: loop.abortSignal,
-				chatId: loop.chatId,
-				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-				onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
-			},
-			);
+			const pages = typeof input?.pages === "string" ? input.pages : undefined;
+			const read = (spec: string | undefined) =>
+				runPdfReaderAgent(
+					{ path, question, ...(spec ? { pages: spec } : {}) },
+					{
+						engine: model,
+						abortSignal: loop.abortSignal,
+						chatId: loop.chatId,
+						onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+						onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
+					},
+				);
+			const list = parsePageSpec(pages);
+			const result = list ? await readPagesWithRetry(list, read, loop.abortSignal) : await read(pages);
 			if (isPdfFailure(result) && stillRunning(jobId))
 				jobStore.updateJob(jobId, { error: result.brief.replace(/^PDF failed:\s*/i, "") });
 			await finishJob(jobId, result);
@@ -529,6 +534,37 @@ function isDemoFailure(result: DemoResult): boolean {
 
 function isVisualFailure(result: VisualResult): boolean {
 	return typeof result.svg !== "string" || result.svg.length === 0;
+}
+
+/**
+ * A lecture read that survives a crash (the Bio midterm: one timeout silently lost 36 pages). A reader that crashed or ran out of
+ * iterations is run again on each half, two levels deep, so a bad page costs only itself. A partly successful read is a success:
+ * its brief names what is still missing, and the coverage shows those pages as unread.
+ */
+export async function readPagesWithRetry(
+	pages: readonly number[],
+	read: (spec: string) => Promise<PdfResult>,
+	signal?: AbortSignal,
+	depth = 0,
+): Promise<PdfResult> {
+	const result = await read(pageRanges(pages));
+	if (!isPdfFailure(result) || !/crashed|iteration limit/i.test(result.brief) || signal?.aborted || depth >= 2) return result;
+	if (pages.length === 1) return depth === 0 ? read(pageRanges(pages)) : result;
+	const middle = Math.ceil(pages.length / 2);
+	const parts = [
+		await readPagesWithRetry(pages.slice(0, middle), read, signal, depth + 1),
+		await readPagesWithRetry(pages.slice(middle), read, signal, depth + 1),
+	];
+	const good = parts.filter((p) => !isPdfFailure(p));
+	if (good.length === 0) return parts[0]!;
+	const missing = pages.filter((p) => !good.some((g) => g.pagesRead.includes(p)));
+	return {
+		path: result.path,
+		question: result.question,
+		brief: good.map((g) => g.brief).join("\n\n") + (missing.length > 0 ? `\n\nNOT READ (the reader failed): pp. ${pageRanges(missing)}. Dispatch them again.` : ""),
+		pagesRead: [...new Set(good.flatMap((g) => g.pagesRead))].sort((a, b) => a - b),
+		pagesConsulted: [...new Set(good.flatMap((g) => g.pagesConsulted))].sort((a, b) => a - b),
+	};
 }
 
 /** The pdf-reader's failure brief (mirrors the research failure shape). */

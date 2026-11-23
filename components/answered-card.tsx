@@ -42,6 +42,8 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 	// any parse failure or absent input renders exactly the older card.
 	const askInput = answer.kind === "ask" ? parseAskInput(input) : undefined;
 	const parsedDetails = askInput?.details ?? (answer.kind === "quiz" ? parseQuizInput(input)?.details : undefined);
+	const rawPages = (input as { pages?: unknown } | null | undefined)?.pages;
+	const sourcePages = typeof rawPages === "string" && rawPages.trim() ? rawPages.trim() : null;
 	const descByIndex = new Map((askInput?.options ?? []).map((o, i) => [i + 1, o.description]));
 
 	return (
@@ -72,7 +74,7 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 						? "Recall"
 						: isQuiz
 								? answer.questionType === "predict"
-									? "Prediction"
+									? "Prediction · a guess"
 									: "Check"
 									: isExplain
 										? "Explain"
@@ -89,6 +91,11 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 			<div className="mb-3 font-medium">
 				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
 			</div>
+			{sourcePages && (
+				<p className="mb-3 text-xs text-muted-foreground" data-testid="answered-source-pages">
+					From the lecture: p. {sourcePages}
+				</p>
+			)}
 			{parsedDetails && (
 				// The details line, same paint as the pending dock (owner,
 				// 2026-10-12): full markdown, LaTeX included.

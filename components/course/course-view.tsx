@@ -15,8 +15,9 @@ import { WeakSpots } from "@/components/study/study-view";
 import { COURSE_STYLE, TASK_TONE, daysLabel } from "@/components/today/course-style";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { COURSE_COLORS } from "@/src/core";
-import type { CourseColor, CourseLecture, CourseLesson, CoursePageData, CreateCourse, CreateJobSummary, LectureSource } from "@/src/core";
+import { ConfirmDialog } from "@/components/create/confirm-dialog";
+import { COURSE_COLORS, pageRanges } from "@/src/core";
+import type { CourseColor, CourseLecture, CourseLesson, CoursePageData, CreateCourse, CreateJobSummary, LectureCoverageView, LectureSource } from "@/src/core";
 
 /**
  * The page of one course (Learnbox 2.0, 2026-11): everything that belongs to it in one place — a coloured head with the
@@ -421,6 +422,13 @@ function Material({ courseId, jobs, lectures }: { courseId: string; jobs: Create
 
 function Lessons({ lessons, onChanged }: { lessons: CourseLesson[]; onChanged: () => void }) {
 	const [busy, setBusy] = useState<string | null>(null);
+	/** Marking a lecture done with pages or topics still open: the list first, then the learner decides. */
+	const [gaps, setGaps] = useState<{ lesson: CourseLesson; coverage: LectureCoverageView } | null>(null);
+	async function askDone(l: CourseLesson) {
+		const body = await api<{ coverage: LectureCoverageView | null }>(`/api/chats/${encodeURIComponent(l.id)}/lecture-coverage`).catch(() => null);
+		if (body?.coverage && !body.coverage.complete) setGaps({ lesson: l, coverage: body.coverage });
+		else await setDone(l, true);
+	}
 	async function setDone(l: CourseLesson, done: boolean) {
 		setBusy(l.id);
 		try {
@@ -448,7 +456,7 @@ function Lessons({ lessons, onChanged }: { lessons: CourseLesson[]; onChanged: (
 						type="button"
 						disabled={busy === l.id}
 						data-testid="course-lesson-done"
-						onClick={() => void setDone(l, !l.done)}
+						onClick={() => void (l.done ? setDone(l, false) : askDone(l))}
 						className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
 					>
 						{l.done && <CheckIcon aria-hidden="true" className="size-3" />}
@@ -456,6 +464,35 @@ function Lessons({ lessons, onChanged }: { lessons: CourseLesson[]; onChanged: (
 					</button>
 				</div>
 			))}
+			{gaps && (
+				<ConfirmDialog
+					testid="lecture-gaps"
+					title="This lecture is not fully covered"
+					confirmLabel="Mark as done anyway"
+					busyLabel="Saving…"
+					busy={busy === gaps.lesson.id}
+					onClose={() => setGaps(null)}
+					onConfirm={() => {
+						const lesson = gaps.lesson;
+						setGaps(null);
+						void setDone(lesson, true);
+					}}
+				>
+					<p>
+						{gaps.coverage.readPages} of {gaps.coverage.totalPages} pages read, {gaps.coverage.coveredTopics} of {gaps.coverage.totalTopics} topics covered. Still open:
+					</p>
+					<ul className="mt-2 max-h-64 list-disc overflow-y-auto pl-5 text-xs">
+						{gaps.coverage.lectures
+							.flatMap((c) => c.topics)
+							.filter((t) => !t.covered)
+							.map((t) => (
+								<li key={t.key}>
+									{t.title} (pp. {t.pageStart}-{t.pageEnd}){t.unreadPages.length > 0 ? `: unread pp. ${pageRanges(t.unreadPages)}` : ": no check yet"}
+								</li>
+							))}
+					</ul>
+				</ConfirmDialog>
+			)}
 		</section>
 	);
 }

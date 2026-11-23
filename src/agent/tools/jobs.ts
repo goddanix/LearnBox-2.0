@@ -1,6 +1,6 @@
 import { Type, type Static } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { serverExecute } from "../tool-execute.ts";
+import { invalidInputResult, serverExecute } from "../tool-execute.ts";
 import type { JobRecord } from "../../core/contracts.ts";
 import type { JobStore } from "../../core/ports.ts";
 
@@ -27,6 +27,8 @@ export interface JobToolContext {
 	 *  Research dispatch does not depend on it: web_fetch is keyless and
 	 *  web_search reports a missing provider as a recoverable tool result. */
 	searchAvailable?: () => boolean;
+	/** Lecture sessions: why this read must be asked differently (pages missing, too many at once); null = dispatch it. */
+	pdfReadProblem?: (input: PdfInput) => string | null;
 }
 
 export const researchInputSchema = Type.Object({
@@ -64,6 +66,12 @@ export const pdfInputSchema = Type.Object({
 			"What you need from the document — the specific content, explanation, or answer to extract and brief. " +
 			"The reader sees NOTHING else of the lesson.",
 	}),
+	pages: Type.Optional(
+		Type.String({
+			description:
+				"The exact pages to read, every one, e.g. \"12-18\". REQUIRED for a lecture of this session (at most 15 pages per call).",
+		}),
+	),
 });
 
 /**
@@ -93,8 +101,9 @@ const VISUAL_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then.";
 const PDF_ACK =
-	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
+	"This call is fire-and-forget: the document brief arrives as a new message when ready; weave it into the lesson and cite its pages. " +
+	"Do not mention waiting. In a lecture session, teach and ask about these pages only AFTER the brief has arrived: if there is nothing " +
+	"already read to teach, end your turn now. Otherwise continue your turn and keep teaching.";
 
 const RESEARCH_DESCRIPTION =
 	"Dispatch a background web-research agent: fact verification, current data, or niche specifics you are not certain about. " +
@@ -160,7 +169,11 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			label: "pdf",
 			description: PDF_DESCRIPTION,
 			parameters: pdfInputSchema,
-			execute: serverExecute("pdf", pdfInputSchema, (input, { toolCallId }) => dispatch(ctx, "pdf", toolCallId, PDF_ACK, input)),
+			execute: async (toolCallId, input, signal) => {
+				const problem = ctx.pdfReadProblem?.(input as PdfInput);
+				if (problem) return invalidInputResult("pdf", [problem]);
+				return serverExecute("pdf", pdfInputSchema, (args, { toolCallId: id }) => dispatch(ctx, "pdf", id, PDF_ACK, args))(toolCallId, input, signal);
+			},
 		},
 	};
 }

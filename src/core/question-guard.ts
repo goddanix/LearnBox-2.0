@@ -35,6 +35,8 @@ export interface QuestionGuardInput {
 	nudges: number;
 	/** Something else is queued (a job result, a steered learner message): the run continues anyway. */
 	queued: boolean;
+	/** A lecture's PDF reader is still running: the lesson is rightly waiting for its pages, and the brief will wake it. */
+	reading?: boolean;
 }
 
 /** Did the run itself call plan_init (the plan was presented in THIS run)? Presenting the plan legitimately ends the turn without a
@@ -56,8 +58,8 @@ function planPresentedInRun(newMessages: readonly unknown[]): boolean {
  * off, the plan was not just presented in this run, nothing else is queued, and fewer than MAX_QUESTION_NUDGES were sent.
  */
 export function needsQuestionNudge(input: QuestionGuardInput): boolean {
-	const { turn, tree, done, nudges, queued } = input;
-	if (done || queued || nudges >= MAX_QUESTION_NUDGES) return false;
+	const { turn, tree, done, nudges, queued, reading } = input;
+	if (done || queued || reading || nudges >= MAX_QUESTION_NUDGES) return false;
 	if (turn.message.stopReason !== "stop") return false;
 	if (turn.message.content.some((block) => block.type === "toolCall")) return false;
 	if (!tree || tree.nodes.length === 0) return false;

@@ -234,6 +234,8 @@ export interface PdfToolInput {
 	path: string;
 	/** What the teacher needs from the document — focuses the brief. */
 	question: string;
+	/** Lecture sessions: the exact pages to read, every one ("12-18"). */
+	pages?: string;
 }
 
 export interface PdfResult {
@@ -344,7 +346,7 @@ function steerText(kind: JobKind, result: ResearchResult | DemoResult | VisualRe
 				(result as DemoResult).notes ?? "unknown reason"
 			}. Fall back to explaining in prose; if the brief was the problem, re-call demo with a tighter one.`;
 		if (kind === "pdf")
-			return `${(result as PdfResult).brief}\n\nContinue with what you can establish from the session and flag the gap to the learner.`;
+			return `${(result as PdfResult).brief}\n\nThese pages are still unread. In a lecture session dispatch them again in a smaller range; never ask about them or teach them from memory. Otherwise continue with what you can establish from the session and flag the gap to the learner.`;
 		return `The figure could not be made: ${(result as VisualResult).notes ?? "unknown reason"}. Fall back to prose or mermaid, or re-call visual with a tighter brief.`;
 	}
 	if (kind === "research")

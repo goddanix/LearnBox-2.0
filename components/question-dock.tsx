@@ -149,7 +149,7 @@ export function QuestionDock({
 					label={
 						(canonical === "quiz" || canonical === "explain") &&
 						normalizeQuizType((parsed as { type?: unknown }).type) === "predict"
-							? "Prediction"
+							? "Prediction · your guess, not taught yet"
 							: undefined
 					}
 				/>
