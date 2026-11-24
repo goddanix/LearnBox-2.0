@@ -91,6 +91,7 @@ export function CardsFocus({
 	onClose,
 	onReload,
 	onStart,
+	onSkip,
 }: {
 	jobId: string;
 	detail: CardsJobDetail;
@@ -99,8 +100,10 @@ export function CardsFocus({
 	onClose: () => void;
 	/** Fetch the job again (and tell the job list). */
 	onReload: () => Promise<void>;
-	/** Run a page again. */
+	/** Run a page (again). */
 	onStart: (body: object) => Promise<void>;
+	/** Leave a page out of the job, or take it back in. */
+	onSkip: (page: number, skip: boolean) => Promise<void>;
 }) {
 	const p: CardJobPageView | undefined = detail.pages.find((x) => x.page === page);
 	const [activeId, setActiveId] = useState<string | null>(null);
@@ -213,11 +216,29 @@ export function CardsFocus({
 					<ChevronRightIcon />
 				</Button>
 				{p.topic && <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{p.topic}</span>}
-				{!running && (p.status === "done" || p.status === "error") && (
-					<Button variant="outline" size="xs" className="ml-auto" onClick={() => void onStart({ pages: [page] })}>
-						{p.status === "error" ? "Try again" : "Run again"}
-					</Button>
-				)}
+				<span className="ml-auto flex flex-wrap items-center gap-2">
+					{!running && !p.excluded && (p.status === "done" || p.status === "error") && (
+						<Button variant="outline" size="xs" onClick={() => void onStart({ pages: [page] })}>
+							{p.status === "error" ? "Try again" : "Run again"}
+						</Button>
+					)}
+					{(p.status === "pending" || p.excluded) && (
+						<Button variant="outline" size="xs" disabled={running} title={running ? "Not while a run is going" : undefined} onClick={() => void onStart({ pages: [page] })} data-testid="focus-create">
+							Create this page
+						</Button>
+					)}
+					{p.excluded ? (
+						<Button variant="ghost" size="xs" onClick={() => void onSkip(page, false)} data-testid="focus-include">
+							Include again
+						</Button>
+					) : (
+						(p.status === "pending" || p.status === "error") && (
+							<Button variant="ghost" size="xs" onClick={() => void onSkip(page, true)} data-testid="focus-skip">
+								Skip this page
+							</Button>
+						)
+					)}
+				</span>
 			</div>
 
 			{error && (
@@ -259,7 +280,13 @@ export function CardsFocus({
 				<div className="flex min-w-0 flex-col gap-3">
 					{!done && (
 						<p className="text-sm text-muted-foreground">
-							{p.status === "running" ? "This page is being worked on…" : p.status === "error" ? <span className="text-red-400">This page failed — {p.error}</span> : "This page has not been processed yet."}
+							{p.excluded
+								? "You skipped this page — runs leave it out. Press “Include again”, or “Create this page” to make it."
+								: p.status === "running"
+									? "This page is being worked on…"
+									: p.status === "error"
+										? <span className="text-red-400">This page failed — {p.error}</span>
+										: "This page has not been processed yet."}
 						</p>
 					)}
 					{done && p.skipped && <p className="text-sm text-muted-foreground">Skipped: {p.skipReason || "nothing to learn on this page"}. You can still add cards by hand.</p>}

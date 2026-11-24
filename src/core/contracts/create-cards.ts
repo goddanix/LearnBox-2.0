@@ -404,6 +404,8 @@ export interface CardJobPageView {
 	cards: CardDraft[];
 	/** Cards the model offered that were refused (with reasons in the page file). */
 	dropped: number;
+	/** The learner left this page out: runs do not make it, the counts do not include it. */
+	excluded?: boolean;
 }
 
 export interface CardsJobDetail {

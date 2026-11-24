@@ -141,9 +141,13 @@ export function CardsJobDetail({
 
 	const start = (body: object) => act(() => api(`/api/create/jobs/${jobId}/start`, postJson(body)));
 	const stop = () => act(() => api(`/api/create/jobs/${jobId}/stop`, postJson({})));
-	/** Every page of the job again: the drafts of the pages are replaced, the learner's own cards and the adopted ones stay (as for one page). */
+	/** Leave a page out of the job (it is not made and not counted, also while a run is going) or take it back in. */
+	const skip = (page: number, on: boolean) => act(() => api(`/api/create/jobs/${jobId}/pages/${page}`, patch({ skip: on })));
+	/** The pages a run would make: all but the ones the learner left out. */
+	const wantedPages = (detail?.pages ?? []).filter((p) => !p.excluded);
+	/** Every page of the job again: the drafts of the pages are replaced, the learner's own cards and the adopted ones stay (as for one page). Pages the learner left out stay out. */
 	const rerunAll = async () => {
-		await start({ pages: (detail?.pages ?? []).map((p) => p.page) });
+		await start({ pages: wantedPages.map((p) => p.page) });
 		setConfirmRerun(false);
 	};
 	const reload = useCallback(async () => {
@@ -215,10 +219,10 @@ export function CardsJobDetail({
 					<>
 						{unfinished && (
 							<Button variant="outline" size="sm" disabled={busy} onClick={() => void start({})} data-testid="job-resume">
-								Continue
+								{job.state === "queued" ? "Start" : "Continue"}
 							</Button>
 						)}
-						{detail.pages.length > 0 && (
+						{wantedPages.length > 0 && job.state !== "queued" && (
 							<Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirmRerun(true)} data-testid="job-rerun-all">
 								<RotateCcwIcon /> Run all pages again
 							</Button>
@@ -234,9 +238,10 @@ export function CardsJobDetail({
 			)}
 
 			<p className="text-xs text-muted-foreground" data-testid="job-progress">
-				{running ? "Working… " : job.state === "done" ? "Finished. " : "Paused. "}
+				{running ? "Working… " : job.state === "done" ? "Finished. " : job.state === "queued" ? "Not started yet — look through the pages, skip what you do not need, then press Start (or make single pages). " : "Paused. "}
 				{job.counts.done} of {job.total} pages · {job.drafts} drafts · {job.adopted} in your cards
 				{job.counts.error > 0 && ` · ${job.counts.error} page${job.counts.error === 1 ? "" : "s"} failed`}
+				{job.skippedByYou ? ` · ${job.skippedByYou} skipped by you` : ""}
 			</p>
 
 			<label className="flex flex-wrap items-center gap-2 text-sm" data-testid="job-course">
@@ -306,7 +311,7 @@ export function CardsJobDetail({
 			</div>
 
 			{focusPage !== null ? (
-				<CardsFocus jobId={jobId} detail={detail} page={focusPage} onPage={setFocusPage} onClose={() => setFocusPage(null)} onReload={reload} onStart={start} />
+				<CardsFocus jobId={jobId} detail={detail} page={focusPage} onPage={setFocusPage} onClose={() => setFocusPage(null)} onReload={reload} onStart={start} onSkip={skip} />
 			) : (
 				<>
 					<FocusTopics key={`${detail.settings.focusTopics.join("|")}-${detail.settings.focusStrict}`} jobId={jobId} topics={detail.settings.focusTopics} strict={detail.settings.focusStrict} onSaved={() => void load()} />
@@ -322,20 +327,47 @@ export function CardsJobDetail({
 							const live = p.cards.filter((c) => !c.deleted);
 							const picked = live.filter((c) => c.include && !c.adopted).length;
 							return (
-								<li key={p.page} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm" data-testid="job-page">
+								<li key={p.page} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm" data-testid="job-page" data-excluded={p.excluded ? "" : undefined}>
+									<button
+										type="button"
+										className="h-16 w-12 shrink-0 overflow-hidden rounded border bg-muted"
+										onClick={() => setFocusPage(p.page)}
+										aria-label={`Look at page ${p.page}`}
+										data-testid="page-thumb"
+									>
+										{/* eslint-disable-next-line @next/next/no-img-element -- a small picture drawn by our own route, loaded when it scrolls into view */}
+										<img src={`/api/create/jobs/${jobId}/pages/${p.page}/thumb`} alt="" loading="lazy" className={`size-full object-contain ${p.excluded ? "opacity-40" : ""}`} />
+									</button>
 									<span className="w-16 shrink-0 font-medium">Page {p.page}</span>
 									<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
 										{p.topic}
-										{p.status === "done" && !p.skipped && ` · ${live.length} cards, ${picked} selected`}
-										{p.status === "done" && p.skipped && " · skipped"}
-										{p.status === "running" && " · working…"}
-										{p.status === "pending" && " · waiting"}
-										{p.status === "error" && <span className="text-red-400"> · failed — {p.error}</span>}
+										{p.excluded && " · skipped by you"}
+										{!p.excluded && p.status === "done" && !p.skipped && ` · ${live.length} cards, ${picked} selected`}
+										{!p.excluded && p.status === "done" && p.skipped && " · skipped"}
+										{!p.excluded && p.status === "running" && " · working…"}
+										{!p.excluded && p.status === "pending" && " · waiting"}
+										{!p.excluded && p.status === "error" && <span className="text-red-400"> · failed — {p.error}</span>}
 									</span>
-									{!running && (p.status === "error" || p.status === "done") && (
+									{!running && !p.excluded && (p.status === "error" || p.status === "done") && (
 										<Button variant="ghost" size="xs" onClick={() => void start({ pages: [p.page] })}>
 											{p.status === "error" ? "Try again" : "Run again"}
 										</Button>
+									)}
+									{(p.status === "pending" || p.excluded) && (
+										<Button variant="ghost" size="xs" disabled={busy || running} title={running ? "Not while a run is going" : undefined} onClick={() => void start({ pages: [p.page] })} data-testid="page-create">
+											Create this page
+										</Button>
+									)}
+									{p.excluded ? (
+										<Button variant="ghost" size="xs" disabled={busy} onClick={() => void skip(p.page, false)} data-testid="page-include">
+											Include again
+										</Button>
+									) : (
+										(p.status === "pending" || p.status === "error") && (
+											<Button variant="ghost" size="xs" disabled={busy} onClick={() => void skip(p.page, true)} data-testid="page-skip">
+												Skip
+											</Button>
+										)
 									)}
 									<Button variant="outline" size="xs" onClick={() => setFocusPage(p.page)} data-testid="page-open">
 										Open
@@ -349,7 +381,7 @@ export function CardsJobDetail({
 			{confirmRerun && (
 				<ConfirmDialog
 					testid="job-rerun-all"
-					title={`Make all ${detail.pages.length} pages again?`}
+					title={`Make all ${wantedPages.length} pages again?`}
 					confirmLabel="Run all pages again"
 					busyLabel="Starting…"
 					busy={busy}

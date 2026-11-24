@@ -126,6 +126,7 @@ export function getCardsJob(id: string, deps: CreateDeps = defaultCreateDeps()):
 			skipReason: result?.skipReason ?? "",
 			cards: result?.cards ?? [],
 			dropped: result?.dropped.length ?? 0,
+			...(meta.excluded ? { excluded: true } : {}),
 		};
 	});
 	return { job: summarize(job), settings: job.settings, pages };
@@ -486,6 +487,7 @@ async function runJob(jobId: string, pages: number[], controller: AbortControlle
 				const current = deps.create.get(jobId);
 				if (!current) return; // deleted meanwhile
 				if (current.kind !== "cards") return;
+				if (current.pages[String(n)]?.excluded) continue; // the learner left it out after this run began
 				try {
 					await processCardPage(current, n, ctx);
 				} catch (err) {
@@ -510,7 +512,8 @@ async function runJob(jobId: string, pages: number[], controller: AbortControlle
 		await session?.close().catch(() => undefined);
 		deps.create.update(jobId, (j) => {
 			for (const page of Object.values(j.pages)) if (page.status === "running") page.status = "pending";
-			const unfinished = Object.values(j.pages).some((p) => p.status === "pending");
+			// a page the learner left out is not unfinished work
+			const unfinished = Object.values(j.pages).some((p) => p.status === "pending" && !p.excluded);
 			j.state = controller.signal.aborted || unfinished || fatal !== undefined ? "stopped" : "done";
 			if (blocked) j.blocked = blocked;
 			if (fatal) j.fatal = fatal;
@@ -520,7 +523,8 @@ async function runJob(jobId: string, pages: number[], controller: AbortControlle
 }
 
 export interface StartCardsOptions {
-	/** Only these pages (a retry, or a new run of a page); default = the unfinished pages. */
+	/** Only these pages (a retry, a new run of a page, one page on its own): naming a page also takes the learner's "leave it out" off it.
+	 *  Default = the unfinished pages the learner did not leave out. */
 	pages?: number[];
 }
 
@@ -537,8 +541,11 @@ export function startCardsJob(id: string, opts: StartCardsOptions = {}, deps: Ca
 	if (opts.pages) {
 		todo = [...new Set(opts.pages)].filter((n) => all.includes(n)).sort((a, b) => a - b);
 		if (todo.length === 0) throw new CreateInputError("None of these pages belongs to the job", 400);
+		deps.create.update(id, (j) => {
+			for (const n of todo) delete j.pages[String(n)]?.excluded;
+		});
 	} else {
-		todo = all.filter((n) => job.pages[String(n)]!.status !== "done");
+		todo = all.filter((n) => job.pages[String(n)]!.status !== "done" && !job.pages[String(n)]!.excluded);
 	}
 	if (todo.length === 0) return { started: false, settled: Promise.resolve() };
 

@@ -11,7 +11,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { realizeImage, realizeMedia } from "../agent/create/card-media.ts";
+import { PAGE_IMAGE_LONG_SIDE, realizeImage, realizeMedia } from "../agent/create/card-media.ts";
 import { DEDUPE_SYSTEM, GAP_DEDUPE_SYSTEM, dedupePrompt, gapDedupePrompt } from "../agent/create/card-prompts.ts";
 import { DEFAULT_THRESHOLD, DUPLICATE_NOTE, dedupeBrief, findGroups, resolveSemanticGroups, weakCandidates } from "../core/card-dedupe.ts";
 import { applyCardEdit, applyImageEdit, applyMaskEdit, buildManualCard, CardEditError, nextCardIndex } from "../core/card-edit.ts";
@@ -265,6 +265,71 @@ export function pageImageFile(id: string, page: number, deps: CreateDeps = defau
 	const file = path.join(deps.create.workDir(id), "pages", `p${pad(page)}.png`);
 	if (!fs.existsSync(file)) throw new CreateInputError("This page has not been processed yet", 404);
 	return file;
+}
+
+/** The long side of a page's thumbnail in the page list (pixels). */
+export const THUMB_LONG_SIDE = 360;
+
+/** Renders in flight, by file: the list asks for many thumbnails at once, and the same one must not be drawn twice. */
+const rendering = new Map<string, Promise<void>>();
+
+/**
+ * The page as a picture for the screens — also for a page the run has not reached yet, so the learner can look through the PDF before
+ * anything is made. `full` is the run's own page picture when the run made it, else a preview of the same size kept apart (the
+ * run's file is what "processed" is judged by, see `pageImageFile`); `thumb` is a small one for the page list. Both are kept in the job's folder.
+ */
+export async function pageImage(id: string, page: number, size: "full" | "thumb", deps: CardsDeps = defaultCardsDeps()): Promise<string> {
+	const job = requireCards(id, deps);
+	if (!job.pages[String(page)]) throw new CreateInputError("Unknown page", 404);
+	const pages = path.join(deps.create.workDir(id), "pages");
+	if (size === "full") {
+		const made = path.join(pages, `p${pad(page)}.png`);
+		if (fs.existsSync(made)) return made;
+	}
+	const file = path.join(pages, size === "full" ? "preview" : "thumbs", `p${pad(page)}.png`);
+	if (fs.existsSync(file)) return file;
+	const pdf = deps.library.pdfPath(job.lectureId);
+	if (!pdf) throw new CreateInputError("The PDF is no longer in the library.", 409);
+	let work = rendering.get(file);
+	if (!work) {
+		work = (async () => {
+			const session = await deps.openPdf(pdf);
+			try {
+				const png = await session.renderPage(page, size === "full" ? PAGE_IMAGE_LONG_SIDE : THUMB_LONG_SIDE);
+				fs.mkdirSync(path.dirname(file), { recursive: true });
+				const part = `${file}.part`;
+				fs.writeFileSync(part, png);
+				fs.renameSync(part, file); // never a half-written picture under the real name
+			} finally {
+				await session.close().catch(() => undefined);
+			}
+		})().finally(() => rendering.delete(file));
+		rendering.set(file, work);
+	}
+	await work;
+	return file;
+}
+
+// ─── leaving a page out ──────────────────────────────────────────────────────
+
+/**
+ * Leave a page out of the job (`excluded: true`) or take it back in. A page can be left out while it waits or has failed — also while a
+ * run is going, which then passes it by. Not one Claude is working on, and not one that is made already (its cards are there: throw them
+ * away instead).
+ */
+export function setPageExcluded(id: string, page: number, excluded: boolean, deps: CreateDeps = defaultCreateDeps()): { page: number; excluded: boolean } {
+	const job = requireCards(id, deps);
+	const meta = job.pages[String(page)];
+	if (!meta) throw new CreateInputError("Unknown page", 404);
+	if (excluded && meta.status === "running") throw new CreateInputError("Claude is working on this page right now", 409);
+	if (excluded && meta.status === "done") throw new CreateInputError("This page is already made — throw its cards away instead", 409);
+	deps.create.update(id, (j) => {
+		const target = j.pages[String(page)];
+		if (!target) return;
+		if (excluded) target.excluded = true;
+		else delete target.excluded;
+	});
+	return { page, excluded };
 }
 
 // ─── the focus topics of a job ───────────────────────────────────────────────

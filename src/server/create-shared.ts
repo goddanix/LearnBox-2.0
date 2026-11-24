@@ -74,6 +74,10 @@ export function reconciled(job: CreateJob, deps: CreateDeps): CreateJob {
 
 export function summarize(job: CreateJob): CreateJobSummary {
 	const pages = Object.values(job.pages);
+	// a page the learner left out is no part of the work: not in the total, not in the counts
+	const wanted = Object.fromEntries(Object.entries(job.pages).filter(([, p]) => !p.excluded));
+	const nWanted = Object.keys(wanted).length;
+	const left = pages.length - nWanted;
 	return {
 		id: job.id,
 		kind: job.kind,
@@ -87,8 +91,9 @@ export function summarize(job: CreateJob): CreateJobSummary {
 		nPages: job.nPages,
 		...((job.kind === "cards" || job.kind === "lesson") && job.courseId ? { courseId: job.courseId } : {}),
 		...(job.kind === "lesson" && job.chatId ? { chatId: job.chatId } : {}),
-		total: pages.length,
-		counts: countPages(job.pages),
+		total: nWanted,
+		counts: countPages(wanted),
+		...(left > 0 ? { skippedByYou: left } : {}),
 		drafts: pages.reduce((sum, p) => sum + p.count, 0),
 		adopted: pages.reduce((sum, p) => sum + p.adopted, 0),
 	};

@@ -34,7 +34,7 @@ const field = "flex flex-col gap-1 text-xs text-muted-foreground";
 const control = "h-9 rounded-md border bg-background px-2 text-sm text-foreground";
 const check = "flex items-center gap-2 text-sm text-foreground";
 
-/** Settings for one flashcard job over a library PDF (MedAnki's card settings); "Create cards" makes the job and starts it. */
+/** Settings for one flashcard job over a library PDF (MedAnki's card settings); "Create cards" makes the job and starts it, "Prepare first" makes it and opens the pages without starting (look through the PDF, skip pages). */
 export function NewCardsForm({
 	lecture,
 	courses = [],
@@ -76,7 +76,7 @@ export function NewCardsForm({
 		setFocusStrict(course ? course.strict : false);
 	}
 
-	async function submit() {
+	async function submit(autostart: boolean) {
 		setBusy(true);
 		setError(null);
 		try {
@@ -85,6 +85,7 @@ export function NewCardsForm({
 				postJson({
 					kind: "cards",
 					lectureId: lecture.id,
+					...(autostart ? {} : { autostart: false }),
 					...(courseId ? { courseId } : {}),
 					settings: {
 						density,
@@ -115,7 +116,7 @@ export function NewCardsForm({
 			data-testid="new-cards-form"
 			onSubmit={(e) => {
 				e.preventDefault();
-				void submit();
+				void submit(true);
 			}}
 		>
 			<h2 className="text-sm">
@@ -251,12 +252,15 @@ export function NewCardsForm({
 				<Button type="submit" size="sm" disabled={busy} data-testid="new-cards-submit">
 					{busy ? "Starting…" : "Create cards"}
 				</Button>
+				<Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void submit(false)} data-testid="new-cards-prepare">
+					Prepare first
+				</Button>
 				<Button type="button" variant="ghost" size="sm" onClick={onCancel}>
 					Cancel
 				</Button>
 			</div>
 			<p className="text-xs text-muted-foreground/70">
-				Claude reads each page with your Claude sign-in and writes draft cards. Nothing is added to your cards until you adopt it.
+				Claude reads each page with your Claude sign-in and writes draft cards. Nothing is added to your cards until you adopt it. “Prepare first” opens the pages without starting: look through the PDF and skip pages, then start.
 			</p>
 		</form>
 	);

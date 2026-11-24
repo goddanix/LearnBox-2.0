@@ -40,6 +40,8 @@ export interface CreatePage {
 	/** Cards jobs: the model's short title of the page, and whether it left the page out (no learnable content). */
 	topic?: string;
 	skipped?: boolean;
+	/** Cards jobs: the learner left this page out (not made, not counted). Only a page that is waiting or failed can be left out; naming it for a run takes the mark off. */
+	excluded?: boolean;
 }
 
 /** What the learner can set for an MC-test job. */
@@ -163,9 +165,12 @@ export interface CreateJobSummary {
 	courseId?: string;
 	/** Lesson jobs: the lesson the statements are from. */
 	chatId?: string;
-	/** Pages in the job's range. */
+	/** Pages in the job's range that the learner did not leave out. */
 	total: number;
+	/** Of those, by status (a page the learner left out is in none of them). */
 	counts: Record<CreatePageStatus, number>;
+	/** Cards jobs: pages the learner left out (absent = none). */
+	skippedByYou?: number;
 	/** Drafts that are not deleted. */
 	drafts: number;
 	adopted: number;

@@ -33,7 +33,7 @@ const KIND_LABEL: Record<CreateJobSummary["kind"], string> = {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 const STATE_LABEL: Record<CreateJobSummary["state"], string> = {
-	queued: "Waiting",
+	queued: "Not started",
 	running: "Working",
 	done: "Finished",
 	stopped: "Paused",
@@ -344,6 +344,7 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 										</span>
 										<span className="text-xs text-muted-foreground">
 											{j.counts.done} of {j.total} {j.kind === "lesson" ? "statements" : "pages"} · {j.drafts} drafts · {j.adopted} in your cards
+											{j.skippedByYou ? ` · ${j.skippedByYou} skipped` : ""}
 											{j.counts.error > 0 && <span className="text-red-400"> · {j.counts.error} failed</span>}
 											{j.blocked && <span className="text-red-400"> · needs your attention</span>}
 										</span>

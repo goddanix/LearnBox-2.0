@@ -10,7 +10,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { ClaudeAskError, type AskClaude, type AskClaudeRequest } from "../src/agent/claude-ask.ts";
-import type { PdfSession } from "../src/agent/create/card-media.ts";
+import { PAGE_IMAGE_LONG_SIDE, type PdfSession } from "../src/agent/create/card-media.ts";
 import { CRITIC_SYSTEM, DEDUPE_SYSTEM, GAP_DEDUPE_SYSTEM } from "../src/agent/create/card-prompts.ts";
 import { studyCardId } from "../src/core/card-adopt.ts";
 import { MASK_VERSION } from "../src/core/card-media.ts";
@@ -37,6 +37,7 @@ import {
 	addManualCard,
 	editImage,
 	editMask,
+	pageImage,
 	pageImageFile,
 	patchCard,
 	patchCardLive,
@@ -51,6 +52,8 @@ import {
 	setAsideGapDuplicates,
 	setFocus,
 	setInclude,
+	setPageExcluded,
+	THUMB_LONG_SIDE,
 } from "../src/server/create-cards-edit.ts";
 import { courseSemanticStep, removeCourseGapDuplicates, reviewCourseDuplicates } from "../src/server/create-courses.ts";
 import { createMcqJob, getCreateJob, startCreateJob, stopCreateJob } from "../src/server/create.ts";
@@ -1936,6 +1939,196 @@ describe("duplicate gaps of whole-figure cards", () => {
 			});
 			const step = await semanticDedupeStep(id, {}, deps);
 			assert.deepEqual([step.checkedNow, step.remaining, step.done, asks.length], [0, 0, true, 0]);
+		});
+	});
+});
+
+describe("leaving pages out and making single pages (prepare first)", () => {
+	const prepared = async (over: Partial<CardsDeps> = {}, pages = 3, settings: object = {}) => {
+		const made = setup(over, pages);
+		const job = await createCardsJob({ lectureId: "lec1", settings, autostart: false }, made.deps);
+		return { ...made, id: job.id };
+	};
+	const pagesAsked = (asked: AskClaudeRequest[]) => asked.filter((r) => pageOf(r) > 0).map(pageOf).sort();
+
+	it("a job made without a start waits, with nothing asked of Claude", async () => {
+		const { deps, id, asked } = await prepared();
+		assert.equal(getCardsJob(id, deps).job.state, "queued");
+		assert.equal(asked.length, 0);
+	});
+
+	it("a page left out is not counted, and a run passes it by and still finishes", async () => {
+		const { deps, id, asked } = await prepared();
+		assert.deepEqual(setPageExcluded(id, 2, true, deps), { page: 2, excluded: true });
+		const waiting = getCardsJob(id, deps);
+		assert.equal(waiting.job.total, 2);
+		assert.equal(waiting.job.skippedByYou, 1);
+		assert.deepEqual(waiting.job.counts, { pending: 2, running: 0, done: 0, error: 0 });
+		assert.deepEqual(waiting.pages.map((p) => [p.page, p.excluded ?? false]), [[1, false], [2, true], [3, false]]);
+
+		await startCardsJob(id, {}, deps).settled;
+		assert.deepEqual(pagesAsked(asked), [1, 3], "page 2 was never asked");
+		const done = getCardsJob(id, deps);
+		assert.equal(done.job.state, "done", "what is left out is not unfinished work");
+		assert.deepEqual(done.job.counts, { pending: 0, running: 0, done: 2, error: 0 });
+		assert.equal(done.job.skippedByYou, 1);
+		assert.equal(done.pages[1]!.status, "pending");
+		assert.equal(done.pages[1]!.cards.length, 0);
+	});
+
+	it("taking a page back in puts it into the counts and the next run", async () => {
+		const { deps, id, asked } = await prepared();
+		setPageExcluded(id, 2, true, deps);
+		await startCardsJob(id, {}, deps).settled;
+		assert.deepEqual(setPageExcluded(id, 2, false, deps), { page: 2, excluded: false });
+		const back = getCardsJob(id, deps);
+		assert.equal(back.job.skippedByYou, undefined);
+		assert.equal(back.job.total, 3);
+		assert.equal(back.job.counts.pending, 1);
+		assert.equal(back.pages[1]!.excluded, undefined);
+		asked.length = 0;
+		await startCardsJob(id, {}, deps).settled;
+		assert.deepEqual(pagesAsked(asked), [2]);
+		assert.equal(getCardsJob(id, deps).job.state, "done");
+	});
+
+	it("one page on its own: the others keep waiting and the job stays paused", async () => {
+		const { deps, id, asked } = await prepared();
+		const started = startCardsJob(id, { pages: [2] }, deps);
+		assert.equal(started.started, true);
+		await started.settled;
+		assert.deepEqual(pagesAsked(asked), [2]);
+		const detail = getCardsJob(id, deps);
+		assert.deepEqual(detail.pages.map((p) => p.status), ["pending", "done", "pending"]);
+		assert.equal(detail.job.state, "stopped");
+		assert.equal(detail.pages[1]!.topic, "Topic 2");
+	});
+
+	it("naming a page that was left out makes it and takes the mark off", async () => {
+		const { deps, id, asked } = await prepared();
+		setPageExcluded(id, 2, true, deps);
+		await startCardsJob(id, { pages: [2] }, deps).settled;
+		assert.deepEqual(pagesAsked(asked), [2]);
+		const detail = getCardsJob(id, deps);
+		assert.equal(detail.pages[1]!.status, "done");
+		assert.equal(detail.pages[1]!.excluded, undefined);
+		assert.equal(detail.job.skippedByYou, undefined);
+	});
+
+	it("a Start with only pages left out has nothing to do", async () => {
+		const { deps, id, asked } = await prepared({}, 2);
+		setPageExcluded(id, 1, true, deps);
+		setPageExcluded(id, 2, true, deps);
+		const started = startCardsJob(id, {}, deps);
+		assert.equal(started.started, false);
+		assert.equal(asked.length, 0);
+		assert.deepEqual(getCardsJob(id, deps).job.counts, { pending: 0, running: 0, done: 0, error: 0 });
+	});
+
+	it("a page can be left out while a run is going: the run passes it by", async () => {
+		let leave: (() => void) | undefined;
+		const { deps, id, asked } = await prepared(
+			{
+				ask: async (req) => {
+					// while page 1 is being asked, the learner skips page 3, which is still waiting
+					if (pageOf(req) === 1) leave?.();
+					return scripted(req);
+				},
+			},
+			3,
+			{ concurrency: 1 },
+		);
+		leave = () => setPageExcluded(id, 3, true, deps);
+		await startCardsJob(id, {}, deps).settled;
+		assert.deepEqual(pagesAsked(asked), [1, 2]);
+		const detail = getCardsJob(id, deps);
+		assert.equal(detail.job.state, "done");
+		assert.equal(detail.pages[2]!.status, "pending");
+		assert.equal(detail.job.skippedByYou, 1);
+	});
+
+	it("refuses to leave out a page that is made or being made, and an unknown page; taking a page back in is always fine", async () => {
+		const { deps, id, create } = await prepared({}, 2);
+		await startCardsJob(id, { pages: [1] }, deps).settled;
+		assert.throws(() => setPageExcluded(id, 1, true, deps), (e) => e instanceof CreateInputError && e.status === 409 && /already made/.test(e.message));
+		create.update(id, (j) => {
+			j.pages["2"]!.status = "running";
+		});
+		assert.throws(() => setPageExcluded(id, 2, true, deps), (e) => e instanceof CreateInputError && e.status === 409 && /working on this page/.test(e.message));
+		assert.throws(() => setPageExcluded(id, 9, true, deps), (e) => e instanceof CreateInputError && e.status === 404);
+		assert.throws(() => setPageExcluded("nope", 1, true, deps), (e) => e instanceof CreateInputError && e.status === 404);
+		assert.deepEqual(setPageExcluded(id, 1, false, deps), { page: 1, excluded: false });
+	});
+
+	it("a failed page can be left out too, and then no longer counts as failed", async () => {
+		const { deps, id } = await prepared({ ask: async (req) => (pageOf(req) === 2 ? { text: "not json at all", costUsd: 0, durationMs: 1 } : scripted(req)) }, 2);
+		await startCardsJob(id, {}, deps).settled;
+		assert.equal(getCardsJob(id, deps).job.counts.error, 1);
+		setPageExcluded(id, 2, true, deps);
+		const detail = getCardsJob(id, deps);
+		assert.equal(detail.job.counts.error, 0);
+		assert.equal(detail.job.skippedByYou, 1);
+	});
+
+	it("another job kind has no pages to leave out", async () => {
+		const { deps } = setup();
+		const mcq = await createMcqJob({ lectureId: "lec1", autostart: false }, deps);
+		assert.throws(() => setPageExcluded(mcq.id, 1, true, deps), (e) => e instanceof CreateInputError && e.status === 409);
+	});
+
+	describe("the page pictures, also before anything is made", () => {
+		/** A PDF session that counts what it draws and at which size. */
+		const counting = () => {
+			const drawn: Array<[number, number]> = [];
+			const open: Partial<CardsDeps> = {
+				openPdf: async () => ({ ...fakeSession(), renderPage: async (page: number, longSide: number) => (drawn.push([page, longSide]), new Uint8Array([0x89, 0x50, 0x4e, 0x47, page])) }),
+			};
+			return { drawn, open };
+		};
+
+		it("draws a page that was not made yet (kept apart from the run's own picture) and reuses it", async () => {
+			const { drawn, open } = counting();
+			const { deps, id } = await prepared(open);
+			const file = await pageImage(id, 2, "full", deps);
+			assert.equal(file, path.join(deps.create.workDir(id), "pages", "preview", "p002.png"));
+			assert.deepEqual([...fs.readFileSync(file)], [0x89, 0x50, 0x4e, 0x47, 2]);
+			assert.deepEqual(drawn, [[2, PAGE_IMAGE_LONG_SIDE]]);
+			assert.equal(await pageImage(id, 2, "full", deps), file);
+			assert.equal(drawn.length, 1, "kept in the job's folder");
+			assert.throws(() => pageImageFile(id, 2, deps), (e) => e instanceof CreateInputError && e.status === 404, "a preview is not 'processed'");
+		});
+
+		it("serves the run's own picture once the page is made", async () => {
+			const { drawn, open } = counting();
+			const { deps, id } = await prepared(open);
+			await pageImage(id, 1, "full", deps); // a preview first
+			await startCardsJob(id, { pages: [1] }, deps).settled;
+			const made = path.join(deps.create.workDir(id), "pages", "p001.png");
+			assert.equal(await pageImage(id, 1, "full", deps), made);
+			assert.equal(pageImageFile(id, 1, deps), made);
+			assert.ok(drawn.some(([page, side]) => page === 1 && side === PAGE_IMAGE_LONG_SIDE));
+		});
+
+		it("draws a small thumbnail of its own, once even when many ask at the same time", async () => {
+			const { drawn, open } = counting();
+			const { deps, id } = await prepared(open);
+			const files = await Promise.all([pageImage(id, 3, "thumb", deps), pageImage(id, 3, "thumb", deps), pageImage(id, 3, "thumb", deps)]);
+			assert.deepEqual(new Set(files).size, 1);
+			assert.equal(files[0], path.join(deps.create.workDir(id), "pages", "thumbs", "p003.png"));
+			assert.deepEqual(drawn, [[3, THUMB_LONG_SIDE]]);
+			assert.ok(!fs.existsSync(`${files[0]}.part`), "no half-written file is left");
+			assert.ok(THUMB_LONG_SIDE < PAGE_IMAGE_LONG_SIDE);
+		});
+
+		it("refuses an unknown page and a PDF that is gone, and does not leave a picture of a failed draw", async () => {
+			const { deps, id } = await prepared();
+			await assert.rejects(pageImage(id, 9, "thumb", deps), (e) => e instanceof CreateInputError && e.status === 404);
+			const gone = { ...deps, library: { ...deps.library, pdfPath: () => null } };
+			await assert.rejects(pageImage(id, 1, "full", gone), (e) => e instanceof CreateInputError && e.status === 409);
+			const broken: CardsDeps = { ...deps, openPdf: async () => ({ ...fakeSession(), renderPage: async () => { throw new Error("no such page"); } }) };
+			await assert.rejects(pageImage(id, 1, "thumb", broken), /no such page/);
+			assert.ok(!fs.existsSync(path.join(deps.create.workDir(id), "pages", "thumbs", "p001.png")));
+			assert.ok((await pageImage(id, 1, "thumb", deps)).endsWith("p001.png"), "a later try draws it");
 		});
 	});
 });
