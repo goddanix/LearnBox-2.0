@@ -103,7 +103,7 @@ export function linkCard(card: StudyCard, lapses: number): StudyLinkCard {
 /** The lapses of a card from its (effective) reviews; 0 for a card never reviewed. */
 export function lapsesOf(course: StudyCourse, card: StudyCard, reviews: readonly StudyReview[] | undefined, today: string): number {
 	if (!reviews || reviews.length === 0) return 0;
-	return replay(card.id, reviews, courseFsrsOptions(course, today))?.lapses ?? 0;
+	return replay(card.id, reviews, courseFsrsOptions(course))?.lapses ?? 0;
 }
 
 /**
@@ -118,7 +118,7 @@ export function weakSpots(
 	opts: { minLapses?: number; limit?: number } = {},
 ): StudyLinkCard[] {
 	const min = opts.minLapses ?? WEAK_MIN_LAPSES;
-	const fsrs = courseFsrsOptions(course, today);
+	const fsrs = courseFsrsOptions(course);
 	const rows: Array<{ card: StudyCard; lapses: number; difficulty: number }> = [];
 	for (const card of cards) {
 		// a switched-off subdeck is not part of the learner's weak spots (the lesson would teach what they put aside)

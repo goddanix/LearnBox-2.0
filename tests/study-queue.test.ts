@@ -157,14 +157,38 @@ describe("study queue", () => {
 		assert.equal(q.newQuota, DEFAULT_NEW_PER_DAY);
 	});
 
-	it("caps intervals below the deadline and boosts retention shortly before it", () => {
-		assert.deepEqual(courseFsrsOptions(course(), "2026-11-04"), {});
-		const far = courseFsrsOptions(course({ deadline: "2027-03-01" }), "2026-11-04");
-		assert.equal(far.maximumInterval, 116);
-		assert.equal(far.desiredRetention, 0.9);
-		const near = courseFsrsOptions(course({ deadline: "2026-11-08" }), "2026-11-04");
-		assert.equal(near.maximumInterval, 3);
-		assert.ok((near.desiredRetention ?? 0) > 0.9);
+	it("a course with a deadline hands the exam day to the review fold, one without hands nothing", () => {
+		assert.deepEqual(courseFsrsOptions(course()), {});
+		assert.deepEqual(courseFsrsOptions(course({ deadline: "2027-03-01" })), { exam: "2027-03-01" });
+		// the options do not depend on today: an exam that is over still hands its day (earlier reviews keep their limits)
+		assert.deepEqual(courseFsrsOptions(course({ deadline: "2026-10-20" })), { exam: "2026-10-20" });
+	});
+
+	it("a card's schedule is fixed by its ledger: the same on every later day, and the button showed the real interval", () => {
+		const a = card();
+		const c = course({ deadline: "2026-12-04" }); // 30 days after NOW
+		// learned on the intervals the buttons showed: now, 10 minutes later, 2 days later
+		const ledger = [review(a.id, NOW), review(a.id, minutes(10)), review(a.id, days(2))];
+		const dueOn = (offsetDays: number) => {
+			const now = days(offsetDays);
+			const q = buildQueue(c, [a], groupReviews(ledger), clockAt(now));
+			return itemForCard(a, groupReviews(ledger), q.fsrs).state!.due;
+		};
+		assert.equal(dueOn(2), dueOn(6));
+		assert.equal(dueOn(2), dueOn(10));
+	});
+
+	it("the Good label under the answer buttons is the interval the card gets after answering Good", () => {
+		const a = card();
+		const c = course({ deadline: "2026-12-04" });
+		const ledger = [review(a.id, NOW), review(a.id, minutes(10))];
+		const at = days(2);
+		const q = buildQueue(c, [a], groupReviews(ledger), clockAt(at));
+		const item = itemForCard(a, groupReviews(ledger), q.fsrs);
+		const label = previewIntervals(item, q, at)[3];
+		const answered = [...ledger, review(a.id, at, 3)];
+		const after = itemForCard(a, groupReviews(answered), courseFsrsOptions(c));
+		assert.equal(label, formatDelay(Date.parse(after.state!.due) - at.getTime()));
 	});
 
 	it("sorts reviews into learning (due now / ahead), review (due today) and not-due", () => {

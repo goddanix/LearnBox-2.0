@@ -162,7 +162,7 @@ describe("the plan: progress", () => {
 		const idOf = (cardId: string) => plan.cards[cards.findIndex((c) => c.id === cardId)]!;
 		// order of plan.cards follows the notes, i.e. the input order here
 		const rev = idOf("p-rev");
-		const state = replay("p-rev", reviews, courseFsrsOptions(course(), localDay(NOW)))!;
+		const state = replay("p-rev", reviews, courseFsrsOptions(course()))!;
 		assert.equal(rev.type, 2);
 		assert.equal(rev.queue, 2);
 		assert.equal(rev.ivl, Math.max(1, Math.round(state.scheduledDays)));

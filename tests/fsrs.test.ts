@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { applyReview, effectiveReviews, newCardState, replay, retrievability } from "../src/core/fsrs.ts";
-import type { StudyReview } from "../src/core/contracts/study.ts";
+import type { StudyCardState, StudyGrade, StudyReview } from "../src/core/contracts/study.ts";
+import { daysUntil } from "../src/core/deadline.ts";
+import { addDays, localDay } from "../src/core/study-day.ts";
 
 const T0 = new Date("2026-11-04T08:00:00Z");
 const day = (n: number) => new Date(T0.getTime() + n * 86_400_000);
@@ -71,5 +73,87 @@ describe("FSRS review-ledger fold", () => {
 
 	it("an undo with nothing before it changes nothing", () => {
 		assert.deepEqual(effectiveReviews([{ cardId: "c1", at: T0.toISOString(), grade: 3, undo: true }]), []);
+	});
+});
+
+describe("exam mode — each review is limited by the days left on its own day", () => {
+	const DAY = 86_400_000;
+	/** A card on a long natural schedule: five Good reviews, each on its due date, no exam. */
+	function mature(): StudyCardState {
+		let s: StudyCardState | null = null;
+		let at = new Date(2026, 9, 1, 10, 0, 0);
+		for (let i = 0; i < 5; i++) {
+			s = applyReview("c", s, 3, at);
+			at = new Date(s.due);
+		}
+		return s!;
+	}
+	const examIn = (at: Date, left: number) => addDays(localDay(at), left);
+	const days = (from: Date, state: StudyCardState) => Math.round((Date.parse(state.due) - from.getTime()) / DAY);
+
+	it("limits Hard, Good and Easy to 4, 5 and 9 days with 20 days left — Hard < Good < Easy stays", () => {
+		const prev = mature();
+		const at = new Date(prev.due);
+		const exam = examIn(at, 20);
+		const [hard, good, easy] = ([2, 3, 4] as StudyGrade[]).map((g) => days(at, applyReview("c", prev, g, at, { exam })));
+		assert.deepEqual([hard, good, easy], [4, 5, 9]);
+		// the natural intervals are far longer, so this really is the limit speaking
+		assert.ok(days(at, applyReview("c", prev, 3, at)) > 100);
+	});
+
+	it("the same card on the same day limits the same way, whatever else the options say", () => {
+		const prev = mature();
+		const at = new Date(prev.due);
+		const exam = examIn(at, 20);
+		assert.deepEqual(applyReview("c", prev, 3, at, { exam }), applyReview("c", prev, 3, at, { exam, maximumInterval: 36500 }));
+	});
+
+	it("shrinks as the exam comes closer: a quarter of the days left, down to a day", () => {
+		const prev = mature();
+		const at = new Date(prev.due);
+		const seen = [40, 20, 9, 4, 1].map((left) => days(at, applyReview("c", prev, 3, at, { exam: examIn(at, left) })));
+		assert.deepEqual(seen, [10, 5, 2, 1, 1]);
+	});
+
+	it("never reaches past the exam day, in any chain of reviews up to it", () => {
+		for (const grade of [2, 3, 4] as StudyGrade[]) {
+			const start = new Date(2026, 9, 1, 10, 0, 0);
+			const exam = examIn(start, 45);
+			let s: StudyCardState | null = null;
+			let at = start;
+			for (let i = 0; i < 80; i++) {
+				const left = daysUntil(exam, localDay(at));
+				if (left < 1) break;
+				s = applyReview("c", s, grade, at, { exam });
+				assert.ok(daysUntil(exam, localDay(new Date(s.due))) >= 0, `grade ${grade}: due ${s.due} after a review ${left} days before the exam`);
+				at = new Date(s.due);
+			}
+		}
+	});
+
+	it("leaves learning steps and Again alone: they are minutes, not days", () => {
+		const at = new Date(2026, 9, 1, 10, 0, 0);
+		const exam = examIn(at, 2);
+		const withExam = [1, 2, 3].map((g) => applyReview("c", null, g as StudyGrade, at, { exam }));
+		const without = [1, 2, 3].map((g) => applyReview("c", null, g as StudyGrade, at));
+		assert.deepEqual(withExam.map((s) => s.due), without.map((s) => s.due));
+		const prev = mature();
+		const later = new Date(prev.due);
+		assert.deepEqual(applyReview("c", prev, 1, later, { exam: examIn(later, 20) }).due, applyReview("c", prev, 1, later).due);
+	});
+
+	it("after the exam day nothing is limited any more", () => {
+		const prev = mature();
+		const at = new Date(prev.due);
+		const exam = addDays(localDay(at), -1); // yesterday
+		for (const grade of [1, 2, 3, 4] as StudyGrade[]) {
+			assert.deepEqual(applyReview("c", prev, grade, at, { exam }), applyReview("c", prev, grade, at));
+		}
+	});
+
+	it("without an exam the options change nothing", () => {
+		const prev = mature();
+		const at = new Date(prev.due);
+		assert.deepEqual(applyReview("c", prev, 3, at, {}), applyReview("c", prev, 3, at, { exam: undefined }));
 	});
 });

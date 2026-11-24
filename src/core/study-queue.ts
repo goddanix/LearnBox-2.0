@@ -11,8 +11,8 @@
  *  - Deadline Scheduler: with an active deadline the new cards per day are
  *    ceil(remaining / (daysLeft - buffer)), recomputed from what is still
  *    unlearned (the day's quota is fixed at day start: remaining + introduced
- *    today); core-knowledge cards are introduced before the rest; reviews are
- *    capped below the deadline and retention is boosted shortly before it;
+ *    today); core-knowledge cards are introduced before the rest; the longest review
+ *    interval shrinks with the days left (a quarter of them) and never reaches past the exam, retention is boosted shortly before it;
  *  - StudyQueueOrder: the pattern new, new, "again" (a card in learning) —
  *    when the wanted kind is empty the order is learning, new, review (the
  *    deadline decks ran with "new cards first").
@@ -27,9 +27,13 @@ import type {
 	StudyReview,
 	StudySubdeck,
 } from "./contracts/study.ts";
-import { boostedRetention, daysUntil, effectiveQuota, maxIntervalDays, newCardsPerDay } from "./deadline.ts";
+import { daysUntil, effectiveQuota, newCardsPerDay } from "./deadline.ts";
 import { effectiveReviews, previewGrades, replay, type FsrsOptions } from "./fsrs.ts";
+import { addDays, DAY_ROLLOVER_HOUR, endOfStudyDay, localDay } from "./study-day.ts";
 import { courseSubdecks, isDeactivated } from "./subdecks.ts";
+
+// the study-day helpers live in study-day.ts (fsrs.ts needs them too); the rest of the app keeps importing them from here
+export { addDays, DAY_ROLLOVER_HOUR, endOfStudyDay, localDay };
 
 /** New cards per day for a course without an (active) deadline or override. */
 export const DEFAULT_NEW_PER_DAY = 20;
@@ -46,38 +50,9 @@ export interface QueueClock {
 	today: string;
 }
 
-/** The study day ends at 04:00 local time, like Anki: whoever learns after midnight is still in the same day. */
-export const DAY_ROLLOVER_HOUR = 4;
-
-const pad = (n: number): string => String(n).padStart(2, "0");
-const fmt = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-
-/** Local midnight of the study day that contains `d`. */
-function studyDate(d: Date): Date {
-	const day = d.getHours() < DAY_ROLLOVER_HOUR ? d.getDate() - 1 : d.getDate();
-	return new Date(d.getFullYear(), d.getMonth(), day);
-}
-
-/** The study day "YYYY-MM-DD" of a moment. */
-export function localDay(d: Date): string {
-	return fmt(studyDate(d));
-}
-
-/** A study day plus `n` days ("2026-11-04", 1 → "2026-11-05"). */
-export function addDays(day: string, n: number): string {
-	const [y, m, d] = day.split("-").map(Number) as [number, number, number];
-	return fmt(new Date(y, m - 1, d + n));
-}
-
 /** The clock for a moment (local time zone of the runtime). */
 export function clockAt(now: Date): QueueClock {
 	return { now, today: localDay(now) };
-}
-
-/** The last millisecond of the study day containing `d`. */
-export function endOfStudyDay(d: Date): Date {
-	const s = studyDate(d);
-	return new Date(s.getFullYear(), s.getMonth(), s.getDate() + 1, DAY_ROLLOVER_HOUR, 0, 0, -1);
 }
 
 export interface QueueItem {
@@ -130,11 +105,13 @@ function activeDaysLeft(course: StudyCourse, today: string): number | null {
 	return left < -course.bufferDays ? null : left;
 }
 
-/** FSRS options of a course today: intervals capped below the deadline, retention boosted near it. */
-export function courseFsrsOptions(course: StudyCourse, today: string): FsrsOptions {
-	const left = activeDaysLeft(course, today);
-	if (left === null) return {};
-	return { desiredRetention: boostedRetention(0.9, left), maximumInterval: maxIntervalDays(left) };
+/**
+ * FSRS options of a course. With a deadline they carry the exam day, and every review is limited by the days left on ITS OWN day
+ * (fsrs.ts): a card's schedule is a fixed function of its ledger, the button labels are the real intervals, and nothing drifts
+ * from day to day. From the day after the exam on there is no limit. Without a deadline: nothing changes.
+ */
+export function courseFsrsOptions(course: StudyCourse): FsrsOptions {
+	return course.deadline ? { exam: course.deadline } : {};
 }
 
 /** Build one course's queue from the full ledgers (cards of other courses are ignored). */
@@ -144,7 +121,7 @@ export function buildQueue(
 	reviewsByCard: ReadonlyMap<string, readonly StudyReview[]>,
 	clock: QueueClock,
 ): CourseQueue {
-	const fsrsOpts = courseFsrsOptions(course, clock.today);
+	const fsrsOpts = courseFsrsOptions(course);
 	const dueNow = clock.now.getTime();
 	const aheadUntil = dueNow + LEARN_AHEAD_MINUTES * 60_000;
 	const dayEnd = endOfStudyDay(clock.now).getTime();

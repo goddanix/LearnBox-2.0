@@ -5,16 +5,27 @@
  * of the algorithm Anki uses). A card's state is DERIVED: `replay` folds its
  * review lines in time order, so a parameter change re-derives every card.
  * Fuzz is off — the same ledger must always give the same schedule.
+ *
+ * Exam mode (`FsrsOptions.exam`): each review is limited by the days left on the day OF THAT REVIEW (deadline.ts examIntervalCaps),
+ * never by today's date — so the interval a button showed is the interval the card gets, and the schedule does not move from day to
+ * day. From the day after the exam on, reviews are not limited.
  */
 
-import { Rating, createEmptyCard, fsrs, type Card, type Grade } from "ts-fsrs";
+import { Rating, State, createEmptyCard, fsrs, type Card, type Grade } from "ts-fsrs";
 import type { StudyCardState, StudyGrade, StudyPhase, StudyReview } from "./contracts/study.ts";
+import { boostedRetention, daysUntil, examIntervalCaps } from "./deadline.ts";
+import { localDay } from "./study-day.ts";
 
 export interface FsrsOptions {
 	/** Target recall probability at review time, 0.7–0.97 (Anki default 0.9). */
 	desiredRetention?: number;
-	/** Longest interval in days (the Deadline Scheduler caps it below the deadline). */
+	/** Longest interval in days. */
 	maximumInterval?: number;
+	/**
+	 * The exam day "YYYY-MM-DD" of the course. Reviews on or before it are limited by the days left on their own day (a quarter of them,
+	 * never past the exam) and aim a little higher in the last week; reviews after it are not limited.
+	 */
+	exam?: string;
 }
 
 const GRADE: Record<StudyGrade, Grade> = {
@@ -74,6 +85,9 @@ export function newCardState(cardId: string, now: Date): StudyCardState {
 	return toState(cardId, createEmptyCard(now));
 }
 
+const DAY_MS = 86_400_000;
+const PASSING_CAP = { 2: "hard", 3: "good", 4: "easy" } as const;
+
 /** Apply one review to a state (null = a new card). */
 export function applyReview(
 	cardId: string,
@@ -83,7 +97,16 @@ export function applyReview(
 	opts: FsrsOptions = {},
 ): StudyCardState {
 	const card = prev ? toCard(prev) : createEmptyCard(at);
-	return toState(cardId, scheduler(opts).next(card, at, GRADE[grade]).card);
+	// the days left on the day of THIS review; null = no exam, or the exam is over
+	const left = opts.exam === undefined ? null : daysUntil(opts.exam, localDay(at));
+	if (left === null || left < 0) return toState(cardId, scheduler(opts).next(card, at, GRADE[grade]).card);
+	const next = scheduler({ ...opts, desiredRetention: boostedRetention(opts.desiredRetention ?? 0.9, left) }).next(card, at, GRADE[grade]).card;
+	// only a card that goes (back) to review has an interval in days; learning steps are minutes and stay as they are
+	if (next.state === State.Review && grade > 1) {
+		const cap = examIntervalCaps(left)[PASSING_CAP[grade as 2 | 3 | 4]];
+		if (next.scheduled_days > cap) return toState(cardId, { ...next, scheduled_days: cap, due: new Date(at.getTime() + cap * DAY_MS) });
+	}
+	return toState(cardId, next);
 }
 
 /** One card's review lines in time order with every UNDO line and the review it

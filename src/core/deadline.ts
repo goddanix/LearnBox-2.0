@@ -41,9 +41,30 @@ export function daysToFinish(remainingNew: number, quota: number): number {
 	return Math.ceil(remainingNew / Math.max(1, quota));
 }
 
-/** Cap for the maximum review interval: never due past the deadline, at least 1 day. */
-export function maxIntervalDays(daysLeft: number): number {
-	return Math.max(1, daysLeft - 1);
+/** The longest interval in days each passing button may give. */
+export interface ExamCaps {
+	hard: number;
+	good: number;
+	easy: number;
+}
+
+/** Good may reach at most this share of the days left (a quarter), Hard 70 % and Easy 170 % of Good. */
+export const EXAM_GOOD_SHARE = 4;
+export const EXAM_HARD_PERCENT = 70;
+export const EXAM_EASY_PERCENT = 170;
+
+/**
+ * The longest review intervals for a review made `daysLeft` days before the exam (0 = on exam day): the closer the exam, the shorter.
+ * Good: a quarter of the days left; Hard and Easy keep their usual relation to Good (about 0.7× and 1.7×). Never past the day before
+ * the exam, never below one day (so the three buttons only collapse into one day in the very last days). Whole days; the percentages
+ * are integers so a tie like 3.5 always rounds up.
+ */
+export function examIntervalCaps(daysLeft: number): ExamCaps {
+	const limit = Math.max(1, daysLeft - 1);
+	const good = Math.min(limit, Math.max(1, Math.floor(daysLeft / EXAM_GOOD_SHARE)));
+	const hard = Math.max(1, Math.min(good, Math.round((good * EXAM_HARD_PERCENT) / 100)));
+	const easy = Math.min(limit, Math.max(good, Math.round((good * EXAM_EASY_PERCENT) / 100)));
+	return { hard, good, easy };
 }
 
 /** Warning for an unrealistic daily load. */

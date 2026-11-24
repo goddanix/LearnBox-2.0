@@ -57,7 +57,7 @@ export function buildFacts(src: BrowseSource): CardFacts[] {
 		const course = courses.get(card.courseId);
 		let opts = options.get(card.courseId);
 		if (!opts) {
-			opts = course ? courseFsrsOptions(course, clock.today) : {};
+			opts = course ? courseFsrsOptions(course) : {};
 			options.set(card.courseId, opts);
 		}
 		const list = reviews.get(card.id);

@@ -366,7 +366,7 @@ export function planApkg(input: ApkgInput): ApkgPlan {
 			const reviews = reviewsByCard.get(card.id) ?? [];
 			if (reviews.length === 0) continue;
 			const course = courseById.get(card.courseId)!;
-			const fsrsOpts = courseFsrsOptions(course, today);
+			const fsrsOpts = courseFsrsOptions(course);
 			const states: StudyCardState[] = [];
 			let prev: StudyCardState | null = null;
 			for (const r of reviews) {
@@ -413,7 +413,7 @@ export function planApkg(input: ApkgInput): ApkgPlan {
 			const walk = walks.get(card.id);
 			let schedule: CardSchedule = NEW_SCHEDULE(positionOf.get(g)!);
 			if (walk) {
-				schedule = scheduleOf(walk.states[walk.states.length - 1]!, crtDay, courseFsrsOptions(course, today));
+				schedule = scheduleOf(walk.states[walk.states.length - 1]!, crtDay, courseFsrsOptions(course));
 				walk.reviews.forEach((r, i) => {
 					const next = walk.states[i]!;
 					const before: StudyCardState | null = i > 0 ? walk.states[i - 1]! : null;
