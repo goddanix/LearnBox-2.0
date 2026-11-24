@@ -15,8 +15,10 @@
  *    wrapper that shrink-wraps the image, so it cannot drift.
  *  - Bildverdeckung (occlusion): header + the covered image; the back swaps in
  *    the uncovered image and adds the answer.
+ *  - Pictures (a Bildcloze figure, an occlusion image) sit in a zoom field (card-zoom.ts): the review adds one more fixed script that
+ *    zooms and moves the picture box together with its covers; the markup alone does nothing, so a preview stays script-free.
  *  - MCQ: options A-D (empty ones left out). The front is the ONLY document
- *    that runs a script — our fixed one (`MCQ_SCRIPT`, allowed by a CSP nonce,
+ *    that runs a script besides a picture face's zoom — our fixed one (`MCQ_SCRIPT`, allowed by a CSP nonce,
  *    deck scripts stay blocked): it toggles the clicked options and reports
  *    them to the page. The back is static: the page writes the picked letters
  *    into `data-lh-picked` (`applyPicked`) and CSS colours hit / missed / wrong.
@@ -26,6 +28,7 @@
  *    sandboxed iframe could not fetch them over HTTP.
  */
 
+import { hasZoomField, ZOOM_CSS, ZOOM_SCRIPT, zoomField, zoomViewAttr, type ZoomView } from "./card-zoom.ts";
 import type { StudyCard, StudyGrade } from "./contracts/study.ts";
 
 export type CardFace = "front" | "back";
@@ -155,18 +158,24 @@ function renderBildcloze(card: StudyCard, face: CardFace): RenderedFace {
 		legend = `<div class="bcsv-legend-grid">${legend}</div>`;
 	}
 	const html =
-		`<div class="bcsv-layout"><div class="bcsv-img"><div class="bcsv-imgwrap">${picture}${covers}${mark}</div></div>` +
+		`<div class="bcsv-layout"><div class="lh-zoom bcsv-img"><div class="lh-zoom-box bcsv-imgwrap">${picture}${covers}${mark}</div></div>` +
 		`<div class="bcsv-text">${legend}${face === "back" ? tail(card) : block("source", card.fields.Source)}</div></div>`;
 	return { html, split: true };
 }
 
 const header = (card: StudyCard, key: string): string => block("header", card.fields[key]);
 
+/** A picture field of an occlusion card: in the zoom field (the review can zoom into it) when it holds a picture. */
+function occlusionPicture(html: string | undefined): string {
+	const picture = html ?? "";
+	return /<img\b/i.test(picture) ? zoomField(picture) : picture;
+}
+
 function renderOcclusion(card: StudyCard, face: CardFace): string {
-	if (face === "front") return header(card, "Header") + (card.fields.QuestionImage ?? "");
+	if (face === "front") return header(card, "Header") + occlusionPicture(card.fields.QuestionImage);
 	return (
 		header(card, "Header") +
-		(card.fields.AnswerImage ?? "") +
+		occlusionPicture(card.fields.AnswerImage) +
 		'<hr id="answer">' +
 		block("answer", card.fields.Answer) +
 		tail(card)
@@ -268,9 +277,9 @@ hr#answer { border:none; border-top:1px solid var(--rule); margin:12px 0; }
 .bcsv-img { width:50%; height:100%; display:flex; align-items:center; justify-content:center; box-sizing:border-box; padding:16px; border-right:1px solid rgba(128,128,128,.25); }
 .bcsv-imgwrap { position:relative; display:inline-block; line-height:0; max-width:100%; max-height:100%; }
 .bcsv-imgwrap img { display:block; max-width:100%; max-height:calc(100vh - 32px); width:auto; height:auto; }
-.legend-mark { position:absolute; box-sizing:border-box; border:3px solid #ff3b30; border-radius:50%; box-shadow:0 0 0 2px rgba(255,59,48,.35); pointer-events:none; }
+.legend-mark { position:absolute; box-sizing:border-box; border:calc(3px / var(--lh-z, 1)) solid #ff3b30; border-radius:50%; box-shadow:0 0 0 calc(2px / var(--lh-z, 1)) rgba(255,59,48,.35); pointer-events:none; }
 .legend-mark[data-shape="box"] { border-radius:6px; }
-.legend-cover { position:absolute; box-sizing:border-box; background:rgb(110,124,145); border:1px solid rgb(35,35,35); border-radius:3px; pointer-events:none; }
+.legend-cover { position:absolute; box-sizing:border-box; background:rgb(110,124,145); border:calc(1px / var(--lh-z, 1)) solid rgb(35,35,35); border-radius:3px; pointer-events:none; }
 .bcsv-text { width:50%; height:100%; overflow-y:auto; box-sizing:border-box; padding:24px 32px; display:flex; flex-direction:column; justify-content:center; }
 .bcsv-legend-grid { column-count:2; column-gap:28px; }
 .header { font-weight:600; margin-bottom:8px; }
@@ -282,6 +291,7 @@ hr#answer { border:none; border-top:1px solid var(--rule); margin:12px 0; }
 .mcq-back .mcq-opt { cursor:default; }
 .mcq-back .mcq-opt[data-ok] { border-color:#1f9d55; border-style:dashed; background:rgba(31,157,85,.06); }
 .mcq-explanation { margin-top:10px; }
+${ZOOM_CSS}
 ${["A", "B", "C", "D"]
 	.map(
 		(k) =>
@@ -300,14 +310,19 @@ export const MCQ_SCRIPT =
 
 /** A complete, self-contained document for the sandboxed iframe's `srcdoc`.
  *  The CSP allows only inline style and data: media — nothing else loads. With
- *  `mcqNonce` (an MCQ front) it also allows MCQ_SCRIPT, and nothing else, to run. */
-export function cardDocument(body: string, opts: { dark: boolean; mcqNonce?: string }): string {
-	const script = opts.mcqNonce ? `; script-src 'nonce-${opts.mcqNonce}'` : "";
+ *  `mcqNonce` (an MCQ front) it also allows MCQ_SCRIPT, and nothing else, to run; with `zoom` (a face that holds a picture field) the same for
+ *  ZOOM_SCRIPT, which restores `zoom.view` when given. */
+export function cardDocument(body: string, opts: { dark: boolean; mcqNonce?: string; zoom?: { nonce: string; view?: ZoomView } }): string {
+	const zoom = opts.zoom && hasZoomField(body) ? opts.zoom : undefined;
+	const nonces = [opts.mcqNonce, zoom?.nonce].filter((n): n is string => n !== undefined);
+	const script = nonces.length > 0 ? `; script-src ${nonces.map((n) => `'nonce-${n}'`).join(" ")}` : "";
 	const csp = `default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'${script}`;
 	const wrapped = body.startsWith('<div class="bcsv-layout"') ? body : `<div class="card">${body}</div>`;
-	const code = opts.mcqNonce ? `<script nonce="${opts.mcqNonce}">${MCQ_SCRIPT}</script>` : "";
+	const code =
+		(opts.mcqNonce ? `<script nonce="${opts.mcqNonce}">${MCQ_SCRIPT}</script>` : "") + (zoom ? `<script nonce="${zoom.nonce}">${ZOOM_SCRIPT}</script>` : "");
+	const view = zoom?.view ? ` data-lh-view="${zoomViewAttr(zoom.view)}"` : "";
 	return (
-		`<!doctype html><html class="${opts.dark ? "dark" : ""}"><head><meta charset="utf-8">` +
+		`<!doctype html><html class="${opts.dark ? "dark" : ""}"${view}><head><meta charset="utf-8">` +
 		`<meta http-equiv="Content-Security-Policy" content="${escapeAttr(csp)}">` +
 		`<style>${CARD_CSS}</style></head><body>${wrapped}${code}</body></html>`
 	);

@@ -72,6 +72,7 @@ export * from "./deadline.ts"; // study: deadline math (ported Deadline Schedule
 export * from "./fsrs.ts"; // study: FSRS review-ledger fold
 export * from "./study-queue.ts"; // study: next-card queue (Deadline Scheduler + StudyQueueOrder rules)
 export * from "./study-render.ts"; // study: card → script-free HTML for the review screen
+export * from "./card-zoom.ts"; // study: zoom into a card's picture in the review (field, script, view)
 export * from "./study-engine.ts"; // study: the queue + answer + card faces over a StudyStore (shared by the Mac and the phone)
 export * from "./study-link.ts"; // study ↔ lessons: weak spots, plain card faces, the study-context marker
 export * from "./card-query.ts"; // cards screen: the Anki-style search line (parse, match, terms for the left pane)

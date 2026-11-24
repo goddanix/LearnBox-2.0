@@ -642,6 +642,7 @@ function Session({
 						revealed={revealed}
 						picked={picked}
 						onPick={setPicked}
+						zoomKey={`${card.id}:${shown}`}
 					/>
 					{revealed && cardLessons.length > 0 && (
 						<div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 text-xs text-muted-foreground" data-testid="study-card-lessons">
