@@ -8,7 +8,7 @@ import { AddCardForm, CardEditor } from "@/components/create/card-editor";
 import { DraftCard, RemovedGaps } from "@/components/create/draft-card";
 import { GapEditor } from "@/components/create/gap-editor";
 import { type Marker, PagePicture } from "@/components/create/page-picture";
-import type { Box, CardDraft, CardJobPageView, CardsJobDetail } from "@/src/core";
+import { type Box, type CardDraft, type CardJobPageView, type CardsJobDetail, isTypingSurface } from "@/src/core";
 
 type Tool =
 	| { kind: "draw"; hint: string; done: (box: Box) => void }
@@ -145,6 +145,21 @@ export function CardsFocus({
 	/** The whole-figure card whose gaps are open in the big gap editor. */
 	const [gapCardId, setGapCardId] = useState<string | null>(null);
 
+	// ← / → turn the page like the arrow buttons — not while typing, in the gap editor, or with a box in hand (turning would drop it)
+	const prevPage = at > 0 ? pages[at - 1]! : null;
+	const nextPage = at >= 0 && at < pages.length - 1 ? pages[at + 1]! : null;
+	const turnable = gapCardId === null && tool === null;
+	useEffect(() => {
+		if (!turnable) return;
+		const onKey = (e: KeyboardEvent) => {
+			if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || isTypingSurface(e)) return;
+			if (e.key === "ArrowLeft" && prevPage !== null) onPage(prevPage);
+			else if (e.key === "ArrowRight" && nextPage !== null) onPage(nextPage);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [turnable, prevPage, nextPage, onPage]);
+
 	const cards = useMemo(() => p?.cards ?? [], [p]);
 	const numberOf = (c: CardDraft) => cards.indexOf(c) + 1;
 
@@ -206,13 +221,13 @@ export function CardsFocus({
 				<Button variant="ghost" size="sm" onClick={onClose}>
 					<ArrowLeftIcon /> Pages
 				</Button>
-				<Button variant="outline" size="icon-sm" disabled={at <= 0} onClick={() => onPage(pages[at - 1]!)} aria-label="Previous page">
+				<Button variant="outline" size="icon-sm" disabled={at <= 0} onClick={() => onPage(pages[at - 1]!)} aria-label="Previous page" title="Previous page (←)">
 					<ChevronLeftIcon />
 				</Button>
 				<span className="text-sm font-medium" data-testid="focus-page">
 					Page {page} of {detail.job.nPages}
 				</span>
-				<Button variant="outline" size="icon-sm" disabled={at < 0 || at >= pages.length - 1} onClick={() => onPage(pages[at + 1]!)} aria-label="Next page">
+				<Button variant="outline" size="icon-sm" disabled={at < 0 || at >= pages.length - 1} onClick={() => onPage(pages[at + 1]!)} aria-label="Next page" title="Next page (→)">
 					<ChevronRightIcon />
 				</Button>
 				{p.topic && <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{p.topic}</span>}

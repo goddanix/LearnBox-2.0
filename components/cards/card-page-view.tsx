@@ -255,13 +255,13 @@ export function CardPageView({ jobId, initialPage }: { jobId: string; initialPag
 					{view ? [view.jobName, view.topic].filter(Boolean).join(" · ") : ""}
 				</p>
 				<nav className="flex items-center gap-1" aria-label="Pages">
-					<Button variant="outline" size="icon-sm" aria-label="Previous page" disabled={prev === null} data-testid="page-prev" onClick={() => prev !== null && go(prev)}>
+					<Button variant="outline" size="icon-sm" aria-label="Previous page" title="Previous page (←)" disabled={prev === null} data-testid="page-prev" onClick={() => prev !== null && go(prev)}>
 						<ChevronLeftIcon className="size-4" />
 					</Button>
 					<span className="min-w-28 text-center text-sm tabular-nums" data-testid="page-position">
 						{view ? `Page ${view.page} · ${at + 1} of ${view.pages.length}` : `Page ${page}`}
 					</span>
-					<Button variant="outline" size="icon-sm" aria-label="Next page" disabled={next === null} data-testid="page-next" onClick={() => next !== null && go(next)}>
+					<Button variant="outline" size="icon-sm" aria-label="Next page" title="Next page (→)" disabled={next === null} data-testid="page-next" onClick={() => next !== null && go(next)}>
 						<ChevronRightIcon className="size-4" />
 					</Button>
 				</nav>
