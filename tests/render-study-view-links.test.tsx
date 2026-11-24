@@ -241,6 +241,48 @@ describe("from a card to a lesson", () => {
 	});
 });
 
+describe("Space and Enter in the review", () => {
+	const world = (): World => ({ courses: [course("anat", "Anatomy")] });
+	const start = async () => {
+		const urls = fakeServer(world());
+		await mount(<StudyView />);
+		await click("study-course");
+		return urls;
+	};
+	const answers = (urls: string[]) => urls.filter((u) => u === "/api/study/answer").length;
+
+	it("Space shows the answer and does nothing once it is up (no stray grading)", async () => {
+		const urls = await start();
+		assert.doesNotMatch($("study-card")!.innerHTML, /Back of queued/, "front side first");
+		await press(" ");
+		assert.match($("study-card")!.innerHTML, /Back of queued/, "the answer is up");
+		await press(" ");
+		await press(" ");
+		await settle();
+		assert.equal(answers(urls), 0, "Space never grades");
+		assert.match($("study-card")!.innerHTML, /Back of queued/, "the same card stays on screen");
+	});
+
+	it("Enter still shows the answer and then grades", async () => {
+		const urls = await start();
+		await press("Enter");
+		assert.equal(answers(urls), 0);
+		await press("Enter");
+		await settle();
+		assert.equal(answers(urls), 1);
+	});
+
+	it("the number keys still grade once the answer is up", async () => {
+		const urls = await start();
+		await press("3");
+		assert.equal(answers(urls), 0, "not before the answer is up");
+		await press(" ");
+		await press("3");
+		await settle();
+		assert.equal(answers(urls), 1);
+	});
+});
+
 describe("from a lesson back to a card", () => {
 	const world = (): World => ({ courses: [course("anat", "Anatomy"), course("bio", "Biology")] });
 

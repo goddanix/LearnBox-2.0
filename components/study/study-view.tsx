@@ -527,9 +527,9 @@ function Session({
 		[state, course.id, act],
 	);
 
-	// Space/Enter: show answer, then the suggested grade (Good by default). 1–4: grade once the
-	// answer is up. Z undo, S suspend, B bury until tomorrow, E edit, L a lesson on the card (once
-	// the answer is up).
+	// Space shows the answer and does nothing once it is up (a stray second press must not grade the card). Enter shows the
+	// answer, then grades with the suggested grade (Good by default). 1–4: grade once the answer is up. Z undo, S suspend,
+	// B bury until tomorrow, E edit, L a lesson on the card (once the answer is up).
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
 			if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -546,7 +546,7 @@ function Session({
 			if (e.key === " " || e.key === "Enter") {
 				e.preventDefault();
 				if (!revealed) setRevealed(true);
-				else answer(suggested ?? 3);
+				else if (e.key === "Enter") answer(suggested ?? 3);
 			} else if (revealed && e.key >= "1" && e.key <= "4") {
 				e.preventDefault();
 				answer(Number(e.key) as StudyGrade);
