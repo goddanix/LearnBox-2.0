@@ -12,6 +12,8 @@ import {
 	normalizePairingCode,
 	parseTailscaleStatus,
 	serveForwardsTo,
+	serveStatus,
+	servedHosts,
 	tailscaleUrl,
 } from "../src/core/mobile.ts";
 import { DEVICE_NAME_MAX, MOBILE_DEFAULT_PORT } from "../src/core/contracts.ts";
@@ -93,6 +95,27 @@ describe("Tailscale status", () => {
 		assert.equal(serveForwardsTo(serve("http://127.0.0.1:3000"), 47831), false);
 		assert.equal(serveForwardsTo(serve("http://127.0.0.1:478310"), 47831), false);
 		for (const junk of [null, {}, { Web: null }, { Web: { x: { Handlers: null } } }, "x"]) assert.equal(serveForwardsTo(junk, 47831), false);
+	});
+	it("names the hosts whose https on 443 reaches our port — an old name of the Mac included", () => {
+		const handlers = (proxy: string) => ({ Handlers: { "/": { Proxy: proxy } } });
+		const web = {
+			"Old-Mac.t.ts.net:443": handlers("http://127.0.0.1:47831"),
+			"mac.t.ts.net:443": handlers("http://localhost:47831/"),
+			"other.t.ts.net:443": handlers("http://127.0.0.1:3000"),
+			"mac.t.ts.net:8443": handlers("http://127.0.0.1:47831"),
+			"bare.t.ts.net": handlers("http://127.0.0.1:47831"),
+		};
+		assert.deepEqual(servedHosts({ Web: web }, 47831), ["old-mac.t.ts.net", "mac.t.ts.net", "bare.t.ts.net"], "lower case, no port; another port or target does not count");
+		assert.deepEqual(servedHosts({ Web: web }, 1234), []);
+		for (const junk of [null, {}, { Web: null }, "x"]) assert.deepEqual(servedHosts(junk, 47831), []);
+	});
+	it("measures the share against the name the Mac has now: serving, stale (renamed since) or nothing", () => {
+		assert.deepEqual(serveStatus([], "mac.t.ts.net"), { serving: false });
+		assert.deepEqual(serveStatus(["mac.t.ts.net"], "mac.t.ts.net"), { serving: true });
+		assert.deepEqual(serveStatus(["mac.t.ts.net"], "MAC.t.ts.net"), { serving: true }, "names compare without case");
+		assert.deepEqual(serveStatus(["old.t.ts.net"], "mac.t.ts.net"), { serving: false, stale: "old.t.ts.net" });
+		assert.deepEqual(serveStatus(["old.t.ts.net", "mac.t.ts.net"], "mac.t.ts.net"), { serving: true }, "the current name wins over a leftover old one");
+		assert.deepEqual(serveStatus(["old.t.ts.net"], undefined), { serving: true }, "no name to compare: any share counts");
 	});
 });
 

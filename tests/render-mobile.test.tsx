@@ -117,6 +117,22 @@ describe("Settings → Phone", () => {
 		assert.equal($("phone-serve")!.textContent, "Stop sharing");
 	});
 
+	it("says when the share is under an old name of the Mac, and Share again asks the server like Share", async () => {
+		const stale: MobileStatus = { ...STATUS, staleServe: "old-mac.tail1234.ts.net" };
+		const server = fakeServer(stale, { "POST /api/mobile/serve": () => ({ ...STATUS, serving: true }) });
+		await mount(<PhoneSection />);
+		const note = $("phone-stale")!.textContent ?? "";
+		assert.match(note, /old name old-mac\.tail1234\.ts\.net/);
+		assert.match(note, /now mac\.tail1234\.ts\.net/);
+		assert.match(note, /paired again/);
+		assert.doesNotMatch($("phone-tailscale")!.textContent ?? "", /Shared on your tailnet/);
+		assert.equal($("phone-serve")!.textContent, "Share again");
+		await click($("phone-serve"));
+		assert.deepEqual(server.sent.find((s) => s.url === "/api/mobile/serve")?.body, { on: true });
+		assert.equal($("phone-serve")!.textContent, "Stop sharing");
+		assert.equal($("phone-stale"), null);
+	});
+
 	it("asks for the HTTPS switch when Tailscale has no certificate yet", async () => {
 		fakeServer({ ...STATUS, tailscale: { state: "running", host: "mac.tail1234.ts.net", httpsReady: false } });
 		await mount(<PhoneSection />);

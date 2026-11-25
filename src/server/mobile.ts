@@ -17,6 +17,7 @@ import {
 	cleanDeviceName,
 	deviceSummaries,
 	normalizePairingCode,
+	serveStatus,
 	tailscaleUrl,
 } from "../core/mobile.ts";
 import { PAIRING_CODE_ALPHABET, PAIRING_CODE_LENGTH, PAIRING_MAX_FAILURES, PAIRING_MAX_OFFERS, PAIRING_TTL_MS } from "../core/contracts.ts";
@@ -106,9 +107,10 @@ export function createMobileService(deps: MobileDeps): MobileService {
 		const config = deps.store.readConfig();
 		const tailscale = await tailscaleState();
 		let serving = false;
+		let staleServe: string | undefined;
 		if (tailscale.state === "running") {
 			try {
-				serving = await deps.tailscale.serving(config.port);
+				({ serving, stale: staleServe } = serveStatus(await deps.tailscale.servedHosts(config.port), tailscale.host));
 			} catch {
 				serving = false;
 			}
@@ -120,6 +122,7 @@ export function createMobileService(deps: MobileDeps): MobileService {
 			listening: deps.gateway.listening(),
 			tailscale,
 			serving,
+			...(staleServe ? { staleServe } : {}),
 			...(url ? { url } : {}),
 			devices: deviceSummaries(deps.store.readDevices()),
 		};
@@ -137,9 +140,10 @@ export function createMobileService(deps: MobileDeps): MobileService {
 				deps.store.writeConfig({ ...config, enabled: false });
 				offers.clear();
 				await deps.gateway.stop();
-				// Undo only what we did: Serve pointing at our gateway.
+				// Undo only what we did: Serve pointing at our gateway under this Mac's current name.
 				try {
-					if (await deps.tailscale.serving(config.port)) await deps.tailscale.stopServing();
+					const state = await tailscaleState();
+					if (serveStatus(await deps.tailscale.servedHosts(config.port), state.host).serving) await deps.tailscale.stopServing();
 				} catch {
 					/* Tailscale gone or not answering: nothing of ours left to take down */
 				}

@@ -34,7 +34,7 @@ const freePort = () =>
 
 const fakeTailscale: TailscaleRunner = {
 	status: async () => ts.state,
-	serving: async () => ts.serving,
+	servedHosts: async () => (ts.serving ? [ts.state.host ?? "mac.t.ts.net"] : []),
 	serve: async (p) => {
 		ts.calls.push(`serve ${p}`);
 		ts.serving = true;

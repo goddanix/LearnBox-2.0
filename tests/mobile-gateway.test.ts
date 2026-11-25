@@ -54,7 +54,7 @@ before(async () => {
 	upstreamPort = (upstream.address() as AddressInfo).port;
 	svc = createMobileService({
 		store,
-		tailscale: { status: async () => ({ state: "unknown", httpsReady: false }), serving: async () => false, serve: async () => {}, stopServing: async () => {} },
+		tailscale: { status: async () => ({ state: "unknown", httpsReady: false }), servedHosts: async () => [], serve: async () => {}, stopServing: async () => {} },
 		gateway: { listening: () => true, start: async () => {}, stop: async () => {} },
 		now: () => clock,
 		random: (n) => {

@@ -17,7 +17,7 @@ let seed = 0;
 let config: MobileConfig;
 let devices: MobileDevice[];
 let writes: number;
-let ts: { state: TailscaleState; serving: boolean; calls: string[]; failServe?: boolean; failStatus?: boolean };
+let ts: { state: TailscaleState; serving: boolean; /** An entry for an OLD name of this Mac still points at the gateway. */ stale?: string; calls: string[]; failServe?: boolean; failStatus?: boolean };
 let up: boolean;
 let gatewayCalls: string[];
 let svc: MobileService;
@@ -36,7 +36,7 @@ const tailscale: TailscaleRunner = {
 		if (ts.failStatus) throw new Error("boom");
 		return ts.state;
 	},
-	serving: async () => ts.serving,
+	servedHosts: async () => [...(ts.serving ? [ts.state.host ?? "mac.t.ts.net"] : []), ...(ts.stale ? [ts.stale] : [])],
 	serve: async (port) => {
 		ts.calls.push(`serve ${port}`);
 		if (ts.failServe) throw new TailscaleError("Tailscale could not share the phone gateway: nope");
@@ -221,6 +221,20 @@ describe("the status", () => {
 		});
 	});
 
+	it("says a share under an old name of the Mac is not serving, and names it", async () => {
+		ts.stale = "old-mac.t.ts.net";
+		const stale = await svc.status();
+		assert.equal(stale.serving, false);
+		assert.equal(stale.staleServe, "old-mac.t.ts.net");
+		ts.serving = true;
+		const both = await svc.status();
+		assert.equal(both.serving, true, "a share under the current name wins");
+		assert.equal(both.staleServe, undefined);
+		ts.stale = undefined;
+		ts.serving = false;
+		assert.equal("staleServe" in (await svc.status()), false, "nothing stale, nothing said");
+	});
+
 	it("has no address until Tailscale runs with HTTPS, and does not ask about Serve when it is not running", async () => {
 		ts.state = { state: "running", host: "mac.t.ts.net", httpsReady: false };
 		assert.equal((await svc.status()).url, undefined);
@@ -256,6 +270,20 @@ describe("the switches", () => {
 		ts.serving = false;
 		await svc.setEnabled(false);
 		assert.deepEqual(ts.calls, [], "Serve was not pointing at us, so it is left alone");
+	});
+
+	it("switching off leaves a share under an old name alone: it is not ours to take down now", async () => {
+		ts.stale = "old-mac.t.ts.net";
+		await svc.setEnabled(false);
+		assert.deepEqual(ts.calls, []);
+	});
+
+	it("shares again under the current name when the Mac was renamed", async () => {
+		ts.stale = "old-mac.t.ts.net";
+		const status = await svc.setServing(true);
+		assert.deepEqual(ts.calls, ["serve 47831"]);
+		assert.equal(status.serving, true);
+		assert.equal(status.staleServe, undefined);
 	});
 
 	it("shares with Tailscale only when it can work, and says what is missing", async () => {

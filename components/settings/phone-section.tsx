@@ -165,7 +165,7 @@ export function PhoneSection() {
 				</p>
 				{status.tailscale.state === "running" && status.tailscale.httpsReady && (
 					<>
-						<SettingsRow label={status.serving ? "Shared on your tailnet" : "Share with Tailscale"} hint={status.serving ? status.url : <code className="text-[11px]">{serveCommand}</code>} dimmed={!status.enabled && !status.serving}>
+						<SettingsRow label={status.serving ? "Shared on your tailnet" : status.staleServe ? "Shared under an old name" : "Share with Tailscale"} hint={status.serving ? status.url : status.staleServe ? <span data-testid="phone-stale">Sharing is set up for the old name {status.staleServe}, but this Mac is now {status.tailscale.host}. Share again to use the new name — phones paired with the old address must be paired again.</span> : <code className="text-[11px]">{serveCommand}</code>} dimmed={!status.enabled && !status.serving}>
 							<Button
 								variant="outline"
 								size="sm"
@@ -173,7 +173,7 @@ export function PhoneSection() {
 								onClick={() => void setServing(!status.serving)}
 								data-testid="phone-serve"
 							>
-								{status.serving ? "Stop sharing" : "Share"}
+								{status.serving ? "Stop sharing" : status.staleServe ? "Share again" : "Share"}
 							</Button>
 						</SettingsRow>
 						<p className="text-xs text-muted-foreground/70">Only devices signed in to your Tailscale account can reach this address. Learnbox adds its own key per phone on top.</p>

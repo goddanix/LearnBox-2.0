@@ -98,19 +98,38 @@ export function parseTailscaleStatus(raw: unknown): TailscaleState {
 export const tailscaleUrl = (host: string): string => `https://${host}`;
 
 /**
- * `tailscale serve status --json` → does something on this Mac already forward the tailnet's https to our gateway?
- * Tolerant of the exact layout: any web handler that proxies to 127.0.0.1/localhost on our port counts.
+ * `tailscale serve status --json` → the names (lower case, no port) whose https on 443 is forwarded to our gateway.
+ * Tolerant of the exact layout: any web handler that proxies to 127.0.0.1/localhost on our port counts. A name
+ * counts per site key (`<name>:443`), because Serve files its handlers under the name the Mac had WHEN it was set up.
  */
-export function serveForwardsTo(raw: unknown, port: number): boolean {
-	if (!isRecord(raw) || !isRecord(raw.Web)) return false;
+export function servedHosts(raw: unknown, port: number): string[] {
+	if (!isRecord(raw) || !isRecord(raw.Web)) return [];
 	const target = new RegExp(`^https?://(127\\.0\\.0\\.1|localhost):${port}/?$`);
-	for (const site of Object.values(raw.Web)) {
-		if (!isRecord(site) || !isRecord(site.Handlers)) continue;
-		for (const handler of Object.values(site.Handlers)) {
-			if (isRecord(handler) && typeof handler.Proxy === "string" && target.test(handler.Proxy)) return true;
-		}
+	const hosts: string[] = [];
+	for (const [key, site] of Object.entries(raw.Web)) {
+		const [, name = "", on = "443"] = /^(.+?)(?::(\d+))?$/.exec(key) ?? [];
+		if (!name || on !== "443" || !isRecord(site) || !isRecord(site.Handlers)) continue;
+		if (Object.values(site.Handlers).some((h) => isRecord(h) && typeof h.Proxy === "string" && target.test(h.Proxy))) hosts.push(name.toLowerCase());
 	}
-	return false;
+	return hosts;
+}
+
+/** Does something on this Mac forward the tailnet's https to our gateway, under any name? */
+export function serveForwardsTo(raw: unknown, port: number): boolean {
+	return servedHosts(raw, port).length > 0;
+}
+
+/**
+ * Measured against this Mac's name NOW: `serving` = the phone address (`https://<host>`) reaches the gateway;
+ * `stale` = a Serve entry still points at the gateway, but under an OLD name (the Mac was renamed since): the old
+ * name no longer resolves and the current one has no share, so nothing reaches the phone. With no name to compare
+ * (Tailscale did not say), any entry counts as serving.
+ */
+export function serveStatus(hosts: readonly string[], host: string | undefined): { serving: boolean; stale?: string } {
+	if (hosts.length === 0) return { serving: false };
+	if (!host) return { serving: true };
+	if (hosts.includes(host.toLowerCase())) return { serving: true };
+	return { serving: false, stale: hosts[0]! };
 }
 
 // ─── What the gateway lets through ───────────────────────────────────────────

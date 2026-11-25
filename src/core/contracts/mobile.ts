@@ -68,8 +68,10 @@ export interface MobileStatus {
 	/** The gateway is accepting connections right now. */
 	listening: boolean;
 	tailscale: TailscaleState;
-	/** Tailscale Serve forwards its https to the gateway. */
+	/** Tailscale Serve forwards the https of THIS Mac's current name to the gateway (the address the phone opens works). */
 	serving: boolean;
+	/** Not serving under the current name, but a Serve entry for this OLD name still points at the gateway (the Mac was renamed): share again. */
+	staleServe?: string;
 	/** The address the phone opens (https://<host>), when there is one. */
 	url?: string;
 	devices: MobileDeviceSummary[];
