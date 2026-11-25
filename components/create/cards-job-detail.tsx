@@ -24,7 +24,7 @@ function remembered(): string {
 const patch = (body: object): RequestInit => ({ ...postJson(body), method: "PATCH" });
 const put = (body: object): RequestInit => ({ ...postJson(body), method: "PUT" });
 
-/** The topics the cards favour (or are limited to) — they count for the pages processed from now on. */
+/** The run's subdeck (one topic): where its cards go, and what they favour (or are limited to) — the focus counts for the pages processed from now on. */
 function FocusTopics({ jobId, topics, strict, onSaved }: { jobId: string; topics: string[]; strict: boolean; onSaved: () => void }) {
 	const [text, setText] = useState(topics.join(", "));
 	const [only, setOnly] = useState(strict);
@@ -35,7 +35,9 @@ function FocusTopics({ jobId, topics, strict, onSaved }: { jobId: string; topics
 		setBusy(true);
 		setNote(null);
 		try {
-			const out = await api<{ focusTopics: string[] }>(`/api/create/jobs/${jobId}/focus`, patch({ focusTopics: text, focusStrict: only }));
+			// an older job may hold several topics as its focus: they are only sent again when the text was changed
+			const changed = text.trim() !== topics.join(", ");
+			const out = await api<{ focusTopics: string[] }>(`/api/create/jobs/${jobId}/focus`, patch({ ...(changed ? { focusTopics: text } : {}), focusStrict: only }));
 			setText(out.focusTopics.join(", "));
 			setNote("Saved — it counts for the pages that are processed from now on.");
 			onSaved();
@@ -49,13 +51,13 @@ function FocusTopics({ jobId, topics, strict, onSaved }: { jobId: string; topics
 	return (
 		<details className="rounded-lg border" data-testid="focus-topics">
 			<summary className="cursor-pointer px-3 py-2 text-sm">
-				Focus topics <span className="text-xs text-muted-foreground">{topics.length > 0 ? `· ${topics.join(", ")}${strict ? " (only these)" : ""}` : "· none"}</span>
+				Subdeck <span className="text-xs text-muted-foreground">{topics.length > 0 ? `· ${topics.join(", ")}${strict ? " (only this)" : ""}` : "· the PDF's own"}</span>
 			</summary>
 			<div className="flex flex-col gap-2 p-3 pt-0">
-				<Input value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. heart failure, troponin" aria-label="Focus topics" />
+				<Input value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. Skull" aria-label="Subdeck" />
 				<label className="flex items-center gap-2 text-sm">
 					<input type="checkbox" className="size-4" checked={only} onChange={(e) => setOnly(e.target.checked)} />
-					Only these topics (skip pages about anything else)
+					Only this subdeck (skip pages about anything else)
 				</label>
 				<div className="flex items-center gap-2">
 					<Button size="xs" disabled={busy} onClick={() => void save()}>
@@ -261,7 +263,6 @@ export function CardsJobDetail({
 						</option>
 					))}
 				</select>
-				<span className="text-xs text-muted-foreground">Its topics are the focus of the pages made from now on.</span>
 			</label>
 
 			<div className="flex flex-wrap items-end gap-2 rounded-lg border bg-card p-3" data-testid="adopt-bar">

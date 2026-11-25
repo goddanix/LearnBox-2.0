@@ -100,12 +100,11 @@ describe("draft → study cards", () => {
 		assert.equal(draftToStudyCards(front({ tier: 3 }), ctx)[0]!.core, false);
 	});
 
-	it("files a draft under a subdeck of the course its label names, else under the PDF's subdeck, else under the PDF's name", () => {
-		const withTopics = { ...ctx, courseTopics: ["Bones", "Joints"], defaultTopic: "Skeleton" };
-		assert.equal(draftToStudyCards(front({ tags: ["Joints"] }), withTopics)[0]!.topic, "Joints");
-		assert.equal(draftToStudyCards(front({ tags: ["Other"] }), withTopics)[0]!.topic, "Skeleton");
-		assert.equal(draftToStudyCards(front({ tags: [] }), withTopics)[0]!.topic, "Skeleton");
-		assert.equal(draftToStudyCards(front({ tags: [] }), { ...ctx, courseTopics: ["Bones"] })[0]!.topic, "Anatomy Lecture 3.pdf");
+	it("files every card of the run under the one subdeck: the run's, else the PDF's name — whatever tags the draft carries", () => {
+		const inSkeleton = { ...ctx, defaultTopic: "Skeleton" };
+		assert.equal(draftToStudyCards(front({ tags: ["Joints"] }), inSkeleton)[0]!.topic, "Skeleton", "an old draft's tag does not pick another subdeck");
+		assert.equal(draftToStudyCards(front({ tags: [] }), inSkeleton)[0]!.topic, "Skeleton");
+		assert.equal(draftToStudyCards(front({ tags: ["Joints"] }), ctx)[0]!.topic, "Anatomy Lecture 3.pdf");
 	});
 
 	it("makes two cards for a reversed pair, sharing the fields", () => {

@@ -17,6 +17,7 @@ import { MASK_VERSION } from "../src/core/card-media.ts";
 import { CreateInputError, type LectureSource } from "../src/core/contracts.ts";
 import type { FrontBackCard, GapEditInput, GapEditorView, LegendClozeCard, OcclusionCard } from "../src/core/contracts/create-cards.ts";
 import { GAPS_GONE_NOTE } from "../src/core/gap-dedupe.ts";
+import { ONE_SUBDECK_MESSAGE } from "../src/core/run-subdeck.ts";
 import type { Box, PageLayout, PageLine } from "../src/core/contracts/page-layout.ts";
 import type { LibraryStore } from "../src/core/ports.ts";
 import { StudyInputError } from "../src/core/study-engine.ts";
@@ -720,11 +721,16 @@ describe("the page and the focus topics", () => {
 		assert.throws(() => pageImageFile(fresh.id, 1, deps), (e) => e instanceof CreateInputError && e.status === 404);
 	});
 
-	it("changes the focus topics of the job", async () => {
+	it("changes the subdeck of the job: one topic, the strict switch on its own, several refused without a change", async () => {
 		const { deps, id } = await focusJob();
-		assert.deepEqual(setFocus(id, { focusTopics: "heart failure; troponin, heart failure", focusStrict: true }, deps), { focusTopics: ["heart failure", "troponin"], focusStrict: true });
-		assert.deepEqual(setFocus(id, { focusStrict: false }, deps), { focusTopics: ["heart failure", "troponin"], focusStrict: false });
-		assert.deepEqual(getCardsJob(id, deps).settings.focusTopics, ["heart failure", "troponin"]);
+		assert.deepEqual(setFocus(id, { focusTopics: "Valves", focusStrict: true }, deps), { focusTopics: ["Valves"], focusStrict: true });
+		assert.deepEqual(setFocus(id, { focusStrict: false }, deps), { focusTopics: ["Valves"], focusStrict: false });
+		assert.throws(
+			() => setFocus(id, { focusTopics: "heart failure; troponin, heart failure" }, deps),
+			(e) => e instanceof CreateInputError && e.status === 400 && e.message === ONE_SUBDECK_MESSAGE,
+		);
+		assert.deepEqual(getCardsJob(id, deps).settings.focusTopics, ["Valves"], "a refused change leaves the job as it was");
+		assert.deepEqual(setFocus(id, { focusTopics: "" }, deps).focusTopics, [], "empty means the PDF's own subdeck again");
 		assert.throws(() => setFocus("nope", {}, deps), (e) => e instanceof CreateInputError && e.status === 404);
 	});
 });
@@ -835,17 +841,22 @@ describe("a cards job for a subject", () => {
 		return [focusTopics, focusStrict];
 	};
 
-	it("takes the topics of the subject as its focus, unless the form names a focus of its own", async () => {
+	it("takes no topics from the subject: the subdeck is what the form names — one topic, or none", async () => {
 		const { deps, study } = setup();
 		study.upsertCourse({ id: "cardio", name: "Cardiology", bufferDays: 5, createdAt: NOW.toISOString(), topics: ["Heart failure", "Valves"], strictTopics: true });
 		const job = await createCardsJob({ lectureId: "lec1", courseId: "cardio", autostart: false }, deps);
 		assert.equal(job.courseId, "cardio");
-		assert.deepEqual(topicsOf(deps, job.id), [["Heart failure", "Valves"], true]);
+		assert.deepEqual(topicsOf(deps, job.id), [[], false], "the subject's list of subdecks is not a focus for the run");
 
-		const own = await createCardsJob({ lectureId: "lec1", courseId: "cardio", settings: { focusTopics: "Rhythm" }, autostart: false }, deps);
-		assert.deepEqual(topicsOf(deps, own.id), [["Rhythm"], false]);
-		const none = await createCardsJob({ lectureId: "lec1", courseId: "cardio", settings: { focusTopics: "" }, autostart: false }, deps);
-		assert.deepEqual(topicsOf(deps, none.id), [[], false], "a form that sent an empty focus meant it");
+		const own = await createCardsJob({ lectureId: "lec1", courseId: "cardio", settings: { focusTopics: "Rhythm", focusStrict: true }, autostart: false }, deps);
+		assert.deepEqual(topicsOf(deps, own.id), [["Rhythm"], true]);
+		const strictWithout = await createCardsJob({ lectureId: "lec1", courseId: "cardio", settings: { focusStrict: true }, autostart: false }, deps);
+		assert.deepEqual(topicsOf(deps, strictWithout.id), [[], false], "'only this subdeck' means nothing without one");
+		await assert.rejects(
+			createCardsJob({ lectureId: "lec1", courseId: "cardio", settings: { focusTopics: "Rhythm, Valves" }, autostart: false }, deps),
+			(e) => e instanceof CreateInputError && e.status === 400 && e.message === ONE_SUBDECK_MESSAGE,
+		);
+		assert.equal(deps.create.list().length, 3, "the refused one made no job");
 
 		const loose = await createCardsJob({ lectureId: "lec1", autostart: false }, deps);
 		assert.equal(loose.courseId, undefined);
@@ -888,18 +899,27 @@ describe("a cards job for a subject", () => {
 		}
 	});
 
-	it("files an adopted draft under the topic it was given, else under the PDF's name", async () => {
+	it("files every adopted card under ONE subdeck: the one given, else the run's, else the PDF's name — whatever tags a draft carries", async () => {
 		const { deps, study, create } = setup({}, 1);
-		study.upsertCourse({ id: "cardio", name: "Cardiology", bufferDays: 5, createdAt: NOW.toISOString(), topics: ["Valves"] });
-		const id = await runJob(deps);
-		const page = create.readCardPage(id, 1)!;
-		page.cards[0]!.tags = ["Valves"];
-		page.cards[1]!.tags = ["Something else"];
-		create.writeCardPage(id, page);
-		adoptCards(id, { courseId: "cardio" }, deps);
-		const made = study.readCards().filter((c) => c.courseId === "cardio");
-		assert.deepEqual(made.map((c) => c.topic), ["Valves", "Cardiology"]);
-		assert.ok(made[0]!.tags.includes("Valves"));
+		const adopt = async (settings: object, input: { subdeck?: string } = {}) => {
+			const id = await runJob(deps, settings);
+			const page = create.readCardPage(id, 1)!;
+			page.cards[0]!.tags = ["Valves"]; // a draft of an older run: Claude's tag is still on it
+			page.cards[1]!.tags = ["Something else"];
+			create.writeCardPage(id, page);
+			adoptCards(id, { courseId: "cardio", ...input }, deps);
+			return study.readCards().filter((c) => c.origin.kind === "pdf" && c.origin.jobId === id);
+		};
+
+		const plain = await adopt({});
+		assert.deepEqual(plain.map((c) => c.topic), ["Cardiology", "Cardiology"], "no subdeck typed: the PDF's name, for all cards");
+		assert.ok(plain[0]!.tags.includes("Valves"), "an old draft keeps its tag, but the tag files nothing");
+
+		const typed = await adopt({ focusTopics: "Rhythm" });
+		assert.deepEqual(typed.map((c) => c.topic), ["Rhythm", "Rhythm"]);
+
+		const given = await adopt({ focusTopics: "Rhythm" }, { subdeck: "Joints" });
+		assert.deepEqual(given.map((c) => c.topic), ["Joints", "Joints"], "the page view's own choice wins over the run's");
 	});
 });
 

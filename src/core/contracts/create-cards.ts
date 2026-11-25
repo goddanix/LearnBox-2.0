@@ -77,6 +77,8 @@ export const DEFAULT_CARD_SETTINGS: CardSettings = {
 
 /** Vocabulary sheets: at most this many cards per page (the most important words). */
 export const VOCAB_MAX_PER_PAGE = 10;
+/** The tag of a vocabulary sheet's cards: a type, not a topic (the learner's subdeck says where the cards belong). */
+export const VOCAB_TAG = "Vocabulary";
 
 /** 1 core knowledge, 2 good to know, 3 detail questions. */
 export type CardTier = 1 | 2 | 3;

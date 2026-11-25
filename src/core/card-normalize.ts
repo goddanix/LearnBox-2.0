@@ -9,7 +9,7 @@
  */
 
 import type { CardDraft, CardPageResult, CardSettings, CardTier, DroppedCard, FrontBackCard, LegendClozeCard, OcclusionCard } from "./contracts/create-cards.ts";
-import { VOCAB_MAX_PER_PAGE } from "./contracts/create-cards.ts";
+import { VOCAB_MAX_PER_PAGE, VOCAB_TAG } from "./contracts/create-cards.ts";
 import type { PageLayout } from "./contracts/page-layout.ts";
 import { autoMark } from "./card-dedupe.ts";
 import {
@@ -22,7 +22,7 @@ import {
 	mergeOcclusionGroups,
 } from "./card-occlusion.ts";
 import { hasGap, type LabelCheck, labelWarnings, MAX_LABELS_PER_FIGURE, notCounted } from "./label-census.ts";
-import { bboxOverlapRatio, CLOZE_RE, clampTier, cleanTags, cleanText, norm, padBbox, resolveRegion, resolveSource, tokens, union } from "./card-util.ts";
+import { bboxOverlapRatio, CLOZE_RE, clampTier, cleanText, norm, padBbox, resolveRegion, resolveSource, tokens, union } from "./card-util.ts";
 
 export type NormalizeSettings = Pick<CardSettings, "vocab" | "wholeImageCards" | "language" | "ioMode"> & Partial<Pick<CardSettings, "gapImagesOnly">>;
 
@@ -60,7 +60,8 @@ function newBase(page: number, raw: Record<string, unknown>): CardBaseInit {
 		whyType: cleanText(raw.why_type).slice(0, 160),
 		extra: cleanText(raw.extra),
 		evidence: cleanText(raw.evidence).slice(0, 300),
-		tags: cleanTags(raw.tags),
+		// the model invents no tags (or topics) any more: the run's one subdeck (the learner's) is where the cards go; a vocabulary sheet adds its type tag below
+		tags: [],
 		warnings: [],
 		deleted: false,
 		include: true,
@@ -250,6 +251,7 @@ export function normalizePage(
 		}
 		const source = settings.vocab ? { ...entry, image: null, extra: "" } : entry;
 		const base = newBase(page, source);
+		if (settings.vocab) base.tags = [VOCAB_TAG];
 
 		if (ctype === "image_occlusion") {
 			const { cards, dropped, check } = settings.wholeImageCards ? expandWholeImage(source, base, layout, lines, settings) : expandOcclusion(source, base, layout, lines, settings);

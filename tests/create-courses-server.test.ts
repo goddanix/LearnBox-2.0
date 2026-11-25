@@ -187,17 +187,17 @@ describe("subjects as the Create area sees them", () => {
 		assert.throws(() => updateCourse("cardio", { name: " " }, deps), (e) => e instanceof CreateInputError && e.status === 400);
 	});
 
-	it("new topics become the focus of the PDFs that still had the old list — not of those with a focus of their own", () => {
+	it("new topics of a subject do not reach the PDFs: a run's subdeck is what its form named", () => {
 		const { deps, create, addJob } = setup();
 		updateCourse("cardio", { topics: ["Valves"] }, deps);
 		const same = addJob("Same", "cardio", { 1: [] }, ["Valves"]);
 		const own = addJob("Own", "cardio", { 1: [] }, ["Rhythm"]);
-		const elsewhere = addJob("Elsewhere", "renal", { 1: [] }, ["Valves"]);
+		const bare = addJob("Bare", "cardio", { 1: [] });
 		updateCourse("cardio", { topics: ["Valves", "Heart failure"], strict: true }, deps);
 		const focus = (id: string) => (create.get(id) as CardsJob).settings;
-		assert.deepEqual([focus(same).focusTopics, focus(same).focusStrict], [["Valves", "Heart failure"], true]);
+		assert.deepEqual([focus(same).focusTopics, focus(same).focusStrict], [["Valves"], false]);
 		assert.deepEqual(focus(own).focusTopics, ["Rhythm"]);
-		assert.deepEqual(focus(elsewhere).focusTopics, ["Valves"]);
+		assert.deepEqual([focus(bare).focusTopics, focus(bare).focusStrict], [[], false]);
 	});
 
 	it("puts a PDF into a subject and out again", () => {
@@ -211,10 +211,10 @@ describe("subjects as the Create area sees them", () => {
 		const moved = setJobCourse(free, "renal", deps);
 		assert.equal(moved.courseId, "renal");
 		const job = create.get(free) as CardsJob;
-		assert.deepEqual([job.settings.focusTopics, job.settings.focusStrict, job.retentionHint], [["Nephron"], true, undefined]);
+		assert.deepEqual([job.settings.focusTopics, job.settings.focusStrict, job.retentionHint], [[], false, undefined], "the subject gives the PDF no subdeck of its own");
 
 		setJobCourse(own, "renal", deps);
-		assert.deepEqual((create.get(own) as CardsJob).settings.focusTopics, ["Rhythm"]); // its own focus stays
+		assert.deepEqual((create.get(own) as CardsJob).settings.focusTopics, ["Rhythm"]); // its own subdeck stays
 
 		assert.equal(setJobCourse(free, null, deps).courseId, undefined);
 		assert.throws(() => setJobCourse(free, "nope", deps), (e) => e instanceof CreateInputError && e.status === 404);
@@ -571,14 +571,14 @@ describe("one list of subdecks (the Create topics and the Study subdecks are the
 		assert.equal(stored.strictTopics, true);
 	});
 
-	it("gives the PDFs made for the course the whole list as their focus, and sorts drafts into it", async () => {
+	it("a PDF put into the course takes no subdeck from it; the drafts can still be sorted into the course's list", async () => {
 		const { deps, study, addJob } = setup(byWord);
 		study.upsertCards([studyCard("a", "Valves")]);
 		updateCourse("cardio", { topics: ["Heart failure"] }, deps);
 		const id = addJob("Lecture", "cardio", { 1: [card("p001-c01", 1, "Signs of heart failure?", "Edema"), card("p001-c02", 1, "Mitral valve location?", "Left")] });
 		setJobCourse(id, null, deps);
 		setJobCourse(id, "cardio", deps);
-		assert.deepEqual(deps.create.get(id) && (deps.create.get(id) as CardsJob).settings.focusTopics, ["Valves", "Heart failure"]);
+		assert.deepEqual((deps.create.get(id) as CardsJob).settings.focusTopics, []);
 		assert.equal(startAssign("cardio", deps), true);
 		await settled("cardio");
 		assert.deepEqual(listCourseTags("cardio", deps).map((t) => t.tag), ["Heart failure", "Valves"]);
@@ -589,19 +589,19 @@ describe("one list of subdecks (the Create topics and the Study subdecks are the
 		assert.throws(() => startAssign("cardio", deps), (e) => e instanceof CreateInputError && e.status === 400 && /no subdecks/.test(e.message));
 	});
 
-	it("follows a renamed subdeck: the labels of the drafts and the focus of the PDFs, not the adopted ones", () => {
+	it("follows a renamed subdeck in the subdeck of the PDFs made for it; the drafts' tags are not touched (they file nothing)", () => {
 		const { deps, addJob, cardsOf, create } = setup();
 		updateCourse("cardio", { topics: ["Valves", "Rhythm"] }, deps);
 		const id = addJob(
 			"Lecture",
 			"cardio",
-			{ 1: [card("p001-c01", 1, "a", "b", { tags: ["Valves"], prevTags: ["Heart", "Valves"] }), card("p001-c02", 1, "c", "d", { tags: ["Rhythm"] }), card("p001-c03", 1, "e", "f", { tags: ["Valves"], adopted: { courseId: "cardio", cardId: "x", at: NOW.toISOString() } })] },
+			{ 1: [card("p001-c01", 1, "a", "b", { tags: ["Valves"], prevTags: ["Heart", "Valves"] }), card("p001-c02", 1, "c", "d", { tags: ["Rhythm"] })] },
 			["Valves", "Rhythm"],
 		);
-		assert.equal(renameSubdeckInCreate("cardio", "Valves", "Heart valves", deps), 1);
-		assert.deepEqual(cardsOf(id, 1).map((c) => c.tags), [["Heart valves"], ["Rhythm"], ["Valves"]]);
-		assert.deepEqual(cardsOf(id, 1)[0]!.prevTags, ["Heart", "Heart valves"]);
-		assert.deepEqual((create.get(id) as CardsJob).settings.focusTopics, ["Heart valves", "Rhythm"]);
+		renameSubdeckInCreate("cardio", "Valves", "Heart valves", deps);
+		assert.deepEqual(cardsOf(id, 1).map((c) => c.tags), [["Valves"], ["Rhythm"]]);
+		assert.deepEqual(cardsOf(id, 1)[0]!.prevTags, ["Heart", "Valves"]);
+		assert.deepEqual((create.get(id) as CardsJob).settings.focusTopics, ["Heart valves", "Rhythm"], "a PDF run of an older version may still hold a list");
 	});
 
 	it("follows a renamed or deleted subdeck in the PDFs and flashcard jobs that are for it", () => {

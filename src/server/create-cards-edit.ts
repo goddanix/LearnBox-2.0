@@ -15,7 +15,8 @@ import { PAGE_IMAGE_LONG_SIDE, realizeImage, realizeMedia } from "../agent/creat
 import { DEDUPE_SYSTEM, GAP_DEDUPE_SYSTEM, dedupePrompt, gapDedupePrompt } from "../agent/create/card-prompts.ts";
 import { DEFAULT_THRESHOLD, DUPLICATE_NOTE, dedupeBrief, findGroups, resolveSemanticGroups, weakCandidates } from "../core/card-dedupe.ts";
 import { applyCardEdit, applyImageEdit, applyMaskEdit, buildManualCard, CardEditError, nextCardIndex } from "../core/card-edit.ts";
-import { cleanTopics, isGapCard } from "../core/card-util.ts";
+import { isGapCard } from "../core/card-util.ts";
+import { readRunSubdeck } from "../core/run-subdeck.ts";
 import { findGapGroups, gapBrief, liveLabelBoxes, silentLabelBoxes, placeNewGaps, removeGaps, resolveSemanticGapGroups, restoreGaps, splitGapRef, textGapNumbers, weakGapPairs, type WeakGapPair } from "../core/gap-dedupe.ts";
 import { followInCollection } from "./card-gaps.ts";
 import { balanceGapCards, type GapMove } from "../core/gap-balance.ts";
@@ -334,12 +335,14 @@ export function setPageExcluded(id: string, page: number, excluded: boolean, dep
 
 // ─── the focus topics of a job ───────────────────────────────────────────────
 
-/** Change the topics the cards should favour (or be limited to); they count for the pages processed from now on. */
+/** Change the run's subdeck (one topic: where its cards go, and what the cards favour or are limited to); the focus counts for the pages processed from now on. */
 export function setFocus(id: string, input: { focusTopics?: unknown; focusStrict?: unknown }, deps: CreateDeps = defaultCreateDeps()): { focusTopics: string[]; focusStrict: boolean } {
 	requireCards(id, deps);
+	const typed = "focusTopics" in input ? readRunSubdeck(input.focusTopics) : null;
+	if (typed?.error) throw new CreateInputError(typed.error, 400);
 	const job = deps.create.update(id, (j) => {
 		if (j.kind !== "cards") return;
-		if ("focusTopics" in input) j.settings.focusTopics = cleanTopics(input.focusTopics);
+		if (typed) j.settings.focusTopics = typed.topics;
 		if ("focusStrict" in input) j.settings.focusStrict = input.focusStrict === true;
 	});
 	if (!job || job.kind !== "cards") throw new CreateInputError("Unknown job", 404);

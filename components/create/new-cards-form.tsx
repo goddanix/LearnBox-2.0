@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { studyApi as api, postJson } from "@/components/study/api";
+import { readRunSubdeck } from "@/src/core";
 import type { CardDensity, CardLatinMode, CardMaterialKind, CreateCourse, CreateJobSummary, CreateLanguage, LectureSource } from "@/src/core";
 
 const DENSITIES: { value: CardDensity; label: string }[] = [
@@ -43,9 +44,9 @@ export function NewCardsForm({
 	onCancel,
 }: {
 	lecture: LectureSource;
-	/** The courses the PDF can be made for: choosing one makes its subdecks the focus (still editable here). */
+	/** The courses the PDF can be made for. */
 	courses?: Pick<CreateCourse, "id" | "name" | "topics" | "strict">[];
-	/** The course the form starts with (the PDF's own, or the one a link names): its subdecks are the focus from the start. */
+	/** The course the form starts with (the PDF's own, or the one a link names). */
 	defaultCourseId?: string;
 	onCreated: (job: CreateJobSummary) => void;
 	onCancel: () => void;
@@ -60,23 +61,20 @@ export function NewCardsForm({
 	const [to, setTo] = useState(0);
 	const [atlas, setAtlas] = useState(false);
 	const [gapOnly, setGapOnly] = useState(false);
-	const [focus, setFocus] = useState(start ? start.topics.join(", ") : "");
-	const [focusStrict, setFocusStrict] = useState(start ? start.strict : false);
-	const [focusOwn, setFocusOwn] = useState(false); // typed by the learner: choosing a course no longer replaces it
+	// the one subdeck of the run: all its cards go there (typed by the learner; a course does not fill it)
+	const [focus, setFocus] = useState("");
+	const [focusStrict, setFocusStrict] = useState(false);
 	const [vocab, setVocab] = useState(false);
 	const [vocabLang, setVocabLang] = useState("Czech");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
-	function chooseCourse(id: string) {
-		setCourseId(id);
-		const course = courses.find((c) => c.id === id);
-		if (focusOwn) return;
-		setFocus(course ? course.topics.join(", ") : "");
-		setFocusStrict(course ? course.strict : false);
-	}
-
 	async function submit(autostart: boolean) {
+		const typed = readRunSubdeck(focus);
+		if (typed.error) {
+			setError(typed.error);
+			return;
+		}
 		setBusy(true);
 		setError(null);
 		try {
@@ -96,8 +94,8 @@ export function NewCardsForm({
 						pageTo: to,
 						wholeImageCards: atlas || gapOnly,
 						gapImagesOnly: gapOnly,
-						focusTopics: focus,
-						focusStrict,
+						focusTopics: typed.topics,
+						focusStrict: focusStrict && typed.topics.length > 0,
 						vocab,
 						vocabLang,
 					},
@@ -175,8 +173,8 @@ export function NewCardsForm({
 
 			{courses.length > 0 && (
 				<label className={field}>
-					Course (optional) — its subdecks become the focus
-					<select className={control} value={courseId} onChange={(e) => chooseCourse(e.target.value)} data-testid="cards-course">
+					Course (optional)
+					<select className={control} value={courseId} onChange={(e) => setCourseId(e.target.value)} data-testid="cards-course">
 						<option value="">No course</option>
 						{courses.map((c) => (
 							<option key={c.id} value={c.id}>
@@ -188,21 +186,13 @@ export function NewCardsForm({
 				</label>
 			)}
 			<label className={field}>
-				Focus on subdecks (optional) — separated by commas
-				<Input
-					value={focus}
-					onChange={(e) => {
-						setFocus(e.target.value);
-						setFocusOwn(true);
-					}}
-					placeholder="e.g. heart failure, troponin"
-					data-testid="cards-focus"
-				/>
+				Subdeck (optional) — all cards of this PDF go into it; one topic
+				<Input value={focus} onChange={(e) => setFocus(e.target.value)} placeholder="e.g. Skull" data-testid="cards-focus" />
 			</label>
 			{focus.trim() && (
 				<label className={check}>
 					<input type="checkbox" className="size-4" checked={focusStrict} onChange={(e) => setFocusStrict(e.target.checked)} />
-					Only these subdecks (skip pages about anything else)
+					Only this subdeck (skip pages about anything else)
 				</label>
 			)}
 

@@ -33,16 +33,33 @@ import type { PageLayout } from "../src/core/contracts/page-layout.ts";
 
 const golden = JSON.parse(readFileSync(new URL("./fixtures/medanki-card-prompts.json", import.meta.url), "utf-8"));
 
+/**
+ * The one place where Learnbox's card prompts are NOT MedAnki's (2026-11): Claude invents no tags. MedAnki asked for 0–3 topic
+ * keywords per card, which gave 166 different tags across 4433 cards; the learner's one subdeck replaces them. So the golden text is
+ * compared after the same three changes: no "tags" in the JSON examples, and the rule says so instead of asking for tags.
+ */
+const NO_TAGS = "Vergib keine Tags, Schlagwörter oder Themen für die Karten";
+const withoutTags = (text: string): string =>
+	text
+		.replace(/, "tags": \[[^\]]*\]/g, "")
+		.replace(' "tags": 0–3 kurze Fach-/Themen-Schlagwörter ohne Leerzeichen.', ` ${NO_TAGS}: Das Unterthema bestimmt der Nutzer.`)
+		.replace('- "tags": ["Vocabulary"] plus höchstens ein kurzes Thema ohne Leerzeichen (z. B. "Body").', `- ${NO_TAGS} (das Typ-Tag der Vokabelkarten setzt das Programm).`);
+
 describe("card prompts match MedAnki's", () => {
 	for (const s of golden.systems) {
 		it(`system prompt (${s.density}, ${s.language}, latin ${s.latin}, atlas ${s.atlas})`, () => {
-			assert.equal(cardSystemPrompt({ density: s.density, language: s.language, latin: s.latin, atlas: s.atlas }), s.text);
+			assert.equal(cardSystemPrompt({ density: s.density, language: s.language, latin: s.latin, atlas: s.atlas }), withoutTags(s.text));
 		});
 	}
 
+	it("no prompt asks for tags", () => {
+		for (const s of golden.systems) assert.doesNotMatch(cardSystemPrompt({ density: s.density, language: s.language, latin: s.latin, atlas: s.atlas }), /"tags"/);
+		for (const v of golden.vocab) assert.doesNotMatch(vocabSystemPrompt(v.lang, VOCAB_MAX_PER_PAGE), /"tags"/);
+	});
+
 	for (const v of golden.vocab) {
 		it(`vocabulary sheet prompt (${v.lang})`, () => {
-			assert.equal(vocabSystemPrompt(v.lang, VOCAB_MAX_PER_PAGE), v.text);
+			assert.equal(vocabSystemPrompt(v.lang, VOCAB_MAX_PER_PAGE), withoutTags(v.text));
 		});
 	}
 

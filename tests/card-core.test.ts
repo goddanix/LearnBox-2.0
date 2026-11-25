@@ -512,7 +512,7 @@ describe("normalizePage", () => {
 		assert.deepEqual(r.cards, []);
 	});
 
-	it("makes question/answer cards with ids, tiers, tags and the source marked on the page", () => {
+	it("makes question/answer cards with ids, tiers and the source marked on the page — and no tags, whatever the model sends", () => {
 		const r = normalizePage(
 			{
 				page_type: "text",
@@ -531,7 +531,7 @@ describe("normalizePage", () => {
 		assert.deepEqual(r.cards.map((c) => [c.id, c.type, c.tier]), [["p003-c01", "basic", 1], ["p003-c02", "basic_reversed", 3]]);
 		const first = r.cards[0] as FrontBackCard;
 		assert.deepEqual(first.sourceIds, ["L1"]);
-		assert.deepEqual(first.tags, ["Cardiology"]);
+		assert.deepEqual(first.tags, [], "the model's tag is not taken: the learner's subdeck says where the card belongs");
 		assert.ok(first.sourceBbox && first.sourceBbox[0] < 0.1);
 		assert.deepEqual((r.cards[1] as FrontBackCard).sourceIds, ["L2"]);
 		assert.deepEqual(first.warnings, []);
@@ -615,6 +615,7 @@ describe("normalizePage", () => {
 		const r = normalizePage({ cards: [...words, { type: "image_occlusion", figure: { ref: "F1" }, occlusions: [{ label: "x", ids: ["L3"] }] }, { type: "basic", front: "q", back: "a" }] }, layout, 2, vocab);
 		assert.equal(r.cards.length, 10);
 		assert.ok(r.cards.every((c) => c.type === "basic_reversed" && c.image === null && c.extra === ""));
+		assert.ok(r.cards.every((c) => (c as FrontBackCard).tags.join() === "Vocabulary"), "a vocabulary card carries its type tag and nothing else");
 		// the tier-1 word is kept even though it comes last; the kept cards stay in page order and are renumbered
 		assert.deepEqual(r.cards.map((c) => (c as FrontBackCard).front), [...Array.from({ length: 9 }, (_, i) => `word${i}`), "word11"]);
 		assert.deepEqual(r.cards.map((c) => c.id).slice(0, 2), ["p002-c01", "p002-c02"]);

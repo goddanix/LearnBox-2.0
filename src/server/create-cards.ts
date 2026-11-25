@@ -47,6 +47,7 @@ import { indexLines } from "../core/card-occlusion.ts";
 import { normalizePage } from "../core/card-normalize.ts";
 import { applyVerdicts, cardBrief, criticPageText, flaggedCards, glossaryMaterial, parseGlossary, samplePages } from "../core/card-review.ts";
 import { cleanCardSettings } from "../core/card-settings.ts";
+import { readRunSubdeck, runSubdeck } from "../core/run-subdeck.ts";
 import { applyCompletion, completionGroups } from "../core/label-census.ts";
 import {
 	CREATE_SCHEMA,
@@ -147,7 +148,7 @@ export function cardMediaFile(id: string, name: string, deps: CreateDeps = defau
 
 export interface CreateCardsJobInput {
 	lectureId: string;
-	/** The subject (study course) the PDF is for: its topics are the focus unless `settings` names a focus itself. */
+	/** The subject (study course) the PDF is for. `settings.focusTopics` is the one subdeck of the run (at most one topic). */
 	courseId?: string;
 	settings?: unknown;
 	/** Start the run right away (default). */
@@ -165,11 +166,10 @@ export async function createCardsJob(input: CreateCardsJobInput, deps: CardsDeps
 	if (courseId && !course) throw new CreateInputError("Unknown course", 404);
 
 	const settings = cleanCardSettings(input.settings);
-	const namesFocus = typeof input.settings === "object" && input.settings !== null && "focusTopics" in input.settings;
-	if (course && !namesFocus) {
-		settings.focusTopics = subdeckNames(course, deps.study.readCards());
-		settings.focusStrict = Boolean(course.strictTopics) && settings.focusTopics.length > 0;
-	}
+	// one subdeck per run: all cards of the run go there (nothing is inherited from the course any more)
+	const typed = readRunSubdeck(settings.focusTopics);
+	if (typed.error) throw new CreateInputError(typed.error, 400);
+	settings.focusStrict = settings.focusStrict && settings.focusTopics.length > 0;
 	if (settings.pageTo > 0 && settings.pageFrom > settings.pageTo) {
 		throw new CreateInputError("The page range is wrong: “from” is larger than “to”", 400);
 	}
@@ -564,15 +564,17 @@ export function pageOfCardId(cardId: string): number | null {
 /**
  * Turn drafts into study cards of a course: every undeleted, not-yet-adopted draft of the job that is selected
  * (the checklist of the focus screen), or just `cardIds`, whatever their selection. The study card ids derive
- * from job + draft, so adopting a draft twice cannot create two cards. `subdeck` files the cards there instead
- * of in the PDF's own subdeck (the Cards screen's page view adds a card by hand to the subdeck the learner picked).
+ * from job + draft, so adopting a draft twice cannot create two cards. All cards go to ONE subdeck: `subdeck` when given (the Cards
+ * screen's page view adds a card by hand to the subdeck the learner picked), else the one topic typed for the run, else the PDF's own subdeck.
  */
 export function adoptCards(id: string, input: { courseId: string; cardIds?: string[]; subdeck?: string }, deps: CardsDeps = defaultCardsDeps()): AdoptResult {
 	const job = requireCards(id, deps);
 	const course = deps.study.readCourses().find((c) => c.id === input.courseId);
 	if (!course) throw new CreateInputError("Unknown course", 404);
 	const wanted = input.cardIds ? new Set(input.cardIds) : null;
-	const courseTopics = subdeckNames(course, deps.study.readCards());
+	// every card of the run goes to ONE subdeck: the one given here (the page view's "Add card"), else the one the learner typed for the run,
+	// else the PDF's own subdeck, else (draftToStudyCards) the PDF's name
+	const defaultTopic = input.subdeck ?? (runSubdeck(job.settings.focusTopics) || job.subdeck);
 
 	const at = deps.now().toISOString();
 	const cards: StudyCard[] = [];
@@ -596,7 +598,7 @@ export function adoptCards(id: string, input: { courseId: string; cardIds?: stri
 				skipped++;
 				continue;
 			}
-			const made = draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: course.id, courseTopics, defaultTopic: input.subdeck ?? job.subdeck, at });
+			const made = draftToStudyCards(draft, { jobId: job.id, jobName: job.name, courseId: course.id, defaultTopic, at });
 			if (made.length === 0) {
 				skipped++; // e.g. an occlusion whose pictures were never rendered
 				continue;
