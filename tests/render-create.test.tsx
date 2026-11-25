@@ -120,7 +120,7 @@ describe("SubdeckTools", () => {
 		assert.match(grab(html, "course-topics-strict"), /checked=""/);
 		assert.match(html, /Subdecks from a file/);
 		assert.match(html, /data-testid="course-topics-tidy"/);
-		assert.doesNotMatch(html, /course-sorting|course-dup-toggle/, "nothing to sort or compare before the first PDF");
+		assert.doesNotMatch(html, /course-sorting|course-dup-toggle/, "no labels to look at and nothing to compare before the first PDF");
 	});
 
 	it("the 'only these' switch waits for a first subdeck", () => {
@@ -128,26 +128,22 @@ describe("SubdeckTools", () => {
 		assert.doesNotMatch(grab(renderToStaticMarkup(<SubdeckTools course={course({ topics: ["Valves"] })} onChanged={noop} />), "course-topics-strict"), /disabled=""/);
 	});
 
-	it("with PDFs it also sorts the drafts into the subdecks and looks for duplicates; sorting needs subdecks and drafts", () => {
-		const empty = renderToStaticMarkup(<SubdeckTools course={course({ jobs: 1, drafts: 0 })} onChanged={noop} />);
-		assert.match(empty, /Sort the drafts into the subdecks/);
-		assert.match(empty, /Add a subdeck first\./);
-		assert.match(grab(empty, "course-assign"), /disabled=""/);
-		assert.match(empty, /data-testid="course-dup-toggle"/);
-		const ready = renderToStaticMarkup(<SubdeckTools course={course({ topics: ["Valves"], jobs: 2, drafts: 5 })} onChanged={noop} />);
-		assert.doesNotMatch(ready, /Add a subdeck first/);
-		assert.doesNotMatch(grab(ready, "course-assign"), /disabled=""/);
+	it("with PDFs it also shows the drafts by label and looks for duplicates — and no longer sorts the drafts into the subdecks", () => {
+		const html = renderToStaticMarkup(<SubdeckTools course={course({ topics: ["Valves"], jobs: 2, drafts: 5 })} onChanged={noop} />);
+		assert.match(html, /Drafts by label/);
+		assert.match(html, /data-testid="course-dup-toggle"/);
+		assert.doesNotMatch(html, /Sort the drafts|Undo sorting|course-assign|course-unassign|Add a subdeck first/);
 	});
 });
 
 describe("CourseNotes", () => {
-	it("starts with what the notes are, that nothing goes into the vault unasked, and a disabled write button until the drafts are sorted", () => {
+	it("starts with what the notes are, that nothing goes into the vault unasked, and a disabled write button until there are subdecks and drafts", () => {
 		const html = renderToStaticMarkup(<CourseNotes course={course({ topics: ["Heart failure"], drafts: 0 })} />);
 		assert.match(html, /data-testid="course-notes"/);
 		assert.match(html, /Obsidian notes/);
 		assert.match(html, /nothing goes into your vault until you press “Save to Obsidian”/);
 		assert.match(html, /<button[^>]*disabled=""[^>]*data-testid="notes-write"|data-testid="notes-write"[^>]*disabled=""/);
-		assert.match(html, /Add subdecks and sort the drafts into them first\./);
+		assert.match(html, /Add subdecks and make cards from a PDF first\./);
 		assert.doesNotMatch(html, /notes-save/, "nothing to save before notes are written");
 	});
 

@@ -12,10 +12,6 @@ import type { CardDraft, ProposedTopic } from "./contracts/create-cards.ts";
 export const MAX_TEXT_LINE = 160;
 /** Largest number of topics one new list may add to a subject that has topics already. */
 export const MAX_NEW_PER_UPLOAD = 5;
-/** Cards per call of the assignment to topics. */
-export const ASSIGN_BATCH = 60;
-/** The topic of a card that fits none. */
-export const OTHER_TOPIC = "Other";
 /** Topics in a tidied proposal. */
 const MAX_PROPOSAL = 40;
 
@@ -101,7 +97,7 @@ export function cleanProposal(raw: unknown): ProposedTopic[] {
 	return out.slice(0, MAX_PROPOSAL);
 }
 
-/** What the model sees of a card when it assigns topics: one line of plain text. */
+/** What the model sees of a card (the course notes, the duplicate check): one line of plain text. */
 export function assignCardText(c: CardDraft): string {
 	const text = c.type === "cloze" ? c.text : c.type === "image_occlusion" ? `${c.header} ${c.label}` : `${c.front} – ${c.back}`;
 	return chars(
@@ -113,18 +109,4 @@ export function assignCardText(c: CardDraft): string {
 	)
 		.slice(0, 200)
 		.join("");
-}
-
-/** The model's answer to the assignment → {card key: topic}. A card the answer leaves out, names wrongly or gives 0 goes to "Other". */
-export function parseAssignments(raw: unknown, topics: readonly string[], keys: ReadonlySet<string>): Map<string, string> {
-	const out = new Map<string, string>();
-	for (const a of isRecord(raw) && Array.isArray(raw.assignments) ? raw.assignments : []) {
-		if (!isRecord(a)) continue;
-		const key = textOf(a.id);
-		if (!keys.has(key)) continue;
-		const n = toInt(a.topic) ?? 0;
-		out.set(key, n >= 1 && n <= topics.length ? topics[n - 1]! : OTHER_TOPIC);
-	}
-	for (const key of keys) if (!out.has(key)) out.set(key, OTHER_TOPIC);
-	return out;
 }

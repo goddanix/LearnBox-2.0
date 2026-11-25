@@ -118,7 +118,7 @@ function setup(script: Script = {}) {
 	};
 
 	/** A finished cards job with the given drafts by page (their layouts kept, as after a real run). */
-	function addJob(name: string, pages: Record<number, CardDraft[]>, opts: { lectureId?: string; headings?: Record<string, string> } = {}): string {
+	function addJob(name: string, pages: Record<number, CardDraft[]>, opts: { lectureId?: string; headings?: Record<string, string>; focus?: string[]; subdeck?: string } = {}): string {
 		const id = `crt_notes_${++counter}`;
 		const job: CardsJob = {
 			v: 1,
@@ -127,12 +127,13 @@ function setup(script: Script = {}) {
 			name,
 			lectureId: opts.lectureId ?? `lec${counter}`,
 			nPages: 9,
-			settings: { ...DEFAULT_CARD_SETTINGS, focusTopics: [], focusStrict: false },
+			settings: { ...DEFAULT_CARD_SETTINGS, focusTopics: opts.focus ?? [], focusStrict: false },
 			courseId: "cardio",
 			state: "done",
 			createdAt: new Date(NOW.getTime() + counter * 1000).toISOString(),
 			pages: Object.fromEntries(Object.entries(pages).map(([n, cards]) => [n, { status: "done", count: cards.length, adopted: 0 }])),
 			...(opts.headings ? { headings: opts.headings } : {}),
+			...(opts.subdeck ? { subdeck: opts.subdeck } : {}),
 		};
 		create.createJob(job);
 		for (const [n, cards] of Object.entries(pages)) {
@@ -155,19 +156,34 @@ async function settled(courseId: string, deps: NotesDeps): Promise<ReturnType<ty
 }
 
 describe("starting the notes", () => {
-	it("needs topics, and cards assigned to them", () => {
+	it("needs topics, and cards that belong to them", () => {
 		const { deps, study, addJob } = setup();
 		study.upsertCourse({ id: "plain", name: "Plain", bufferDays: 5, createdAt: NOW.toISOString() });
 		assert.throws(() => startNotes("plain", deps), (e) => e instanceof CreateInputError && e.status === 400 && /subdecks/.test(e.message));
 		addJob("Lecture", { 3: [card("p003-c01", 3, [])] });
-		assert.throws(() => startNotes("cardio", deps), (e) => e instanceof CreateInputError && /Sort the drafts into the subdecks/.test(e.message));
+		assert.throws(() => startNotes("cardio", deps), (e) => e instanceof CreateInputError && /belongs to one of this course's subdecks/.test(e.message));
 		assert.throws(() => startNotes("nope", deps), (e) => e instanceof CreateInputError && e.status === 404);
+	});
+
+	it("takes the drafts of a run that carry no label by the subdeck the run files its cards under — the one typed, else the PDF's", async () => {
+		const { deps, addJob } = setup();
+		addJob("Typed", { 3: [card("p003-c01", 3, []), card("p003-c02", 3, [])] }, { focus: ["Valves"] });
+		addJob("Named", { 4: [card("p004-c01", 4, [])] }, { subdeck: "Heart failure" });
+		assert.equal(startNotes("cardio", deps), true);
+		const view = await settled("cardio", deps);
+		assert.deepEqual(view.items.map((i) => [i.topic, i.cards]), [["Heart failure", 1], ["Valves", 2]]);
+	});
+
+	it("never takes a run's subdeck that is no subdeck of the course", () => {
+		const { deps, addJob } = setup();
+		addJob("Lecture", { 3: [card("p003-c01", 3, [])] }, { focus: ["Something else"] });
+		assert.throws(() => startNotes("cardio", deps), /subdecks yet/);
 	});
 
 	it("takes only the selected cards that are not thrown away", () => {
 		const { deps, addJob } = setup();
 		addJob("Lecture", { 3: [card("p003-c01", 3, ["Heart failure"], { include: false }), card("p003-c02", 3, ["Heart failure"], { deleted: true })] });
-		assert.throws(() => startNotes("cardio", deps), /Sort the drafts/);
+		assert.throws(() => startNotes("cardio", deps), /subdecks yet/);
 	});
 });
 

@@ -471,16 +471,6 @@ export interface TopicProposal {
 	current: string[];
 }
 
-/** The assignment of a subject's drafts to its topics (runs in the background). */
-export interface AssignStatus {
-	state: "none" | "running" | "done" | "error";
-	done: number;
-	total: number;
-	/** Drafts given a topic, and those that fit none ("Other"). */
-	result: { assigned: number; other: number; skipped: number } | null;
-	error: string;
-}
-
 /** A card of a duplicate group across the PDFs of a subject. `ref` ("jobId|cardId") names it in a removal. */
 export interface CourseGroupCard {
 	ref: string;

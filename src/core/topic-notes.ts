@@ -227,14 +227,17 @@ export function stub(ix: number, topic: string, nCards: number, nHeadingPages = 
 	};
 }
 
-/** The cards a topic note rests on: not thrown away and selected, by topic label. */
-export function cardsByTopic<T extends { card: Pick<CardDraft, "deleted" | "include" | "tags"> }>(items: readonly T[], topics: ReadonlySet<string>): Map<string, T[]> {
+/**
+ * The cards a topic note rests on: not thrown away and selected, by topic. A draft belongs to the topics its labels (tags) name — an
+ * older run's — and, when none of them is a topic, to the subdeck its run files its cards under (`subdeck`) if that is one.
+ */
+export function cardsByTopic<T extends { subdeck?: string; card: Pick<CardDraft, "deleted" | "include" | "tags"> }>(items: readonly T[], topics: ReadonlySet<string>): Map<string, T[]> {
 	const out = new Map<string, T[]>();
 	for (const item of items) {
 		if (item.card.deleted || !item.card.include) continue;
-		for (const t of item.card.tags) {
-			if (topics.has(t)) out.set(t, [...(out.get(t) ?? []), item]);
-		}
+		const named = item.card.tags.filter((t) => topics.has(t));
+		const into = named.length > 0 ? named : item.subdeck !== undefined && topics.has(item.subdeck) ? [item.subdeck] : [];
+		for (const t of into) out.set(t, [...(out.get(t) ?? []), item]);
 	}
 	return out;
 }

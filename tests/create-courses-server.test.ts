@@ -10,13 +10,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { ClaudeAskError, type AskClaude, type AskClaudeRequest } from "../src/agent/claude-ask.ts";
-import { ASSIGN_SYSTEM, CONSOLIDATE_SYSTEM, MATCH_SYSTEM, TOPICS_SYSTEM } from "../src/agent/create/course-prompts.ts";
+import { CONSOLIDATE_SYSTEM, MATCH_SYSTEM, TOPICS_SYSTEM } from "../src/agent/create/course-prompts.ts";
 import { DEDUPE_SYSTEM } from "../src/agent/create/card-prompts.ts";
 import { CreateInputError, type CardsJob } from "../src/core/contracts.ts";
 import { type CardDraft, DEFAULT_CARD_SETTINGS, type FrontBackCard } from "../src/core/contracts/create-cards.ts";
 import { patchCard } from "../src/server/create-cards-edit.ts";
 import {
-	assignStatus,
 	dropSubdeckInCreate,
 	type CourseDeps,
 	courseSemanticStep,
@@ -29,9 +28,7 @@ import {
 	renameSubdeckInCreate,
 	reviewCourseDuplicates,
 	setJobCourse,
-	startAssign,
 	topicsFromFile,
-	undoAssign,
 	updateCourse,
 } from "../src/server/create-courses.ts";
 import { createCreateStore } from "../src/store/create.ts";
@@ -318,23 +315,8 @@ describe("tidying the topics up", () => {
 	});
 });
 
-const settled = async (courseId: string) => {
-	for (let i = 0; i < 200; i++) {
-		if (assignStatus(courseId).state !== "running") return assignStatus(courseId);
-		await new Promise((r) => setTimeout(r, 5));
-	}
-	throw new Error("the assignment did not finish");
-};
-
-/** A model that files cards by a word in their text. */
-const byWord: AskClaude = async (req) => {
-	assert.equal(req.system, ASSIGN_SYSTEM);
-	const assignments = [...req.prompt.matchAll(/^(\S+): (.*)$/gm)].map((m) => ({ id: m[1]!, topic: /valve/i.test(m[2]!) ? 2 : /failure/i.test(m[2]!) ? 1 : 0 }));
-	return json({ assignments });
-};
-
-describe("giving the drafts the topics of the subject", () => {
-	function withDrafts(ask: AskClaude = byWord) {
+describe("the drafts of a subject, by label", () => {
+	function withDrafts(ask: AskClaude = async () => json({})) {
 		const s = setup(ask);
 		updateCourse("cardio", { topics: ["Heart failure", "Valves"] }, s.deps);
 		const one = s.addJob("Lecture 1", "cardio", { 1: [card("p001-c01", 1, "Signs of heart failure?", "Edema", { tags: ["Heart"] }), card("p001-c02", 1, "Mitral valve location?", "Left", { tags: ["Valves"] })] });
@@ -342,83 +324,13 @@ describe("giving the drafts the topics of the subject", () => {
 		return { ...s, one, two };
 	}
 
-	it("labels every draft of every PDF, keeping the old labels for an undo", async () => {
-		const { deps, one, two, cardsOf } = withDrafts();
-		assert.equal(startAssign("cardio", deps), true);
-		const status = await settled("cardio");
-		assert.deepEqual([status.state, status.total, status.done, status.result], ["done", 3, 3, { assigned: 3, other: 1, skipped: 0 }]);
-		assert.deepEqual(cardsOf(one, 1).map((c) => c.tags), [["Heart failure"], ["Valves"]]);
-		assert.deepEqual(cardsOf(two, 4).map((c) => c.tags), [["Other"], ["x"]]);
-		assert.deepEqual(cardsOf(one, 1).map((c) => c.prevTags), [["Heart"], ["Valves"]]);
-		assert.equal(cardsOf(two, 4)[1]!.prevTags, undefined, "a thrown-away draft is left alone");
+	it("counts the labels the drafts carry, a thrown-away draft not included", () => {
+		const { deps } = withDrafts();
 		assert.deepEqual(listCourseTags("cardio", deps), [
-			{ tag: "Heart failure", selected: 1, total: 1 },
-			{ tag: "Other", selected: 1, total: 1 },
+			{ tag: "Heart", selected: 1, total: 1 },
+			{ tag: "Rhythm", selected: 1, total: 1 },
 			{ tag: "Valves", selected: 1, total: 1 },
 		]);
-
-		// asking again keeps the labels from BEFORE the first assignment
-		startAssign("cardio", deps);
-		await settled("cardio");
-		assert.deepEqual(cardsOf(one, 1).map((c) => c.prevTags), [["Heart"], ["Valves"]]);
-
-		assert.equal(undoAssign("cardio", deps), 3);
-		assert.deepEqual(cardsOf(one, 1).map((c) => c.tags), [["Heart"], ["Valves"]]);
-		assert.deepEqual(cardsOf(two, 4).map((c) => c.tags), [["Rhythm"], ["x"]]);
-		assert.equal(cardsOf(one, 1)[0]!.prevTags, undefined);
-		assert.equal(assignStatus("cardio").state, "none");
-	});
-
-	it("goes through the drafts in batches of 60", async () => {
-		const s = setup(byWord);
-		updateCourse("cardio", { topics: ["Heart failure"] }, s.deps);
-		const many = Array.from({ length: 130 }, (_, i) => card(`p001-c${String(i + 1).padStart(2, "0")}`, 1, `Heart failure fact ${i}`, "x"));
-		const id = s.addJob("Big", "cardio", { 1: many });
-		startAssign("cardio", s.deps);
-		const status = await settled("cardio");
-		assert.deepEqual([status.state, status.total, s.asked.length], ["done", 130, 3]);
-		assert.ok(s.cardsOf(id, 1).every((c) => c.tags[0] === "Heart failure"));
-		assert.equal(s.asked[0]!.model, "haiku");
-	});
-
-	it("leaves study cards and pages that are being worked on alone", async () => {
-		const { deps, create, one, two, cardsOf } = withDrafts();
-		const adopted = cardsOf(one, 1);
-		adopted[0]!.adopted = { courseId: "cardio", cardId: "crt_x", at: NOW.toISOString() };
-		create.writeCardPage(one, { page: 1, pageType: "text", skip: false, skipReason: "", topic: "", status: "done", cards: adopted, dropped: [] });
-		create.update(two, (j) => (j.pages["4"]!.status = "running"));
-		startAssign("cardio", deps);
-		const status = await settled("cardio");
-		assert.deepEqual(status.result, { assigned: 1, other: 0, skipped: 2 });
-		assert.deepEqual(cardsOf(one, 1).map((c) => c.tags), [["Heart"], ["Valves"]].map((t, i) => (i === 1 ? ["Valves"] : t)));
-		assert.deepEqual(cardsOf(two, 4)[0]!.tags, ["Rhythm"]);
-		assert.equal(undoAssign("cardio", deps), 1);
-	});
-
-	it("needs topics, runs once at a time, and reports a failed call", async () => {
-		const { deps } = setup();
-		assert.throws(() => startAssign("renal", deps), (e) => e instanceof CreateInputError && e.status === 400);
-
-		let release: () => void = () => undefined;
-		const gate = new Promise<void>((resolve) => (release = resolve));
-		const slow = withDrafts(async (req) => {
-			await gate;
-			return byWord(req);
-		});
-		assert.equal(startAssign("cardio", slow.deps), true);
-		assert.equal(startAssign("cardio", slow.deps), false);
-		assert.throws(() => undoAssign("cardio", slow.deps), (e) => e instanceof CreateInputError && e.status === 409);
-		release();
-		await settled("cardio");
-
-		const failing = withDrafts(async () => {
-			throw new ClaudeAskError("Please sign in", "auth");
-		});
-		startAssign("cardio", failing.deps);
-		const status = await settled("cardio");
-		assert.equal(status.state, "error");
-		assert.match(status.error, /sign in/);
-		assert.deepEqual(failing.cardsOf(failing.one, 1).map((c) => c.tags), [["Heart"], ["Valves"]], "nothing changed");
 	});
 
 	it("lists the drafts of a subject, by label", () => {
@@ -571,22 +483,14 @@ describe("one list of subdecks (the Create topics and the Study subdecks are the
 		assert.equal(stored.strictTopics, true);
 	});
 
-	it("a PDF put into the course takes no subdeck from it; the drafts can still be sorted into the course's list", async () => {
-		const { deps, study, addJob } = setup(byWord);
+	it("a PDF put into the course takes no subdeck from it", () => {
+		const { deps, study, addJob } = setup();
 		study.upsertCards([studyCard("a", "Valves")]);
 		updateCourse("cardio", { topics: ["Heart failure"] }, deps);
 		const id = addJob("Lecture", "cardio", { 1: [card("p001-c01", 1, "Signs of heart failure?", "Edema"), card("p001-c02", 1, "Mitral valve location?", "Left")] });
 		setJobCourse(id, null, deps);
 		setJobCourse(id, "cardio", deps);
 		assert.deepEqual((deps.create.get(id) as CardsJob).settings.focusTopics, []);
-		assert.equal(startAssign("cardio", deps), true);
-		await settled("cardio");
-		assert.deepEqual(listCourseTags("cardio", deps).map((t) => t.tag), ["Heart failure", "Valves"]);
-	});
-
-	it("refuses to sort drafts when the course has no subdeck", () => {
-		const { deps } = setup();
-		assert.throws(() => startAssign("cardio", deps), (e) => e instanceof CreateInputError && e.status === 400 && /no subdecks/.test(e.message));
 	});
 
 	it("follows a renamed subdeck in the subdeck of the PDFs made for it; the drafts' tags are not touched (they file nothing)", () => {

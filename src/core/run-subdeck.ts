@@ -17,3 +17,9 @@ export function readRunSubdeck(value: unknown): { topics: string[]; error: strin
 
 /** The subdeck a run files its cards under: its focus when that is exactly one topic, else "" (none, or an older job's list of several). */
 export const runSubdeck = (focusTopics: readonly string[]): string => (focusTopics.length === 1 ? focusTopics[0]! : "");
+
+/**
+ * The subdeck the cards of a run belong to: its own (the one the learner typed), else the PDF's subdeck, else the PDF's name. Where adopted
+ * cards go unless another subdeck is chosen, and where the course notes look for the drafts of a run that carry no label of their own.
+ */
+export const filingSubdeck = (job: { settings: { focusTopics: readonly string[] }; subdeck?: string; name: string }): string => runSubdeck(job.settings.focusTopics) || job.subdeck || job.name;

@@ -47,7 +47,7 @@ import { indexLines } from "../core/card-occlusion.ts";
 import { normalizePage } from "../core/card-normalize.ts";
 import { applyVerdicts, cardBrief, criticPageText, flaggedCards, glossaryMaterial, parseGlossary, samplePages } from "../core/card-review.ts";
 import { cleanCardSettings } from "../core/card-settings.ts";
-import { readRunSubdeck, runSubdeck } from "../core/run-subdeck.ts";
+import { filingSubdeck, readRunSubdeck } from "../core/run-subdeck.ts";
 import { applyCompletion, completionGroups } from "../core/label-census.ts";
 import {
 	CREATE_SCHEMA,
@@ -572,9 +572,8 @@ export function adoptCards(id: string, input: { courseId: string; cardIds?: stri
 	const course = deps.study.readCourses().find((c) => c.id === input.courseId);
 	if (!course) throw new CreateInputError("Unknown course", 404);
 	const wanted = input.cardIds ? new Set(input.cardIds) : null;
-	// every card of the run goes to ONE subdeck: the one given here (the page view's "Add card"), else the one the learner typed for the run,
-	// else the PDF's own subdeck, else (draftToStudyCards) the PDF's name
-	const defaultTopic = input.subdeck ?? (runSubdeck(job.settings.focusTopics) || job.subdeck);
+	// every card of the run goes to ONE subdeck: the one given here (the page view's "Add card"), else the run's (typed, the PDF's, its name)
+	const defaultTopic = input.subdeck ?? filingSubdeck(job);
 
 	const at = deps.now().toISOString();
 	const cards: StudyCard[] = [];

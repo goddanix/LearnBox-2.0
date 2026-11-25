@@ -2,8 +2,8 @@
  * Subjects and their topics in Create (Learnbox 2.0, 2026-11), ported from MedAnki's Fächer (app.py, courses.py,
  * topic_assign.py): a subject is a study course with a topic list; the PDFs made for it favour (or are limited to)
  * those topics. The topic list can come from a file (a PDF's text goes to Claude), be matched against the topics set,
- * be tidied into a few main topics, and Claude assigns the drafts of all the subject's PDFs to the topics. The
- * duplicate review also runs over all PDFs of a subject. The rules are core/course-topics.ts and
+ * be tidied into a few main topics. The duplicate review also runs over all PDFs of a subject. (Claude no longer assigns
+ * the drafts to the topics: a run's one subdeck is typed by the learner.) The rules are core/course-topics.ts and
  * core/course-cards.ts; here: the stores, the files, and Claude.
  *
  * Not ported: deleting a subject (it owns study cards and reviews — a deliberate step of its own), the Anki push, the
@@ -13,13 +13,12 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ASSIGN_SYSTEM, assignPrompt, CONSOLIDATE_SYSTEM, consolidatePrompt, MATCH_SYSTEM, matchPrompt, TOPICS_SYSTEM, topicsPrompt } from "../agent/create/course-prompts.ts";
+import { CONSOLIDATE_SYSTEM, consolidatePrompt, MATCH_SYSTEM, matchPrompt, TOPICS_SYSTEM, topicsPrompt } from "../agent/create/course-prompts.ts";
 import { pdfExtract } from "../agent/subagents/pdf-ops.ts";
 import { DEFAULT_THRESHOLD, DUPLICATE_NOTE, findGroups, resolveSemanticGroups } from "../core/card-dedupe.ts";
 import { cleanTopics } from "../core/card-util.ts";
 import { type CardsJob, CreateInputError, type CreateJobSummary, type StudyCourse } from "../core/contracts.ts";
 import type {
-	AssignStatus,
 	CardPageResult,
 	CourseDraft,
 	CourseDuplicateReview,
@@ -33,7 +32,7 @@ import { courseGapGroup, courseGroup, courseTags, type JobDrafts, qualifyDrafts,
 import { findGapGroups, resolveSemanticGapGroups, splitGapRef } from "../core/gap-dedupe.ts";
 import { groupReviews } from "../core/study-queue.ts";
 import { courseSubdecks, declaredSubdecks, subdeckNames } from "../core/subdecks.ts";
-import { ASSIGN_BATCH, assignCardText, cleanProposal, mergeTopics, parseAssignments, parseMatches, topicsFromText } from "../core/course-topics.ts";
+import { cleanProposal, mergeTopics, parseMatches, topicsFromText } from "../core/course-topics.ts";
 import { pageNumbers } from "../core/create.ts";
 import { clearCards, gapNote, pageIsFree, pagesToClear, removeGapsOf, semanticStepOver } from "./create-cards-edit.ts";
 import { type CardsDeps, defaultCardsDeps, FAST_MODEL, savePage } from "./create-cards.ts";
@@ -309,103 +308,6 @@ export function listCourseCards(courseId: string, tag: string | undefined, deps:
 	return flat(draftsOf(courseId, deps))
 		.filter((d) => !d.card.deleted && (tag === undefined || d.card.tags.includes(tag)))
 		.sort((a, b) => a.jobName.localeCompare(b.jobName) || a.card.page - b.card.page);
-}
-
-// ─── assign the drafts to the topics ─────────────────────────────────────────
-
-/** The runs, by subject. On globalThis for the same reason as the Create runs: Next may load this module once per route bundle. */
-const live = globalThis as typeof globalThis & { __lbAssignRuns?: Map<string, AssignStatus> };
-const runs = (live.__lbAssignRuns ??= new Map<string, AssignStatus>());
-
-const keyOf = (jobId: string, cardId: string) => `${jobId}:${cardId}`;
-
-export function assignStatus(courseId: string): AssignStatus {
-	return runs.get(courseId) ?? { state: "none", done: 0, total: 0, result: null, error: "" };
-}
-
-/** Start giving every draft of the subject the topic it belongs to (replacing its labels; undoable). False if a run is going already. */
-export function startAssign(courseId: string, deps: CreateDeps = defaultCreateDeps()): boolean {
-	const course = requireCourse(courseId, deps);
-	const topics = subdeckNames(course, deps.study.readCards());
-	if (topics.length === 0) throw new CreateInputError("This course has no subdecks yet. Add one first.", 400);
-	if (assignStatus(courseId).state === "running") return false;
-	const status: AssignStatus = { state: "running", done: 0, total: 0, result: null, error: "" };
-	runs.set(courseId, status);
-	void runAssign(courseId, topics, status, deps);
-	return true;
-}
-
-async function runAssign(courseId: string, topics: readonly string[], status: AssignStatus, deps: CreateDeps): Promise<void> {
-	try {
-		const jobs = draftsOf(courseId, deps);
-		let adopted = 0;
-		const items: { key: string; text: string }[] = [];
-		for (const job of jobs) {
-			for (const page of job.pages) {
-				for (const card of page.cards) {
-					if (card.deleted) continue;
-					if (card.adopted) adopted++; // a study card now: its labels are not changed here
-					else items.push({ key: keyOf(job.id, card.id), text: assignCardText(card) });
-				}
-			}
-		}
-		status.total = items.length;
-		const mapping = new Map<string, string>();
-		for (let i = 0; i < items.length; i += ASSIGN_BATCH) {
-			const batch = items.slice(i, i + ASSIGN_BATCH);
-			const raw = await ask(courseId, { prompt: assignPrompt(topics, batch.map((b) => [b.key, b.text] as const)), system: ASSIGN_SYSTEM }, deps);
-			for (const [key, topic] of parseAssignments(raw, topics, new Set(batch.map((b) => b.key)))) mapping.set(key, topic);
-			status.done = Math.min(items.length, i + ASSIGN_BATCH);
-		}
-
-		let assigned = 0;
-		let other = 0;
-		let skipped = adopted;
-		for (const job of jobsOf(courseId, deps)) {
-			for (const result of pagesOf(job, deps)) {
-				const wanted = result.cards.filter((c) => !c.deleted && !c.adopted && mapping.has(keyOf(job.id, c.id)));
-				if (wanted.length === 0) continue;
-				if (!pageIsFree(job, result.page)) {
-					skipped += wanted.length; // being worked on right now: left as it is
-					continue;
-				}
-				for (const card of wanted) {
-					const topic = mapping.get(keyOf(job.id, card.id))!;
-					card.prevTags ??= [...card.tags];
-					card.tags = [topic];
-					assigned++;
-					if (topic === "Other") other++;
-				}
-				savePage(job.id, result, deps);
-			}
-		}
-		status.result = { assigned, other, skipped };
-		status.state = "done";
-	} catch (err) {
-		status.error = err instanceof CreateInputError ? err.message : `Assignment stopped: ${errorText(err).slice(0, 200)}`;
-		status.state = "error";
-	}
-}
-
-/** Give the drafts the labels they had before the assignment. Returns how many were reset. */
-export function undoAssign(courseId: string, deps: CreateDeps = defaultCreateDeps()): number {
-	requireCourse(courseId, deps);
-	if (assignStatus(courseId).state === "running") throw new CreateInputError("The assignment is still running", 409);
-	let restored = 0;
-	for (const job of jobsOf(courseId, deps)) {
-		for (const result of pagesOf(job, deps)) {
-			const touched = result.cards.filter((c) => c.prevTags !== undefined && !c.adopted);
-			if (touched.length === 0 || !pageIsFree(job, result.page)) continue;
-			for (const card of touched) {
-				card.tags = card.prevTags!;
-				delete card.prevTags;
-				restored++;
-			}
-			savePage(job.id, result, deps);
-		}
-	}
-	runs.delete(courseId);
-	return restored;
 }
 
 // ─── duplicates across the subject's PDFs ────────────────────────────────────

@@ -136,6 +136,16 @@ describe("what a note rests on (Learnbox)", () => {
 		assert.equal(by.has("Other topic"), false);
 	});
 
+	it("a draft with no label of a topic goes to the subdeck its run files under, when that is a topic; its labels come first", () => {
+		const draft = (tags: string[], subdeck?: string) => ({ ...(subdeck ? { subdeck } : {}), card: { tags, deleted: false, include: true } });
+		const topics = new Set(["Heart", "Valves"]);
+		const by = cardsByTopic([draft([], "Valves"), draft(["Other"], "Valves"), draft(["Heart"], "Valves"), draft([], "Not a topic"), draft([])], topics);
+		assert.equal(by.get("Valves")?.length, 2, "no label, or a label that is no topic: the run's subdeck");
+		assert.equal(by.get("Heart")?.length, 1, "a label that is a topic wins over the run's subdeck");
+		assert.equal(by.size, 2);
+		assert.equal(cardsByTopic([{ subdeck: "Valves", card: { tags: [], deleted: true, include: true } }, { subdeck: "Valves", card: { tags: [], deleted: false, include: false } }], topics).size, 0);
+	});
+
 	it("reads the pages of a topic: most cards first, at most MAX_PAGES, then in PDF and page order", () => {
 		const order = new Map([["a", 0], ["b", 1]]);
 		const cards = [{ jobId: "b", page: 2 }, { jobId: "a", page: 9 }, { jobId: "a", page: 9 }, { jobId: "a", page: 3 }, { jobId: "b", page: 2 }, { jobId: "b", page: 1 }];

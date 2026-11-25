@@ -1,18 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileUpIcon, SparklesIcon, Undo2Icon } from "lucide-react";
+import { FileUpIcon, SparklesIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { studyApi as api, postJson } from "@/components/study/api";
 import { CardBody } from "@/components/create/draft-card";
 import { DuplicatesPanel } from "@/components/create/duplicates-panel";
-import type { AssignStatus, CourseDraft, CourseTag, CreateCourse, TopicProposal, TopicsFromFile } from "@/src/core";
+import type { CourseDraft, CourseTag, CreateCourse, TopicProposal, TopicsFromFile } from "@/src/core";
 
 /**
  * The tools of the subdeck list on the course page (Learnbox 2.0, 2026-11). The old topic list of the Library's Courses tab
  * and the subdecks are ONE list now; these are the things that used to belong to the topic list: take subdeck names from a
- * file, let Claude tidy the list up, limit the PDFs to the list, sort the drafts of the course's PDFs into it, and look
- * for duplicates across the PDFs. `course` is the course in the Create shape; `onChanged` asks the page to reload.
+ * file, let Claude tidy the list up, limit the PDFs to the list, look at the drafts of the course's PDFs by their label, and
+ * look for duplicates across the PDFs. `course` is the course in the Create shape; `onChanged` asks the page to reload.
  */
 
 const put = (body: object): RequestInit => ({ ...postJson(body), method: "PUT" });
@@ -139,9 +139,8 @@ function ListTools({ course, onChanged }: { course: CreateCourse; onChanged: () 
 	);
 }
 
-/** Sorting the drafts of all the course's PDFs into its subdecks, and looking at them by subdeck. */
-function Sorting({ course, onChanged }: { course: CreateCourse; onChanged: () => void }) {
-	const [status, setStatus] = useState<AssignStatus | null>(null);
+/** The labels (tags) on the drafts of all the course's PDFs, and the drafts of one label. (Claude no longer sorts drafts into subdecks: a run's one subdeck is typed by the learner.) */
+function DraftLabels({ course }: { course: CreateCourse }) {
 	const [tags, setTags] = useState<CourseTag[] | null>(null);
 	const [shown, setShown] = useState<{ tag: string | null; cards: CourseDraft[] } | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -153,56 +152,10 @@ function Sorting({ course, onChanged }: { course: CreateCourse; onChanged: () =>
 			setError(message(e));
 		}
 	}, [course.id]);
-	const loadStatus = useCallback(async () => {
-		try {
-			setStatus(await api<AssignStatus>(`/api/create/courses/${course.id}/cards/assign`));
-		} catch (e) {
-			setError(message(e));
-		}
-	}, [course.id]);
 	useEffect(() => {
 		void loadTags();
-		void loadStatus();
-	}, [loadTags, loadStatus, course.drafts]);
+	}, [loadTags, course.drafts]);
 
-	const running = status?.state === "running";
-	useEffect(() => {
-		if (!running) return;
-		const timer = setInterval(() => {
-			void loadStatus();
-		}, 1500);
-		return () => clearInterval(timer);
-	}, [running, loadStatus]);
-	const finished = status?.state === "done";
-	const changed = useRef(onChanged);
-	useEffect(() => {
-		changed.current = onChanged;
-	});
-	useEffect(() => {
-		if (!finished) return;
-		void loadTags();
-		changed.current();
-	}, [finished, loadTags]);
-
-	async function assign() {
-		setError(null);
-		try {
-			await api(`/api/create/courses/${course.id}/cards/assign`, postJson({}));
-			await loadStatus();
-		} catch (e) {
-			setError(message(e));
-		}
-	}
-	async function undo() {
-		setError(null);
-		try {
-			await api(`/api/create/courses/${course.id}/cards/unassign`, postJson({}));
-			setShown(null);
-			await Promise.all([loadStatus(), loadTags()]);
-		} catch (e) {
-			setError(message(e));
-		}
-	}
 	async function show(tag: string | null) {
 		if (shown && shown.tag === tag) return setShown(null);
 		try {
@@ -216,33 +169,7 @@ function Sorting({ course, onChanged }: { course: CreateCourse; onChanged: () =>
 	const SHOWN_MAX = 100;
 	return (
 		<div className="flex flex-col gap-2" data-testid="course-sorting">
-			<h3 className="text-sm font-medium">Drafts by subdeck</h3>
-			<div className="flex flex-wrap items-center gap-2">
-				<Button size="sm" variant="outline" disabled={running || course.topics.length === 0 || course.drafts === 0} onClick={() => void assign()} data-testid="course-assign" title="Claude gives every draft of every PDF of this course the subdeck it belongs to (replacing its label)">
-					<SparklesIcon /> {running ? "Sorting…" : "Sort the drafts into the subdecks"}
-				</Button>
-				<Button size="sm" variant="ghost" disabled={running || course.drafts === 0} onClick={() => void undo()} data-testid="course-unassign">
-					<Undo2Icon /> Undo sorting
-				</Button>
-				{course.topics.length === 0 && <span className="text-xs text-muted-foreground">Add a subdeck first.</span>}
-				{running && status && (
-					<span className="text-xs text-muted-foreground" role="status">
-						{status.done} of {status.total} drafts…
-					</span>
-				)}
-				{status?.state === "done" && status.result && (
-					<span className="text-xs text-emerald-400" role="status" data-testid="course-assign-result">
-						Sorted {status.result.assigned} draft{status.result.assigned === 1 ? "" : "s"}
-						{status.result.other > 0 && `, ${status.result.other} fit none (“Other”)`}
-						{status.result.skipped > 0 && `; ${status.result.skipped} left as they were (already in your cards, or still being made)`}.
-					</span>
-				)}
-				{status?.state === "error" && (
-					<span className="text-xs text-red-400" role="alert">
-						{status.error}
-					</span>
-				)}
-			</div>
+			<h3 className="text-sm font-medium">Drafts by label</h3>
 			{error && (
 				<p className="text-sm text-red-400" role="alert">
 					{error}
@@ -285,7 +212,7 @@ function Sorting({ course, onChanged }: { course: CreateCourse; onChanged: () =>
 
 /**
  * The tools under the subdeck list. They only need PDFs and drafts to be useful: a course without any PDF shows just the
- * list tools (a file of subdeck names, the tidy-up) — sorting and the duplicate check wait for the first PDF.
+ * list tools (a file of subdeck names, the tidy-up) — the drafts' labels and the duplicate check wait for the first PDF.
  */
 export function SubdeckTools({ course, onChanged }: { course: CreateCourse; onChanged: () => void }) {
 	const [showDuplicates, setShowDuplicates] = useState(false);
@@ -296,7 +223,7 @@ export function SubdeckTools({ course, onChanged }: { course: CreateCourse; onCh
 			{course.jobs > 0 && (
 				<>
 					<div className="border-t" />
-					<Sorting course={course} onChanged={onChanged} />
+					<DraftLabels course={course} />
 					<div>
 						<Button variant="outline" size="sm" onClick={() => setShowDuplicates((v) => !v)} data-testid="course-dup-toggle">
 							{showDuplicates ? "Hide duplicates" : "Look for duplicates across the PDFs"}

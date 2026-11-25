@@ -314,10 +314,10 @@ export function CourseNotes({ course }: { course: CreateCourse }) {
 			</p>
 			<VaultPath vault={vault} onChanged={setVault} />
 			<div className="flex flex-wrap items-center gap-2">
-				<Button size="sm" disabled={running || !canWrite} onClick={() => void post(`/api/create/courses/${course.id}/notes`)} data-testid="notes-write" title={canWrite ? "" : "Add subdecks and sort the drafts into them first"}>
+				<Button size="sm" disabled={running || !canWrite} onClick={() => void post(`/api/create/courses/${course.id}/notes`)} data-testid="notes-write" title={canWrite ? "" : "Add subdecks and make cards from a PDF first"}>
 					<NotebookPenIcon /> {running ? "Writing…" : items.length > 0 ? "Write all notes again" : "Write the notes"}
 				</Button>
-				{!canWrite && <span className="text-xs text-muted-foreground">Add subdecks and sort the drafts into them first.</span>}
+				{!canWrite && <span className="text-xs text-muted-foreground">Add subdecks and make cards from a PDF first.</span>}
 				{running && notes && (
 					<span className="text-xs text-muted-foreground" role="status" data-testid="notes-progress">
 						{notes.run?.stage ?? "Writing"}

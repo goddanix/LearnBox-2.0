@@ -14,6 +14,7 @@ import * as path from "node:path";
 import { HEADING_SYSTEM, headingPrompt, TOPIC_SYSTEM, topicPrompt, TRIM_SYSTEM, trimPrompt } from "../agent/create/notes-prompts.ts";
 import { rasterToPng } from "../agent/layout/render.ts";
 import { assignCardText } from "../core/course-topics.ts";
+import { filingSubdeck } from "../core/run-subdeck.ts";
 import { type CardsJob, CreateInputError, type StudyCourse } from "../core/contracts.ts";
 import type { CardDraft } from "../core/contracts/create-cards.ts";
 import type { NoteSource, NotesDoc, NotesRun, NotesView, SavedNotes, TopicNote } from "../core/contracts/create-notes.ts";
@@ -116,6 +117,8 @@ function noteSources(jobs: readonly CardsJob[]): NoteSource[] {
 interface CourseCard {
 	jobId: string;
 	page: number;
+	/** The subdeck the cards of this draft's run go to. */
+	subdeck: string;
 	card: CardDraft;
 }
 
@@ -124,7 +127,7 @@ function courseCards(jobs: readonly CardsJob[], deps: Pick<NotesDeps, "create">)
 	return jobs.flatMap((job) =>
 		pageNumbers(job).flatMap((page) => {
 			const result = deps.create.readCardPage(job.id, page);
-			return result ? result.cards.map((card) => ({ jobId: job.id, page, card })) : [];
+			return result ? result.cards.map((card) => ({ jobId: job.id, page, subdeck: filingSubdeck(job), card })) : [];
 		}),
 	);
 }
@@ -357,13 +360,13 @@ function launch(courseId: string, only: string | null, deps: NotesDeps): boolean
 	return true;
 }
 
-/** Write (again) all topic notes of the course. Needs topics and cards assigned to them. False if a run is going already. */
+/** Write (again) all topic notes of the course. Needs topics and cards that belong to them. False if a run is going already. */
 export function startNotes(courseId: string, deps: NotesDeps = defaultNotesDeps()): boolean {
 	const course = requireCourse(courseId, deps);
 	const topics = subdeckNames(course, deps.study.readCards());
 	if (topics.length === 0) throw new CreateInputError("This course has no subdecks yet. Add one first.", 400);
 	if (cardsByTopic(courseCards(jobsOf(courseId, deps), deps), new Set(topics)).size === 0) {
-		throw new CreateInputError('No selected card is assigned to a subdeck yet — use "Sort the drafts into the subdecks" first.', 400);
+		throw new CreateInputError("No selected card belongs to one of this course's subdecks yet — name the subdeck when you make cards from a PDF, or add the subdeck to the course.", 400);
 	}
 	return launch(courseId, null, deps);
 }

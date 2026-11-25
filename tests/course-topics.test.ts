@@ -1,7 +1,7 @@
 /**
  * The subject / topic rules are MedAnki's: tests/fixtures/medanki-course-prompts.json holds what MedAnki's own Python
  * code produces (regenerate with tests/fixtures/gen-medanki-course-prompts.py) — the verbatim German prompts and the
- * small pure functions around them. Below that: the parts Learnbox added (the drafts of a subject across PDFs, the
+ * small pure functions around them (the fixture still holds MedAnki's assignment of cards to topics; Learnbox dropped that feature). Below that: the parts Learnbox added (the drafts of a subject across PDFs, the
  * retention from the review ledger).
  */
 
@@ -9,8 +9,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
-	ASSIGN_SYSTEM,
-	assignPrompt,
 	CONSOLIDATE_SYSTEM,
 	consolidatePrompt,
 	MATCH_SYSTEM,
@@ -20,7 +18,6 @@ import {
 } from "../src/agent/create/course-prompts.ts";
 import { retentionHint } from "../src/agent/create/card-prompts.ts";
 import {
-	ASSIGN_BATCH,
 	assignCardText,
 	cleanProposal,
 	courseGroup,
@@ -30,8 +27,6 @@ import {
 	MAX_NEW_PER_UPLOAD,
 	mergeTopics,
 	MIN_RETENTION_REVIEWS,
-	OTHER_TOPIC,
-	parseAssignments,
 	parseMatches,
 	qualifyDrafts,
 	splitRef,
@@ -67,21 +62,6 @@ describe("subject prompts match MedAnki's", () => {
 		assert.equal(MATCH_SYSTEM, golden.matchSystem);
 		assert.equal(MAX_NEW_PER_UPLOAD, 5);
 		assert.equal(matchPrompt(golden.matchPrompt.existing, golden.matchPrompt.new), golden.matchPrompt.out);
-	});
-
-	it("assignment of cards to topics", () => {
-		assert.equal(ASSIGN_SYSTEM, golden.assignSystem);
-		assert.equal(ASSIGN_BATCH, golden.assignBatch);
-		assert.equal(OTHER_TOPIC, golden.assignOther);
-		const g = golden.assignPrompt;
-		const texts = golden.cardText.map((c: { out: string }) => c.out);
-		assert.equal(
-			assignPrompt(
-				g.topics,
-				g.keys.map((k: string, i: number) => [k, texts[i]] as const),
-			),
-			g.out,
-		);
 	});
 });
 
@@ -121,13 +101,6 @@ describe("subject rules match MedAnki's", () => {
 	for (const c of golden.cardText as { card: Parameters<typeof draft>[0]; out: string }[]) {
 		it(`card text of a ${c.card.type} card`, () => {
 			assert.equal(assignCardText(draft(c.card)), c.out);
-		});
-	}
-
-	for (const [n, c] of (golden.assignParse as { raw: unknown; out: Record<string, string> }[]).entries()) {
-		it(`parse assignments #${n + 1}`, () => {
-			const keys = new Set<string>(golden.assignPrompt.keys);
-			assert.deepEqual(Object.fromEntries(parseAssignments(c.raw, ["Heart failure", "Valves"], keys)), c.out);
 		});
 	}
 });
