@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode } from "@/src/core";
-import { CalendarCheckIcon, DumbbellIcon, LibraryIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, TableIcon, WaypointsIcon } from "lucide-react";
+import { ArchiveIcon, CalendarCheckIcon, DumbbellIcon, LibraryIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, TableIcon, WaypointsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -504,6 +504,9 @@ export function SidebarNav({
 				<NavLink href="/create" active={pathname === "/create"} testid="nav-library" icon={<LibraryIcon className="size-3.5" />}>
 					Library
 				</NavLink>
+				<NavLink href="/archive" active={pathname === "/archive"} testid="nav-archive" icon={<ArchiveIcon className="size-3.5" />}>
+					Archive
+				</NavLink>
 			</div>
 		</nav>
 	);
@@ -758,6 +761,25 @@ function SessionsSidebar() {
 			setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
 			if (pathname === `/chat/${id}`) router.push("/");
 			window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { revision: graphRevision } }));
+		},
+		[pathname, router],
+	);
+
+	// Archive: the lesson leaves the list (it is not deleted — the Archive screen brings it back); if it is the open one, go home.
+	const archiveChat = useCallback(
+		async (id: string) => {
+			try {
+				const res = await fetch(`/api/chats/${id}/archive`, {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ archived: true }),
+				});
+				if (!res.ok) throw new Error(`archive failed: ${res.status}`);
+				setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
+				if (pathname === `/chat/${id}`) router.push("/");
+			} catch (err) {
+				console.error("archive failed:", err); // the lesson stays where it is
+			}
 		},
 		[pathname, router],
 	);
@@ -1058,6 +1080,18 @@ function SessionsSidebar() {
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 						>
 							Export as Markdown…
+						</button>
+						<button
+							type="button"
+							data-testid="ctx-archive"
+							onClick={() => {
+								const chatId = ctxChatId;
+								setCtxChatId(null);
+								void archiveChat(chatId);
+							}}
+							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+						>
+							Archive
 						</button>
 						<button
 							type="button"

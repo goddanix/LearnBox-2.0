@@ -22,6 +22,7 @@ import {
 	type StudyLinkCard,
 } from "./contracts/study-link.ts";
 import { daysUntil } from "./deadline.ts";
+import { isArchived } from "./card-archive.ts";
 import { replay } from "./fsrs.ts";
 import { newMessageId, type LhMarkerMessage } from "./native-messages.ts";
 import { courseFsrsOptions } from "./study-queue.ts";
@@ -122,7 +123,7 @@ export function weakSpots(
 	const rows: Array<{ card: StudyCard; lapses: number; difficulty: number }> = [];
 	for (const card of cards) {
 		// a switched-off subdeck is not part of the learner's weak spots (the lesson would teach what they put aside)
-		if (card.courseId !== course.id || card.suspended || isDeactivated(course, card)) continue;
+		if (card.courseId !== course.id || card.suspended || isArchived(card) || isDeactivated(course, card)) continue;
 		const reviews = reviewsByCard.get(card.id);
 		if (!reviews || reviews.length === 0) continue;
 		const state = replay(card.id, reviews, fsrs);

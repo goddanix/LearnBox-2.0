@@ -95,6 +95,9 @@ export interface StudyCard {
 	suspended?: boolean;
 	/** Study day "YYYY-MM-DD" on which a buried card is shown again (hidden before it). */
 	buriedUntil?: string;
+	/** When the learner put the card in the archive (Learnbox 2.0, 2026-11): it is out of studying, of the counts, of the Cards list, of the phone's deck and of
+	 *  exports until it is restored. Its review history stays. Absent = not archived. */
+	archivedAt?: string;
 	/** When the learner last suspended, buried or edited the card. A change made on the phone is taken in on the Mac
 	 *  only when it is newer than this (Slice 10e: the newer of two changes wins). Absent: never changed that way. */
 	editedAt?: string;

@@ -1,0 +1,200 @@
+/**
+ * The Archive screen (Learnbox 2.0, 2026-11), in a live linkedom page: two tabs, lessons and cards, each newest first with the course
+ * and the day it went in, and "Restore". The "server" is the real card functions over an in-memory store (what the screen shows is what
+ * the ledgers hold) and a small list of lessons that answers PUT /api/chats/:id/archive like the route does.
+ */
+import { dom } from "./helpers/linkedom-page.ts";
+import React, { act } from "react";
+(globalThis as Record<string, unknown>).React = React;
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { createRoot, type Root } from "react-dom/client";
+import { ArchiveView } from "../components/archive/archive-view.tsx";
+import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
+import { studyCourses } from "../src/core/study-engine.ts";
+import type { ChatListItem } from "../src/core/index.ts";
+import { archivedCards } from "../src/server/archive.ts";
+import { bulkCards, type BrowseDeps } from "../src/server/cards.ts";
+import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS } from "./helpers/card-fixtures.ts";
+
+const originalFetch = globalThis.fetch;
+let root: Root | undefined;
+let host: HTMLDivElement | undefined;
+let deps: BrowseDeps;
+let lessons: ChatListItem[];
+let calls: string[];
+let studyEvents = 0;
+let failNext: string | null = null;
+
+const lesson = (id: string, title: string, over: Partial<ChatListItem> = {}): ChatListItem => ({
+	id,
+	title,
+	kind: "teach",
+	createdAt: "2026-11-01T10:00:00.000Z",
+	updatedAt: "2026-11-02T10:00:00.000Z",
+	messageCount: 4,
+	phase: "teach",
+	pendingQuestion: false,
+	pendingProblem: false,
+	busy: false,
+	compacting: false,
+	courseId: "anatomy",
+	...over,
+});
+
+const onStudyChanged = () => void studyEvents++;
+
+beforeEach(() => {
+	calls = [];
+	studyEvents = 0;
+	failNext = null;
+	deps = { store: createMemoryStudyStore({ courses: COURSES, cards: CARDS, reviews: REVIEWS }), mediaDir: "/nonexistent-media", jobNames: () => JOB_NAMES };
+	lessons = [
+		lesson("l1", "The heart in one hour", { archivedAt: "2026-11-10T10:00:00.000Z" }),
+		lesson("l2", "Kidney basics", { courseId: "physio", archivedAt: "2026-11-12T10:00:00.000Z" }),
+		lesson("l3", "Still in the sidebar"),
+	];
+	window.addEventListener("lh:study-changed", onStudyChanged);
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = new URL(String(input), "http://test");
+		calls.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
+		const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+		if (failNext && url.pathname.startsWith(failNext)) {
+			failNext = null;
+			return json({ error: "Something broke" }, 500);
+		}
+		if (url.pathname === "/api/chats") return json({ chats: lessons.filter((l) => Boolean(l.archivedAt) === (url.searchParams.get("archived") === "only")) });
+		const put = /^\/api\/chats\/([^/]+)\/archive$/.exec(url.pathname);
+		if (put && init?.method === "PUT") {
+			const body = JSON.parse(String(init.body)) as { archived: boolean };
+			const at = lessons.find((l) => l.id === put[1]);
+			if (!at) return json({ error: "Not found" }, 404);
+			if (body.archived) at.archivedAt = NOW.toISOString();
+			else at.archivedAt = undefined;
+			return json({ archived: body.archived });
+		}
+		if (url.pathname === "/api/archive/cards") return json(archivedCards(NOW, deps));
+		if (url.pathname === "/api/cards/bulk" && init?.method === "POST") return json(bulkCards(JSON.parse(String(init.body)), NOW, deps));
+		if (url.pathname === "/api/study/courses") return json({ courses: studyCourses(NOW, { store: deps.store, resolve: () => null }) });
+		return json({ error: "not faked" }, 404);
+	}) as typeof fetch;
+});
+
+afterEach(async () => {
+	globalThis.fetch = originalFetch;
+	window.removeEventListener("lh:study-changed", onStudyChanged);
+	if (root) await act(async () => root!.unmount());
+	host?.remove();
+	root = host = undefined;
+});
+
+const $ = (testid: string) => document.querySelector(`[data-testid="${testid}"]`) as HTMLElement | null;
+const $$ = (testid: string) => [...document.querySelectorAll(`[data-testid="${testid}"]`)] as HTMLElement[];
+const settle = (ms = 40) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const click = async (el: Element | null | undefined) => {
+	assert.ok(el, "the element to click exists");
+	await act(async () => {
+		(el as HTMLElement).dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
+	});
+	await settle(60);
+};
+
+async function mount() {
+	host = document.createElement("div");
+	document.body.append(host);
+	root = createRoot(host);
+	await act(async () => root!.render(<ArchiveView />));
+	await settle(80);
+}
+const titles = () => $$("archive-lesson-title").map((t) => t.textContent);
+const questions = () => $$("archive-card-question").map((t) => t.textContent);
+
+describe("the Archive screen: lessons", () => {
+	it("opens on the lessons tab with the archived lessons only, the newest archived first, each with its course", async () => {
+		await mount();
+		assert.equal($("archive-tab-lessons")!.getAttribute("aria-selected"), "true");
+		assert.deepEqual(titles(), ["Kidney basics", "The heart in one hour"], "not the lesson that is still in the sidebar");
+		const first = $$("archive-lesson")[0]!.textContent!;
+		assert.match(first, /Physiology/);
+		assert.match(first, /Archived/);
+		assert.match($$("archive-lesson")[1]!.textContent!, /Anatomy/);
+		assert.ok(calls.includes("GET /api/chats?archived=only"));
+	});
+
+	it("Open links to the lesson", async () => {
+		await mount();
+		assert.equal($$("archive-lesson-open")[1]!.getAttribute("href"), "/chat/l1");
+	});
+
+	it("Restore brings the lesson back: it leaves the list, the server has it again, the other screens hear of it", async () => {
+		await mount();
+		await click($$("archive-lesson-restore")[1]);
+		assert.ok(calls.includes("PUT /api/chats/l1/archive"));
+		assert.equal(lessons.find((l) => l.id === "l1")!.archivedAt, undefined);
+		assert.deepEqual(titles(), ["Kidney basics"]);
+		assert.equal(studyEvents, 1);
+		assert.match($("archive-tab-lessons")!.textContent!, /1/, "the tab's count follows");
+	});
+
+	it("says what to do when nothing is archived", async () => {
+		lessons = [lesson("l3", "Still in the sidebar")];
+		await mount();
+		assert.match($("archive-empty-lessons")!.textContent!, /Right-click a lesson/);
+		assert.equal($("archive-lessons"), null);
+	});
+});
+
+describe("the Archive screen: cards", () => {
+	const archiveCards = (...ids: string[]) => bulkCards({ action: "archive", ids }, NOW, deps);
+
+	it("lists the archived cards with the question, the course and the subdeck; the other tab's list is not shown", async () => {
+		archiveCards("c1", "c5");
+		await mount();
+		assert.equal($("archive-cards"), null, "the lessons tab is open");
+		await click($("archive-tab-cards"));
+		assert.equal($("archive-tab-cards")!.getAttribute("aria-selected"), "true");
+		assert.deepEqual(questions().sort(), ["What is the GFR?", "What pumps blood?"]);
+		const row = $$("archive-card").find((r) => /pumps blood/.test(r.textContent!))!;
+		assert.match(row.textContent!, /Anatomy · Heart · Archived/);
+		assert.equal($("archive-lessons"), null);
+	});
+
+	it("Restore brings the card back to the collection and out of the list", async () => {
+		archiveCards("c1", "c5");
+		await mount();
+		await click($("archive-tab-cards"));
+		await click($$("archive-card-restore")[0]);
+		assert.ok(calls.some((c) => c === "POST /api/cards/bulk"));
+		assert.equal(questions().length, 1);
+		assert.equal(deps.store.readCards().filter((c) => c.archivedAt).length, 1);
+		assert.equal(studyEvents, 1);
+		await click($$("archive-card-restore")[0]);
+		assert.equal(deps.store.readCards().filter((c) => c.archivedAt).length, 0);
+		assert.match($("archive-empty-cards")!.textContent!, /choose Archive/);
+	});
+
+	it("shows the count on each tab", async () => {
+		archiveCards("c1", "c2", "c5");
+		await mount();
+		assert.match($("archive-tab-lessons")!.textContent!, /2/);
+		assert.match($("archive-tab-cards")!.textContent!, /3/);
+	});
+});
+
+describe("the Archive screen: when something goes wrong", () => {
+	it("shows the error and keeps the lesson in the list", async () => {
+		await mount();
+		failNext = "/api/chats/l1/archive";
+		await click($$("archive-lesson-restore")[1]);
+		assert.match($("archive-error")!.textContent!, /Something broke/);
+		assert.deepEqual(titles(), ["Kidney basics", "The heart in one hour"]);
+		assert.equal(studyEvents, 0);
+	});
+
+	it("shows the error when the lists cannot be read", async () => {
+		failNext = "/api/archive/cards";
+		await mount();
+		assert.match($("archive-error")!.textContent!, /Something broke/);
+	});
+});

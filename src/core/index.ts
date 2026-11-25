@@ -79,6 +79,7 @@ export * from "./card-query.ts"; // cards screen: the Anki-style search line (pa
 export * from "./card-browse.ts"; // cards screen: rows, sorting, counters and the detail of a card
 export * from "./card-selection.ts"; // cards screen: which rows are selected (click, ⌘-click, Shift-click, arrows, select all)
 export * from "./card-change.ts"; // cards screen: the rules for moving a card, its tags and its importance
+export * from "./card-archive.ts"; // the archive for cards: put away, brought back
 export * from "./card-new.ts"; // cards screen: a question/answer card typed in by hand (plain text → HTML, one or two directions)
 export * from "./library-course.ts"; // which course a library PDF belongs to
 export * from "./next-steps.ts"; // study: what the screen offers after a study session

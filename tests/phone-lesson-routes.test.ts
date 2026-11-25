@@ -111,6 +111,14 @@ describe("GET /api/phone/lessons", () => {
 		assert.deepEqual(Object.keys(out.lessons[0]!).sort(), ["busy", "id", "pendingQuestion", "title", "updatedAt"]);
 		assert.deepEqual((await (await list.GET(get("/api/phone/lessons?course=other"))).json()).lessons, []);
 	});
+	it("leaves an archived lesson out (and lists it again when it is brought back)", async () => {
+		const listed = async () => ((await (await list.GET(get("/api/phone/lessons?course=k1"))).json()) as { lessons: Array<{ id: string }> }).lessons.map((l) => l.id);
+		const { chatStore } = await import("../src/store/chats.ts");
+		chatStore.setChatArchived(lessonId, true);
+		assert.ok(!(await listed()).includes(lessonId));
+		chatStore.setChatArchived(lessonId, false);
+		assert.ok((await listed()).includes(lessonId));
+	});
 	it("wants a course", async () => {
 		assert.equal((await list.GET(get("/api/phone/lessons"))).status, 400);
 	});

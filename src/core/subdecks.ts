@@ -9,6 +9,7 @@
  */
 
 import type { StudyCard, StudyCourse, StudyReview, StudySubdeck } from "./contracts/study.ts";
+import { isArchived } from "./card-archive.ts";
 
 export const SUBDECK_NAME_MAX = 80;
 /** More subdecks than this in one course is a mistake, not a use: it bounds the list a request may carry. */
@@ -58,7 +59,7 @@ export function courseSubdecks(
 		return r;
 	};
 	for (const card of cards) {
-		if (card.courseId !== course.id || card.suspended || !card.topic) continue;
+		if (card.courseId !== course.id || card.suspended || isArchived(card) || !card.topic) continue;
 		const r = row(card.topic);
 		r.total++;
 		const reviews = reviewsByCard.get(card.id);

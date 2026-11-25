@@ -213,6 +213,18 @@ function setChatDone(id: string, done: boolean, now: Date = new Date()): ChatRec
 	return record;
 }
 
+/** The learner's archive for lessons (2026-11): put away (stamped) or brought back. Like "done" it is not conversation
+ *  activity (updatedAt stays put); chats-changed announces the list shape. Archiving twice keeps the first stamp. */
+function setChatArchived(id: string, archived: boolean, now: Date = new Date()): ChatRecord {
+	const record = getChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	if (archived) record.archivedAt = record.archivedAt ?? now.toISOString();
+	else delete record.archivedAt;
+	writeChat(record);
+	emit("chats-changed", {});
+	return record;
+}
+
 /** Remember flashcards made from a lesson (Slice 9c): the ids join `madeCardIds`, once each. Not
  *  conversation activity (updatedAt stays put); chats-changed announces the list shape. */
 function linkCards(id: string, cardIds: readonly string[]): ChatRecord | null {
@@ -260,6 +272,7 @@ export const chatStore: ChatStore = {
 	renameChat,
 	setChatCourse,
 	setChatDone,
+	setChatArchived,
 	linkCards,
 	deleteChat,
 	appendTurnUsage,

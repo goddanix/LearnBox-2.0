@@ -74,6 +74,8 @@ export interface ChatStore {
 	setChatCourse(id: string, courseId: string | null): ChatRecord;
 	/** Set or take back the learner's "done" tick on a lesson (it leaves the Today plan). Not conversation activity: updatedAt stays put. */
 	setChatDone(id: string, done: boolean): ChatRecord;
+	/** Put a lesson in the archive, or take it back out (Learnbox 2.0, 2026-11). Not conversation activity: updatedAt stays put. */
+	setChatArchived(id: string, archived: boolean): ChatRecord;
 	/** Remember flashcards made from this lesson (ids added to `madeCardIds`, once each; Slice 9c).
 	 *  Like a rename it is not conversation activity: updatedAt stays put. Null for an unknown id. */
 	linkCards(id: string, cardIds: readonly string[]): ChatRecord | null;

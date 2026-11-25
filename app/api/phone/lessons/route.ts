@@ -8,6 +8,6 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
 	const course = new URL(req.url).searchParams.get("course");
 	if (!course) return Response.json({ error: "course is required" }, { status: 400 });
-	const { chats } = (await (await listChats()).json()) as { chats: ChatListItem[] };
+	const { chats } = (await (await listChats(new Request(new URL("/api/chats", req.url)))).json()) as { chats: ChatListItem[] };
 	return Response.json({ lessons: phoneLessonsOf(chats, course) });
 }

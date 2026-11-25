@@ -692,6 +692,28 @@ describe("actions on many cards", () => {
 		assert.equal(deps.store.readReviews().length, reviews);
 	});
 
+	it("archives the selection, says so, and Undo brings the cards back (no dialog: nothing is lost)", async () => {
+		await mount();
+		await selectRows("c1", "c2", "c5");
+		await click($("cards-bulk-status"));
+		await click($("cards-bulk-archive"));
+		await settle(80);
+		assert.deepEqual(posts.at(-1), { action: "archive", ids: ["c1", "c2", "c5"] });
+		assert.equal(dialog(), null, "no question asked");
+		assert.equal(deps.store.readCards().length, CARDS.length, "nothing deleted");
+		assert.deepEqual(rowIds().sort(), ["c3", "c4", "c6", "c7"], "gone from the table");
+		assert.match($("cards-notice")!.textContent!, /Archived 3 cards\./);
+		assert.match($("cards-bulk")!.textContent!, /No cards selected/);
+		const reviews = deps.store.readReviews().length;
+		await click($("cards-undo"));
+		await settle(80);
+		assert.deepEqual(posts.at(-1), { action: "unarchive", ids: ["c1", "c2", "c5"] });
+		assert.equal(rowIds().length, CARDS.length);
+		assert.match($("cards-notice")!.textContent!, /Brought back 3 cards from the archive\./);
+		assert.equal($("cards-undo"), null, "one Undo, once");
+		assert.equal(deps.store.readReviews().length, reviews);
+	});
+
 	it("the Delete key on the table asks too (Backspace as well)", async () => {
 		await mount();
 		await selectCard("c4");
@@ -748,6 +770,9 @@ describe("what the screen says after an action", () => {
 	it("nothing changed says so", () => {
 		assert.equal(r({ action: "importance", unchanged: 4 }), "Nothing changed — the cards were already like that.");
 		assert.equal(r({ action: "restore" }), "Nothing to bring back.");
+		assert.equal(r({ action: "unarchive" }), "Nothing to bring back.");
+		assert.equal(r({ action: "archive", unchanged: 2 }), "Nothing changed — the cards were already like that.");
+		assert.equal(r({ action: "archive", changed: 1 }), "Archived 1 card.");
 	});
 });
 

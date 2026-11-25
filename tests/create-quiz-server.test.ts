@@ -128,6 +128,15 @@ describe("the start panel", () => {
 		assert.deepEqual(quizRuns("anat", deps).map((r) => r.id), ["qz_x"], "only this course's runs");
 	});
 
+	it("leaves archived cards out of the pool (they are put away, not deleted)", () => {
+		const cards = [card("a", "Bones"), card("b", "Bones", { archivedAt: iso }), card("c", "Nerves", { archivedAt: iso })];
+		const { deps } = setup({ cards, reviews: weakReviews(["a", "b"]) });
+		const info = quizStartInfo("anat", deps);
+		assert.equal(info.total, 1, "a only");
+		assert.equal(info.weak, 1, "b's lapses do not count while it is archived");
+		assert.deepEqual(info.subdecks, [{ name: "Bones", total: 1 }]);
+	});
+
 	it("says no days left for an exam that has passed or none, and 404 for a course that does not exist", () => {
 		assert.equal(quizStartInfo("anat", setup({ course: { deadline: "2026-11-01" } }).deps).course.daysLeft, null);
 		assert.equal(quizStartInfo("anat", setup({ course: { deadline: undefined } }).deps).course.daysLeft, null);

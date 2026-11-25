@@ -15,6 +15,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 import { collectionJson, planApkg, type ApkgExportSummary, type ApkgPlan } from "../core/apkg.ts";
+import { isArchived } from "../core/card-archive.ts";
 import { localDay } from "../core/study-queue.ts";
 import { StudyInputError, defaultStudyDeps, type StudyDeps } from "./study.ts";
 
@@ -211,7 +212,8 @@ export function exportApkg(raw: unknown, now: Date = new Date(), deps: StudyDeps
 	const chosen = courses.filter((c) => request.courseIds.includes(c.id));
 	const plan = planApkg({
 		courses: chosen,
-		cards: deps.store.readCards(),
+		// a card in the archive stays out of the export
+		cards: deps.store.readCards().filter((c) => !isArchived(c)),
 		reviews: deps.store.readReviews(),
 		options: { progress: request.progress, subdecks: request.subdecks },
 		now,

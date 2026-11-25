@@ -28,6 +28,7 @@ import type {
 	StudySubdeck,
 } from "./contracts/study.ts";
 import { daysUntil, effectiveQuota, newCardsPerDay } from "./deadline.ts";
+import { isArchived } from "./card-archive.ts";
 import { effectiveReviews, previewGrades, replay, type FsrsOptions } from "./fsrs.ts";
 import { addDays, DAY_ROLLOVER_HOUR, endOfStudyDay, localDay } from "./study-day.ts";
 import { courseSubdecks, isDeactivated } from "./subdecks.ts";
@@ -134,8 +135,8 @@ export function buildQueue(
 	let introducedToday = 0;
 
 	for (const card of cards) {
-		// a switched-off subdeck is left out like a suspended card: not counted, not due, not part of the new-cards plan
-		if (card.courseId !== course.id || card.suspended || isDeactivated(course, card)) continue;
+		// a switched-off subdeck (and an archived card) is left out like a suspended card: not counted, not due, not part of the new-cards plan
+		if (card.courseId !== course.id || card.suspended || isArchived(card) || isDeactivated(course, card)) continue;
 		total++;
 		const reviews = reviewsByCard.get(card.id);
 		const state = reviews && reviews.length > 0 ? replay(card.id, reviews, fsrsOpts) : null;

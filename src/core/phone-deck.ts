@@ -4,6 +4,7 @@
  * supplies what it already holds.
  */
 
+import { isArchived } from "./card-archive.ts";
 import { PHONE_DECK_SCHEMA } from "./contracts/mobile.ts";
 import type { PhoneCatalog, PhoneCatalogEntry, PhoneCatalogTopic, PhoneDeck, PhoneMediaEntry, PhoneTopicChoice } from "./contracts/mobile.ts";
 import type { StudyCard, StudyCourse, StudyReview } from "./contracts/study.ts";
@@ -119,7 +120,8 @@ function mediaBytes(cards: readonly StudyCard[], mediaSize: (name: string) => nu
 
 /** Every course with what taking it would put on a phone. */
 export function buildPhoneCatalog(store: StudyStore, mediaSize: (name: string) => number | null): PhoneCatalogEntry[] {
-	const cards = store.readCards();
+	// a card in the archive is not on the phone
+	const cards = store.readCards().filter((c) => !isArchived(c));
 	return store.readCourses().map((c) => {
 		const own = cards.filter((card) => card.courseId === c.id);
 		const byTopic = new Map<string, StudyCard[]>();
@@ -148,7 +150,7 @@ export function buildPhoneDeck(
 	topicChoice?: Readonly<PhoneTopicChoice>,
 ): PhoneDeck {
 	const chosen = courseIds ? new Set(courseIds) : null;
-	const cards = store.readCards().filter((c) => (!chosen || chosen.has(c.courseId)) && inChoice(c, topicChoice));
+	const cards = store.readCards().filter((c) => !isArchived(c) && (!chosen || chosen.has(c.courseId)) && inChoice(c, topicChoice));
 	const ids = new Set(cards.map((c) => c.id));
 	const all = store.readReviews();
 	const from = Number.isInteger(reviewsFrom) && reviewsFrom >= 0 && reviewsFrom <= all.length ? reviewsFrom : 0;

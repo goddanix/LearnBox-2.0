@@ -283,6 +283,52 @@ describe("Space and Enter in the review", () => {
 	});
 });
 
+describe("archiving the card on screen", () => {
+	const world = (): World => ({ courses: [course("anat", "Anatomy")] });
+	/** The fake server plus the archive endpoint: archiving shows the card "next", taking it back shows the card again. */
+	async function start() {
+		fakeServer(world());
+		const base = globalThis.fetch;
+		const posts: Array<Record<string, unknown>> = [];
+		const other: string[] = [];
+		globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "/api/study/archive") {
+				const body = JSON.parse(String(init!.body)) as { courseId: string; cardId: string; archived: boolean; step: number };
+				posts.push(body);
+				const result: StudyNextResult = { courseId: body.courseId, counts: { new: 0, learning: 0, review: 2 }, step: body.step, card: cardView(body.archived ? "next" : body.cardId) };
+				return Response.json(result);
+			}
+			if (url === "/api/study/card") other.push(url);
+			return base(input as string, init);
+		}) as typeof fetch;
+		await mount(<StudyView />);
+		await click("study-course");
+		return { posts, other };
+	}
+
+	it("the archive tool puts the card away (not paused), shows the next card, and Z brings it back", async () => {
+		const { posts, other } = await start();
+		assert.match($("study-card")!.innerHTML, /Front of queued/);
+		assert.ok(!($("study-archive") as unknown as HTMLButtonElement).disabled);
+		await click("study-archive");
+		assert.deepEqual(posts, [{ courseId: "anat", cardId: "queued", archived: true, step: 0 }]);
+		assert.match($("study-card")!.innerHTML, /Front of next/, "the next card is shown");
+		assert.deepEqual(other, [], "it is not a pause or a bury");
+		await press("z");
+		await settle();
+		assert.deepEqual(posts.at(-1), { courseId: "anat", cardId: "queued", archived: false, step: 0 });
+		assert.match($("study-card")!.innerHTML, /Front of queued/, "the archived card is back on screen");
+		assert.deepEqual(other, []);
+	});
+
+	it("the tool names what it does", async () => {
+		await start();
+		assert.match($("study-archive")!.getAttribute("title")!, /^Archive card/);
+		assert.match($("study-archive")!.getAttribute("title")!, /not deleted/);
+	});
+});
+
 describe("from a lesson back to a card", () => {
 	const world = (): World => ({ courses: [course("anat", "Anatomy"), course("bio", "Biology")] });
 

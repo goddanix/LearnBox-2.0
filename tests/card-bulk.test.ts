@@ -42,7 +42,7 @@ describe("one card, one bulk change", () => {
 	const c = card("x", { tags: ["Exam", "Heart"], tier: 2, topic: "Heart" });
 
 	it("knows its actions", () => {
-		assert.equal(BULK_ACTIONS.length, 10);
+		assert.equal(BULK_ACTIONS.length, 12);
 		assert.ok(isBulkAction("tags-add") && isBulkAction("restore"));
 		assert.ok(!isBulkAction("reset") && !isBulkAction("forget") && !isBulkAction(3));
 	});

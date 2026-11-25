@@ -13,6 +13,7 @@
 
 import type { StudyCard, StudyCardView, StudyCourseSummary, StudyGrade, StudyNextResult } from "./contracts/study.ts";
 import type { StudyStore } from "./ports.ts";
+import { cardArchived, cardRestored, isArchived } from "./card-archive.ts";
 import { courseColor } from "./course-color.ts";
 import { effectiveReviews } from "./fsrs.ts";
 import {
@@ -130,7 +131,7 @@ function nextResult(
 	if (showCardId === undefined) {
 		item = pickNext(queue, step);
 	} else {
-		const card = cards.find((c) => c.id === showCardId && c.courseId === courseId && !c.suspended);
+		const card = cards.find((c) => c.id === showCardId && c.courseId === courseId && !c.suspended && !isArchived(c));
 		item = card ? itemForCard(card, reviews, queue.fsrs) : null;
 	}
 	return {
@@ -157,7 +158,7 @@ export function studyNext(
 	openCardId?: string,
 ): StudyNextResult {
 	if (openCardId) {
-		const open = deps.store.readCards().some((c) => c.id === openCardId && c.courseId === courseId && !c.suspended);
+		const open = deps.store.readCards().some((c) => c.id === openCardId && c.courseId === courseId && !c.suspended && !isArchived(c));
 		if (open) return nextResult(courseId, cleanStep(step), now, deps, openCardId);
 	}
 	return nextResult(courseId, cleanStep(step), now, deps);
@@ -313,4 +314,23 @@ export function studyCardAction(
 	applyStudyCardChange({ cardId, courseId, action, fields: input.fields }, now, deps);
 	// a suspended or buried card is gone from the queue; a takeback or an edit keeps the card on screen
 	return action === "suspend" || action === "bury" ? nextResult(courseId, step, now, deps) : nextResult(courseId, step, now, deps, cardId);
+}
+
+/**
+ * Put a card in the archive from the review screen, or bring it back (the Undo of it). An archived card leaves the queue like a suspended
+ * one and, unlike that, the Cards list, the counts and the phone too (core/card-archive.ts). The Mac only: the phone has no archive, so
+ * this is not one of the `StudyCardAction`s a phone can queue.
+ */
+export function studyCardArchive(
+	input: { courseId: string; cardId: string; archived: boolean; step?: number },
+	now: Date,
+	deps: StudyEngineDeps,
+): StudyNextResult {
+	const { courseId, cardId, archived } = input;
+	const step = cleanStep(input.step);
+	const card = deps.store.readCards().find((c) => c.id === cardId && c.courseId === courseId);
+	if (!card) throw new StudyInputError("Unknown card", 404);
+	deps.store.upsertCard(archived ? cardArchived(card, now) : cardRestored(card, now));
+	// an archived card is gone from the queue; a takeback shows the card again
+	return archived ? nextResult(courseId, step, now, deps) : nextResult(courseId, step, now, deps, cardId);
 }

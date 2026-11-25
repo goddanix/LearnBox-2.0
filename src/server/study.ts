@@ -15,6 +15,7 @@ import {
 	StudyInputError,
 	studyAnswer as engineAnswer,
 	studyCardAction as engineCardAction,
+	studyCardArchive as engineCardArchive,
 	studyCourses as engineCourses,
 	studyNext as engineNext,
 	studyUndo as engineUndo,
@@ -330,4 +331,13 @@ export function studyCardAction(
 	deps: StudyDeps = defaultDeps(),
 ): StudyNextResult {
 	return engineCardAction(input, now, engine(deps));
+}
+
+/** Put a card in the archive from the review screen, or bring it back (see core/study-engine.ts). */
+export function studyCardArchive(
+	input: { courseId: string; cardId: string; archived: boolean; step?: number },
+	now: Date = new Date(),
+	deps: StudyDeps = defaultDeps(),
+): StudyNextResult {
+	return engineCardArchive(input, now, engine(deps));
 }

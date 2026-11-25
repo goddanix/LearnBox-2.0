@@ -47,7 +47,7 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const [bulkBusy, setBulkBusy] = useState(false);
 	/** The line under the count: what the last bulk action did, with an Undo after a delete. */
-	const [notice, setNotice] = useState<{ text: string; undo: string[] | null; error?: boolean } | null>(null);
+	const [notice, setNotice] = useState<{ text: string; undo: { action: "restore" | "unarchive"; ids: string[] } | null; error?: boolean } | null>(null);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [showDuplicates, setShowDuplicates] = useState(false);
 	const [showNew, setShowNew] = useState(false);
@@ -164,13 +164,21 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 		}
 	};
 
+	/** What takes a bulk action back: a delete is restored, an archive is brought back; anything else has no Undo here. */
+	const undoOf = (result: CardBulkResult, ids: string[]) => {
+		if (result.changed === 0) return null;
+		if (result.action === "delete") return { action: "restore" as const, ids };
+		if (result.action === "archive") return { action: "unarchive" as const, ids };
+		return null;
+	};
+
 	/** One action on the selected cards. The answer says what changed; the event makes this screen (and any other that shows cards) read again. */
 	const runBulk = async (body: Record<string, unknown>, ids: string[] = [...selection.ids]) => {
 		if (ids.length === 0 || bulkBusy) return;
 		setBulkBusy(true);
 		try {
 			const result = await api<CardBulkResult>("/api/cards/bulk", postJson({ ...body, ids }));
-			setNotice({ text: bulkNotice(result), undo: result.action === "delete" && result.changed > 0 ? ids : null });
+			setNotice({ text: bulkNotice(result), undo: undoOf(result, ids) });
 			window.dispatchEvent(new Event(STUDY_CHANGED));
 		} catch (e) {
 			setNotice({ text: e instanceof Error ? e.message : String(e), undo: null, error: true });
@@ -322,7 +330,7 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 						<p role="status" data-testid="cards-notice" className={cn("flex items-center gap-2 border-b px-3 py-1 text-xs", notice.error ? "text-red-400" : "text-muted-foreground")}>
 							<span className="flex-1">{notice.text}</span>
 							{notice.undo && (
-								<Button variant="outline" size="sm" disabled={bulkBusy} data-testid="cards-undo" onClick={() => void runBulk({ action: "restore" }, notice.undo!)}>
+								<Button variant="outline" size="sm" disabled={bulkBusy} data-testid="cards-undo" onClick={() => void runBulk({ action: notice.undo!.action }, notice.undo!.ids)}>
 									Undo
 								</Button>
 							)}

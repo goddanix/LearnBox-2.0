@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeftIcon, BookOpenIcon, CalendarClockIcon, ChevronRightIcon, GraduationCapIcon, HouseIcon, LayersIcon, PauseIcon, PencilIcon, PlusIcon, Undo2Icon } from "lucide-react";
+import { ArchiveIcon, ArrowLeftIcon, BookOpenIcon, CalendarClockIcon, ChevronRightIcon, GraduationCapIcon, HouseIcon, LayersIcon, PauseIcon, PencilIcon, PlusIcon, Undo2Icon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
 import { SidebarToggle, timeAgo } from "@/components/sidebar";
@@ -335,9 +335,9 @@ function CoursePicker({
 
 // ─── one course's session ───────────────────────────────────────────────────
 
-/** What Z takes back: the latest review, suspension or burying of this session. */
+/** What Z takes back: the latest review, suspension, burying or archiving of this session. */
 interface UndoEntry {
-	kind: "review" | "suspend" | "bury";
+	kind: "review" | "suspend" | "bury" | "archive";
 	cardId: string;
 	/** The step the card was shown at (undo shows it again at that step). */
 	step: number;
@@ -458,15 +458,17 @@ function Session({
 	);
 
 	const cardAction = useCallback(
-		(kind: "suspend" | "bury") => {
+		(kind: "suspend" | "bury" | "archive") => {
 			if (!state?.card || busy) return;
 			const entry: UndoEntry = { kind, cardId: state.card.id, step: state.step };
 			void act(
 				() =>
-					api<StudyNextResult>(
-						"/api/study/card",
-						postJson({ courseId: course.id, cardId: entry.cardId, action: kind, step: entry.step }),
-					),
+					kind === "archive"
+						? api<StudyNextResult>("/api/study/archive", postJson({ courseId: course.id, cardId: entry.cardId, archived: true, step: entry.step }))
+						: api<StudyNextResult>(
+								"/api/study/card",
+								postJson({ courseId: course.id, cardId: entry.cardId, action: kind, step: entry.step }),
+							),
 				(next) => {
 					setUndoStack((s) => [...s, entry]);
 					show(next);
@@ -486,16 +488,22 @@ function Session({
 							"/api/study/undo",
 							postJson({ courseId: course.id, cardId: entry.cardId, step: entry.step }),
 						)
-				: () =>
-						api<StudyNextResult>(
-							"/api/study/card",
-							postJson({
-								courseId: course.id,
-								cardId: entry.cardId,
-								action: entry.kind === "suspend" ? "unsuspend" : "unbury",
-								step: entry.step,
-							}),
-						);
+				: entry.kind === "archive"
+					? () =>
+							api<StudyNextResult>(
+								"/api/study/archive",
+								postJson({ courseId: course.id, cardId: entry.cardId, archived: false, step: entry.step }),
+							)
+					: () =>
+							api<StudyNextResult>(
+								"/api/study/card",
+								postJson({
+									courseId: course.id,
+									cardId: entry.cardId,
+									action: entry.kind === "suspend" ? "unsuspend" : "unbury",
+									step: entry.step,
+								}),
+							);
 		setUndoStack((s) => s.slice(0, -1));
 		void act(call, (next) => {
 			if (entry.kind === "review") {
@@ -574,6 +582,7 @@ function Session({
 		{ id: "edit", label: "Edit card (E)", icon: PencilIcon, run: () => setEditing(true), off: !card },
 		{ id: "bury", label: "Bury until tomorrow (B)", icon: CalendarClockIcon, run: () => cardAction("bury"), off: !card },
 		{ id: "suspend", label: "Suspend card (S)", icon: PauseIcon, run: () => cardAction("suspend"), off: !card },
+		{ id: "archive", label: "Archive card — out of studying and the lists, not deleted", icon: ArchiveIcon, run: () => cardAction("archive"), off: !card },
 	];
 
 	return (

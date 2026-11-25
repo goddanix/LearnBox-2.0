@@ -37,7 +37,7 @@ function MenuItem({ testid, onClick, children }: { testid: string; onClick: () =
 }
 
 /**
- * What can be done to the selected cards at once: move them, add or remove tags, pause / resume / bury, set the importance, delete.
+ * What can be done to the selected cards at once: move them, add or remove tags, pause / resume / bury / archive (the Status menu), set the importance, delete.
  * It only collects the choice; the parent sends it (with the selected ids) and says what happened. Delete asks first (the parent's dialog).
  * It is always there — with nothing selected its buttons are off — so the table does not jump down by a row the moment a card is clicked.
  */
@@ -70,11 +70,16 @@ export function CardsBulkBar({
 			</Pop>
 			<Pop label="Status" testid="cards-bulk-status" disabled={off}>
 				{(close) => (
-					<div role="menu" aria-label="Status" className={`${panelClass} w-48 p-1`}>
+					<div role="menu" aria-label="Status" className={`${panelClass} w-52 p-1`}>
 						<MenuItem testid="cards-bulk-suspend" onClick={() => { close(); onRun({ action: "suspend" }); }}>Pause</MenuItem>
 						<MenuItem testid="cards-bulk-unsuspend" onClick={() => { close(); onRun({ action: "unsuspend" }); }}>Resume</MenuItem>
 						<MenuItem testid="cards-bulk-bury" onClick={() => { close(); onRun({ action: "bury" }); }}>Bury until tomorrow</MenuItem>
 						<MenuItem testid="cards-bulk-unbury" onClick={() => { close(); onRun({ action: "unbury" }); }}>Unbury</MenuItem>
+						<div className="my-1 border-t border-border/60" aria-hidden="true" />
+						<MenuItem testid="cards-bulk-archive" onClick={() => { close(); onRun({ action: "archive" }); }}>
+							<span className="flex-1">Archive</span>
+							<span className="text-xs text-muted-foreground">not deleted</span>
+						</MenuItem>
 					</div>
 				)}
 			</Pop>

@@ -24,6 +24,7 @@ import type { StudyCard, StudyCourse, StudyReview } from "../core/contracts/stud
 import type { StudyLinkCard } from "../core/contracts/study-link.ts";
 import type { CreateStore, StudyStore } from "../core/ports.ts";
 import { daysUntil } from "../core/deadline.ts";
+import { isArchived } from "../core/card-archive.ts";
 import {
 	adoptableQuestions,
 	cleanQuizLength,
@@ -137,7 +138,7 @@ function poolOf(
 ): Array<QuizPoolCard & { card: StudyCard }> {
 	const out: Array<QuizPoolCard & { card: StudyCard }> = [];
 	for (const card of cards) {
-		if (card.courseId !== course.id || card.suspended || card.kind === "occlusion") continue;
+		if (card.courseId !== course.id || card.suspended || isArchived(card) || card.kind === "occlusion") continue;
 		// a subdeck the learner switched off stays out — unless the quiz is about exactly that subdeck
 		if (scope?.kind !== "subdeck" && isDeactivated(course, card)) continue;
 		if (scope?.kind === "subdeck" && card.topic !== scope.subdeck) continue;

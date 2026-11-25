@@ -7,7 +7,7 @@ export function bulkNotice(result: CardBulkResult): string {
 	const { action, changed, unchanged, missing } = result;
 	let text: string;
 	if (changed === 0) {
-		text = action === "restore" ? "Nothing to bring back." : "Nothing changed — the cards were already like that.";
+		text = action === "restore" || action === "unarchive" ? "Nothing to bring back." : "Nothing changed — the cards were already like that.";
 	} else {
 		const done: Record<CardBulkResult["action"], string> = {
 			move: `Moved ${cards(changed)}.`,
@@ -18,6 +18,8 @@ export function bulkNotice(result: CardBulkResult): string {
 			bury: `Buried ${cards(changed)} until tomorrow.`,
 			unbury: `Unburied ${cards(changed)}.`,
 			importance: `Changed the importance of ${cards(changed)}.`,
+			archive: `Archived ${cards(changed)}.`,
+			unarchive: `Brought back ${cards(changed)} from the archive.`,
 			delete: `Deleted ${cards(changed)}.`,
 			restore: `Brought back ${cards(changed)}.`,
 		};

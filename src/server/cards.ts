@@ -8,6 +8,7 @@
 import * as crypto from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { buildFacts, cardDetail, cardFacets, cardRow, listCards } from "../core/card-browse.ts";
+import { isArchived } from "../core/card-archive.ts";
 import { parseCardQuery } from "../core/card-query.ts";
 import type { CardBulkResult, CardCreated, CardDetail, CardDuplicates, CardFacets, CardList, CardSortDir, CardSortKey } from "../core/contracts/cards.ts";
 import { CARD_SORT_KEYS } from "../core/contracts/cards.ts";
@@ -34,7 +35,8 @@ export const defaultBrowseDeps = (): BrowseDeps => ({
 function facts(now: Date, deps: BrowseDeps) {
 	return buildFacts({
 		courses: deps.store.readCourses(),
-		cards: deps.store.readCards(),
+		// archived cards are not in the Cards list (they have their own screen)
+		cards: deps.store.readCards().filter((c) => !isArchived(c)),
 		reviews: deps.store.readReviews(),
 		jobNames: deps.jobNames(),
 		now,
@@ -202,7 +204,8 @@ function bulkEditOf(input: Record<string, unknown>, action: BulkEdit["action"], 
 
 /**
  * Do one thing to many cards from the Cards screen: `{ action, ids, ... }` — move (`course`, `subdeck`), tags-add / tags-remove (`tags`),
- * suspend / unsuspend / bury / unbury, importance (`importance`), delete, and restore (the Undo of delete). Everything is checked first,
+ * suspend / unsuspend / bury / unbury, importance (`importance`), archive / unarchive (the Undo of archive: out of studying, the lists and the
+ * phone, but kept), delete, and restore (the Undo of delete). Everything is checked first,
  * the changed cards are written in ONE write, and a card that is already as asked is left alone. An id no card has is counted as
  * missing, not an error (the screen may be a little behind). Deleting tombstones the cards: their reviews stay, and `restore` brings
  * them back as they were. The phone drops deleted cards at its next update; what it answered for them in the meantime is skipped and

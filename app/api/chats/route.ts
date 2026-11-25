@@ -10,8 +10,10 @@ import type { ChatListItem, StudyContextData } from "@/src/core";
  *  count — the sidebar's Background agents section is their channel now
  *  (a running spinner per row would double-signal them), so busy means
  *  exactly "a teach turn is in flight". */
-export async function GET() {
-	const chats: ChatListItem[] = listChats().map((c) => ({
+export async function GET(req: Request) {
+	// Lessons in the archive (2026-11) are left out — the list every screen reads — unless `?archived=only` asks for exactly those (the Archive screen).
+	const onlyArchived = new URL(req.url).searchParams.get("archived") === "only";
+	const chats: ChatListItem[] = listChats().filter((c) => Boolean(c.archivedAt) === onlyArchived).map((c) => ({
 		...c,
 		busy: isTurnRunning(c.id),
 		compacting: compactionInFlight(c.id),

@@ -227,6 +227,100 @@ describe("routes", () => {
 	});
 });
 
+describe("POST /api/study/archive (the review screen's archive tool)", () => {
+	const post = async (body: unknown) => {
+		const route = await import("../app/api/study/archive/route.ts");
+		return route.POST(new Request("http://localhost/api/study/archive", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) }));
+	};
+	const stored = (id: string) => stores.stores.studyStore.readCards().find((c) => c.id === id)!;
+
+	it("archives a card and shows the next one, takes it back and shows the card again", async () => {
+		let res = await post({ courseId: "anat", cardId: "b1", archived: true });
+		assert.equal(res.status, 200);
+		const next = (await res.json()) as { counts: { new: number }; card: { id: string } | null };
+		assert.ok(stored("b1").archivedAt);
+		assert.notEqual(next.card?.id, "b1");
+		assert.equal(next.counts.new, 2, "b2 and u1 are left of the three cards of the course");
+		res = await post({ courseId: "anat", cardId: "b1", archived: false });
+		assert.equal(((await res.json()) as { card: { id: string } }).card.id, "b1");
+		assert.equal(stored("b1").archivedAt, undefined);
+	});
+
+	it("wants a course, a card and true or false; an unknown card is a 404", async () => {
+		assert.equal((await post({ courseId: "anat", cardId: "b1", archived: "yes" })).status, 400);
+		assert.equal((await post({ cardId: "b1", archived: true })).status, 400);
+		assert.equal((await post("not json")).status, 400);
+		assert.equal((await post({ courseId: "anat", cardId: "nope", archived: true })).status, 404);
+		assert.equal((await post({ courseId: "bio", cardId: "b1", archived: true })).status, 404, "a card of another course");
+		assert.equal(stored("b1").archivedAt, undefined);
+	});
+});
+
+describe("the archive for lessons", () => {
+	const archive = async (id: string, body: unknown) => {
+		const route = await import("../app/api/chats/[id]/archive/route.ts");
+		return route.PUT(new Request("http://localhost/x", { method: "PUT", body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+	};
+	const listed = async (query = "") => {
+		const route = await import("../app/api/chats/route.ts");
+		const res = await route.GET(new Request(`http://localhost/api/chats${query}`));
+		return ((await res.json()) as { chats: Array<{ id: string; archivedAt?: string }> }).chats.map((c) => c.id);
+	};
+
+	it("PUT /api/chats/[id]/archive puts a lesson away and takes it back, without touching updatedAt", async () => {
+		const id = lesson("Bones", "anat");
+		const updatedAt = stores.stores.chatStore.getChat(id)!.updatedAt;
+		let res = await archive(id, { archived: true });
+		assert.deepEqual(await res.json(), { archived: true });
+		const stamp = stores.stores.chatStore.getChat(id)!.archivedAt;
+		assert.ok(stamp);
+		assert.equal(stores.stores.chatStore.getChat(id)!.updatedAt, updatedAt);
+		await archive(id, { archived: true });
+		assert.equal(stores.stores.chatStore.getChat(id)!.archivedAt, stamp, "archiving twice keeps the first stamp");
+		res = await archive(id, { archived: false });
+		assert.deepEqual(await res.json(), { archived: false });
+		assert.equal(stores.stores.chatStore.getChat(id)!.archivedAt, undefined);
+		assert.equal((await archive(id, { archived: "yes" })).status, 400);
+		assert.equal((await archive("unknown-id", { archived: true })).status, 404);
+	});
+
+	it("the session list leaves archived lessons out; ?archived=only lists just those", async () => {
+		const kept = lesson("Bones", "anat");
+		const away = lesson("Genes", "bio");
+		const free = stores.stores.chatStore.createChat("Free chat").id;
+		await archive(away, { archived: true });
+		assert.deepEqual((await listed()).sort(), [kept, free].sort());
+		assert.deepEqual(await listed("?archived=only"), [away]);
+		await archive(away, { archived: false });
+		assert.deepEqual((await listed()).sort(), [kept, away, free].sort());
+		assert.deepEqual(await listed("?archived=only"), []);
+	});
+
+	it("an archived lesson is out of the Today plan and the course page, and comes back with its place", () => {
+		const id = lesson("Bones", "anat", ["a"]);
+		const open = () => planOf().courses.find((c) => c.id === "anat")!.tasks.filter((t) => t.kind === "lesson").length;
+		assert.equal(open(), 1);
+		assert.equal(today.coursePage("anat", NOW).lessons.length, 1);
+		stores.stores.chatStore.setChatArchived(id, true);
+		assert.equal(open(), 0);
+		assert.deepEqual(today.coursePage("anat", NOW).lessons, []);
+		stores.stores.chatStore.setChatArchived(id, false);
+		assert.equal(open(), 1);
+		assert.equal(today.coursePage("anat", NOW).lessons.length, 1);
+	});
+
+	it("the lesson itself is kept whole: its record, plan and messages stay while it is archived", () => {
+		const id = lesson("Bones", "anat", ["a"]);
+		stores.stores.chatStore.setChatArchived(id, true);
+		const record = stores.stores.chatStore.getChat(id)!;
+		assert.equal(record.title, "Bones");
+		assert.equal(record.courseId, "anat");
+		assert.ok(record.archivedAt);
+		assert.equal(stores.stores.chatStore.getChat(id)!.messages.length, 1);
+		assert.throws(() => stores.stores.chatStore.setChatArchived("unknown-id", true), /not found/i);
+	});
+});
+
 describe("session list", () => {
 	it("carries the plan progress of a lesson that has a plan, and none for one that has not", () => {
 		const withPlan = lesson("Bones", "anat", ["a"]);

@@ -144,7 +144,7 @@ export interface CardDetail {
 
 /** POST /api/cards/bulk — what happened to the cards of a request. */
 export interface CardBulkResult {
-	action: "move" | "tags-add" | "tags-remove" | "suspend" | "unsuspend" | "bury" | "unbury" | "importance" | "delete" | "restore";
+	action: "move" | "tags-add" | "tags-remove" | "suspend" | "unsuspend" | "bury" | "unbury" | "importance" | "archive" | "unarchive" | "delete" | "restore";
 	/** Cards that were changed (deleted, brought back). */
 	changed: number;
 	/** Cards that were already as asked (already paused, already in that subdeck, still live for a restore). */
@@ -281,3 +281,21 @@ export interface CardRedrawUndone {
 	missing: number;
 }
 
+/** One card in the archive, as the Archive screen lists it (newest archived first). */
+export interface ArchivedCardRow {
+	id: string;
+	courseId: string;
+	/** The course's name (the id when the course is gone). */
+	course: string;
+	/** The subdeck; the empty string for a card that has none. */
+	subdeck: string;
+	/** The question side as one line of text, capped. */
+	question: string;
+	/** When it was put in the archive (ISO). */
+	archivedAt: string;
+}
+
+/** GET /api/archive/cards — the cards in the archive. */
+export interface ArchivedCards {
+	cards: ArchivedCardRow[];
+}

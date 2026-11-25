@@ -12,6 +12,7 @@
  * "mixed"): the screen says so and any choice rewrites both.
  */
 
+import { cardArchived, cardRestored, isArchived } from "./card-archive.ts";
 import type { StudyCard } from "./contracts/study.ts";
 import { cardAfterAction, StudyInputError } from "./study-engine.ts";
 import { addDays, clockAt } from "./study-queue.ts";
@@ -107,8 +108,8 @@ export function withPlace(card: StudyCard, courseId: string, subdeck: string | u
 
 // ─── bulk ────────────────────────────────────────────────────────────────────
 
-/** What the Cards screen can do to many cards at once (`restore` is the Undo of `delete`). */
-export const BULK_ACTIONS = ["move", "tags-add", "tags-remove", "suspend", "unsuspend", "bury", "unbury", "importance", "delete", "restore"] as const;
+/** What the Cards screen can do to many cards at once (`restore` is the Undo of `delete`, `unarchive` the Undo of `archive`). */
+export const BULK_ACTIONS = ["move", "tags-add", "tags-remove", "suspend", "unsuspend", "bury", "unbury", "importance", "archive", "unarchive", "delete", "restore"] as const;
 export type BulkAction = (typeof BULK_ACTIONS)[number];
 
 export const isBulkAction = (value: unknown): value is BulkAction => typeof value === "string" && (BULK_ACTIONS as readonly string[]).includes(value);
@@ -120,7 +121,7 @@ export const BULK_MAX = 20_000;
 export type BulkEdit =
 	| { action: "move"; courseId: string; subdeck: string | undefined }
 	| { action: "tags-add" | "tags-remove"; tags: string[] }
-	| { action: "suspend" | "unsuspend" | "bury" | "unbury" }
+	| { action: "suspend" | "unsuspend" | "bury" | "unbury" | "archive" | "unarchive" }
 	| { action: "importance"; importance: Importance };
 
 /**
@@ -147,5 +148,9 @@ export function bulkEdit(card: StudyCard, edit: BulkEdit, now: Date): StudyCard 
 			return card.buriedUntil === addDays(clockAt(now).today, 1) ? null : cardAfterAction(card, "bury", now);
 		case "unbury":
 			return card.buriedUntil === undefined ? null : cardAfterAction(card, "unbury", now);
+		case "archive":
+			return isArchived(card) ? null : cardArchived(card, now);
+		case "unarchive":
+			return isArchived(card) ? cardRestored(card, now) : null;
 	}
 }
