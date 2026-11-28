@@ -191,6 +191,18 @@ describe("counters of the left pane", () => {
 		);
 	});
 
+	it("a subdeck made ahead of its first card is listed with 0, once, also from the old topic list", () => {
+		const made = [{ ...COURSES[0]!, subdecks: ["Muscles and Joints", "Heart"], topics: ["Valves"] }, COURSES[1]!];
+		const anatomy = cardFacets(facts, made).courses.find((c) => c.id === "anatomy")!;
+		assert.deepEqual(anatomy.subdecks, [
+			{ name: "Heart", count: 4 },
+			{ name: "Lungs", count: 1 },
+			{ name: "Muscles and Joints", count: 0 },
+			{ name: "Valves", count: 0 },
+		]);
+		assert.equal(anatomy.total, 5, "an empty subdeck adds no card");
+	});
+
 	it("status counters use the search's own meaning", () => {
 		assert.deepEqual(facets.status, { new: 5, learn: 1, review: 1, due: 2, suspended: 1, buried: 1 });
 	});

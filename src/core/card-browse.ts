@@ -20,6 +20,7 @@ import { matchesQuery, pathPrefixes, type CardFacts, type ParsedQuery, type Quer
 import { courseColor } from "./course-color.ts";
 import { replay, type FsrsOptions } from "./fsrs.ts";
 import { siblingsOf } from "./study-engine.ts";
+import { declaredSubdecks } from "./subdecks.ts";
 import { cardFaces, plainText } from "./study-link.ts";
 import { renderFace, type MediaResolver } from "./study-render.ts";
 import { clockAt, courseFsrsOptions, endOfStudyDay, groupReviews } from "./study-queue.ts";
@@ -192,7 +193,10 @@ export function listCards(facts: readonly CardFacts[], query: Extract<ParsedQuer
 const counts = (m: ReadonlyMap<string, number>): CardFacetCount[] => [...m].map(([name, count]) => ({ name, count }));
 const bump = (m: Map<string, number>, k: string): void => void m.set(k, (m.get(k) ?? 0) + 1);
 
-/** The counters over every card (not the current search): courses with their subdecks, status, tags, origin, importance, kind. */
+/**
+ * The counters over every card (not the current search): courses with their subdecks, status, tags, origin, importance, kind. A subdeck
+ * made ahead of its first card is listed with 0, as on the course page — so the left pane and every Subdeck field know it.
+ */
 export function cardFacets(facts: readonly CardFacts[], courses: readonly StudyCourse[]): CardFacets {
 	const status = { new: 0, learn: 0, review: 0, due: 0, suspended: 0, buried: 0 };
 	const origin = { pdf: 0, anki: 0, graph: 0, manual: 0 };
@@ -201,7 +205,7 @@ export function cardFacets(facts: readonly CardFacts[], courses: readonly StudyC
 	const tags = new Map<string, number>();
 	const pdfs = new Map<string, number>();
 	const perCourse = new Map<string, { total: number; unfiled: number; subdecks: Map<string, number> }>();
-	for (const c of courses) perCourse.set(c.id, { total: 0, unfiled: 0, subdecks: new Map() });
+	for (const c of courses) perCourse.set(c.id, { total: 0, unfiled: 0, subdecks: new Map(declaredSubdecks(c).map((name) => [name, 0])) });
 
 	for (const f of facts) {
 		const { card, state } = f;
