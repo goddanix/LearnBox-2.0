@@ -479,6 +479,44 @@ describe("running a page again", () => {
 	});
 });
 
+describe("a page whose text recognition failed", () => {
+	const failing = () => {
+		const state = { broken: true };
+		const { deps, create, asked } = setup({ layouts: async (_file, pageList) => new Map(pageList.map((n) => [n, { ...layoutFor(n), ...(state.broken ? { ocrError: "no vision today" } : {}) }])) }, 1);
+		return { deps, create, asked, state };
+	};
+
+	it("makes no cards and keeps nothing of the reading; trying again reads the page anew", async () => {
+		const { deps, create, asked, state } = failing();
+		const id = await runJob(deps);
+		const [page] = getCardsJob(id, deps).pages;
+		assert.equal(page!.status, "error");
+		assert.match(page!.error ?? "", /Reading the text in this page's pictures failed, so no cards were made\. \(no vision today\)/);
+		assert.deepEqual(page!.cards, []);
+		assert.equal(asked.length, 0, "Claude was not asked");
+		assert.equal(create.readLayout(id, 1), null, "the reading is not kept");
+
+		state.broken = false;
+		await startCardsJob(id, { pages: [1] }, deps).settled;
+		assert.equal(getCardsJob(id, deps).pages[0]!.status, "done");
+		assert.ok(getCardsJob(id, deps).pages[0]!.cards.length > 0);
+		assert.ok(create.readLayout(id, 1), "and now it is kept");
+	});
+
+	it("still lets a card be made by hand, without keeping the reading", async () => {
+		const { deps, create, state } = failing();
+		state.broken = false;
+		const id = await runJob(deps);
+		fs.rmSync(path.join(path.dirname(create.workDir(id)), "layouts"), { recursive: true }); // as for a page whose layout is not at hand
+		assert.equal(create.readLayout(id, 1), null);
+		state.broken = true;
+		const before = getCardsJob(id, deps).pages[0]!.cards.length;
+		const cards = await addManualCard(id, 1, { type: "basic", front: "What is preload?", back: "The stretch of the ventricle before it contracts.", tier: 1 }, deps);
+		assert.equal(cards.length, before + 1);
+		assert.equal(create.readLayout(id, 1), null);
+	});
+});
+
 describe("adopting cards", () => {
 	it("makes study cards of the course, once, with the pictures copied", async () => {
 		const withImage = JSON.stringify({

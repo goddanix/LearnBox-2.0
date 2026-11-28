@@ -166,7 +166,8 @@ async function layoutFor(job: CardsJob, page: number, deps: CardsDeps): Promise<
 	if (!pdf) throw new CreateInputError("The PDF is no longer in the library.", 409);
 	const layout = (await deps.layouts(pdf, [page])).get(page);
 	if (!layout) throw new Error(`page ${page} could not be read`);
-	deps.create.writeLayout(job.id, page, layout);
+	// a reading whose text recognition failed serves this once and is not kept: the next one tries again
+	if (!layout.ocrError) deps.create.writeLayout(job.id, page, layout);
 	return layout;
 }
 

@@ -9,6 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { pdfLayouts } from "../src/agent/layout/pdf-raw.ts";
+import { resetVisionBinary } from "../src/agent/layout/vision.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-layout-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -87,3 +88,50 @@ describe("layouts read at the same time", () => {
 		for (const layouts of together) assert.deepEqual(layouts.get(1), alone);
 	});
 });
+
+describe("text recognition that fails", () => {
+	/** A stand-in for the helper: it fails its first `failures` calls, then finds one word. `calls()` counts them. */
+	async function withHelper<T>(failures: number, run: (calls: () => number) => Promise<T>): Promise<T> {
+		const dir = fs.mkdtempSync(path.join(root, "helper-"));
+		const log = path.join(dir, "calls");
+		const script = path.join(dir, "vision-ocr");
+		fs.writeFileSync(log, "");
+		fs.writeFileSync(
+			script,
+			`#!/bin/sh\necho x >> '${log}'\nif [ $(wc -l < '${log}') -le ${failures} ]; then echo 'no vision today' >&2; exit 1; fi\necho '[{"text":"Aorta","conf":0.9,"bbox":[0.1,0.1,0.5,0.2],"words":[]}]'\n`,
+			{ mode: 0o755 },
+		);
+		const before = process.env.LH_VISION_OCR;
+		process.env.LH_VISION_OCR = script;
+		resetVisionBinary();
+		try {
+			return await run(() => fs.readFileSync(log, "utf8").split("\n").filter(Boolean).length);
+		} finally {
+			if (before === undefined) delete process.env.LH_VISION_OCR;
+			else process.env.LH_VISION_OCR = before;
+			resetVisionBinary();
+		}
+	}
+	const read = async () => (await pdfLayouts(file, [1], { ocr: true, legends: false })).get(1)!;
+	const words = (layout: Awaited<ReturnType<typeof read>>) => layout.lines.filter((l) => l.src === "ocr").map((l) => l.text);
+
+	it("is tried a second time, and a second try that works leaves no mark", { skip: process.platform === "win32" }, async () => {
+		await withHelper(1, async (calls) => {
+			const layout = await read();
+			assert.deepEqual(words(layout), ["Aorta"]);
+			assert.equal(layout.ocrError, undefined);
+			assert.equal(calls(), 2);
+		});
+	});
+
+	it("marks the layout when both tries fail, also through the legend step", { skip: process.platform === "win32" }, async () => {
+		await withHelper(99, async (calls) => {
+			const layout = (await pdfLayouts(file, [1], { ocr: true })).get(1)!;
+			assert.match(layout.ocrError ?? "", /no vision today/);
+			assert.deepEqual(words(layout), []);
+			assert.equal(calls(), 2, "no third try");
+			assert.ok(layout.lines.length > 0, "the text layer is still there");
+		});
+	});
+});
+

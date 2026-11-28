@@ -11,7 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { annotateLegends } from "../../core/legend.ts";
 import { extractLayout, ocrRegions, withOcrLines } from "../../core/page-layout.ts";
-import type { PageLayout, RawPage, RawTextItem, Rect } from "../../core/contracts/page-layout.ts";
+import type { Box, PageLayout, PageLine, RawPage, RawTextItem, Rect } from "../../core/contracts/page-layout.ts";
 import { openPdf } from "../subagents/pdf-docs.ts";
 import { renderPageRaster, renderPageRegion, rasterToPng, type PaintablePage } from "./render.ts";
 import { ocrLinesOnPage, recognizeImage, visionAvailable } from "./vision.ts";
@@ -248,10 +248,11 @@ export async function readRawPage(page: PdfjsPage, OPS: Record<string, number>):
 	};
 }
 
-/** OCR lines for the regions that need them, added to the layout; a failing helper leaves the layout as it was. */
-async function withOcr(page: PaintablePage, layout: PageLayout): Promise<PageLayout> {
-	const regions = ocrRegions(layout);
-	if (regions.length === 0) return layout;
+/** Text recognition has failed once for no visible reason (2026-11-28), so it gets a second try. */
+const OCR_ATTEMPTS = 2;
+
+/** The recognised lines of the regions (one try over all of them). */
+async function readRegions(page: PaintablePage, regions: readonly Box[]): Promise<PageLine[]> {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lh-ocr-"));
 	try {
 		const found = [];
@@ -260,12 +261,28 @@ async function withOcr(page: PaintablePage, layout: PageLayout): Promise<PageLay
 			await fs.writeFile(file, await rasterToPng(await renderPageRegion(page, region)));
 			found.push(...ocrLinesOnPage(await recognizeImage(file), region));
 		}
-		return withOcrLines(layout, found);
-	} catch {
-		return layout;
+		return found;
 	} finally {
 		await fs.rm(dir, { recursive: true, force: true });
 	}
+}
+
+/**
+ * OCR lines for the regions that need them, added to the layout. When every try fails the layout comes back without them,
+ * marked with `ocrError`: it must not pass for a page whose pictures hold no words.
+ */
+async function withOcr(page: PaintablePage, layout: PageLayout): Promise<PageLayout> {
+	const regions = ocrRegions(layout);
+	if (regions.length === 0) return layout;
+	let failure = "";
+	for (let attempt = 1; attempt <= OCR_ATTEMPTS; attempt++) {
+		try {
+			return withOcrLines(layout, await readRegions(page, regions));
+		} catch (err) {
+			failure = err instanceof Error ? err.message : String(err);
+		}
+	}
+	return { ...layout, ocrError: failure };
 }
 
 export interface LayoutOptions {

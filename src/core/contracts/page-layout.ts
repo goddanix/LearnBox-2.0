@@ -79,6 +79,11 @@ export interface PageLayout {
 	 * before 2026-11-28: such a page is read again when it is run again.
 	 */
 	pictures?: Box[];
+	/**
+	 * Set when text recognition was needed and failed: the words printed in the pictures are missing. Such a reading is
+	 * never stored, and no cards are made from it.
+	 */
+	ocrError?: string;
 	legends: PageLegend[];
 	/** Characters of line text on the page. */
 	chars: number;

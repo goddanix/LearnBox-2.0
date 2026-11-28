@@ -229,6 +229,8 @@ async function layoutOf(jobId: string, n: number, ctx: RunContext): Promise<Page
 	if (cached?.pictures) return cached;
 	const layout = (await ctx.deps.layouts(ctx.pdf, [n])).get(n);
 	if (!layout) throw new Error(`page ${n} could not be read`);
+	// Without the words printed in the pictures nothing would be covered there, and the cards would show their own answers.
+	if (layout.ocrError) throw new Error(`Reading the text in this page's pictures failed, so no cards were made. (${layout.ocrError})`);
 	ctx.deps.create.writeLayout(jobId, n, layout);
 	return layout;
 }
