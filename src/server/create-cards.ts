@@ -219,10 +219,14 @@ function retentionNote(job: CardsJob, deps: CreateDeps): string {
 const latinEnabled = (job: CardsJob): boolean =>
 	job.settings.latinTerms === "on" ? true : job.settings.latinTerms === "off" ? false : /anatom/i.test(job.name);
 
-/** The page layout, read once and kept in the job's folder (a rerun and the focus screen need no second reading). */
+/**
+ * The page layout, read once and kept in the job's folder (a rerun and the focus screen need no second reading). A run reads
+ * a page anew when its stored layout does not note the embedded pictures (from before 2026-11-28): the names printed in them
+ * may be missing from it, and nothing would be covered again.
+ */
 async function layoutOf(jobId: string, n: number, ctx: RunContext): Promise<PageLayout> {
 	const cached = ctx.deps.create.readLayout(jobId, n);
-	if (cached) return cached;
+	if (cached?.pictures) return cached;
 	const layout = (await ctx.deps.layouts(ctx.pdf, [n])).get(n);
 	if (!layout) throw new Error(`page ${n} could not be read`);
 	ctx.deps.create.writeLayout(jobId, n, layout);

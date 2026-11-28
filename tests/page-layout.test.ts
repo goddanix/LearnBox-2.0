@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { PageLayout, RawPage, RawTextItem, Rect } from "../src/core/contracts/page-layout.ts";
-import { centerIn, clusterRects, extractLayout, figureRegions, fontEmphasis, guessTitle, mergeRegions, normRect, ocrRegions, withOcrLines } from "../src/core/page-layout.ts";
+import { centerIn, clusterRects, extractLayout, figureRegions, fontEmphasis, guessTitle, mergeRegions, normRect, ocrRegions, pictureRegions, withOcrLines } from "../src/core/page-layout.ts";
 
 const W = 600;
 const H = 800;
@@ -241,6 +241,47 @@ describe("OCR merging", () => {
 		const regions = ocrRegions(layout);
 		assert.equal(regions.length, 1);
 		assert.deepEqual(regions[0], layout.figures[1]!.bbox);
+	});
+
+	// A photo with its names printed in it, a table drawn right beside it: ONE figure with plenty of text (Daniel's skull pages).
+	const photoBesideTable = () =>
+		extractLayout(
+			page({
+				images: [box2(20, 50, 250, 400)],
+				drawings: [box2(260, 50, 580, 400)],
+				items: [item("Foramen ovale", 300, 100), item("Mandibular nerve", 300, 140), item("Foramen magnum", 300, 180), item("Medulla oblongata", 300, 220)],
+			}),
+		);
+
+	it("reads an embedded picture on its own when its figure also holds a table", () => {
+		const layout = photoBesideTable();
+		assert.equal(layout.figures.length, 1, "photo and table are one figure");
+		assert.equal(layout.figures[0]!.kind, "raster");
+		assert.deepEqual(ocrRegions(layout), layout.pictures);
+		assert.deepEqual(layout.pictures, [normRect([20, 50, 250, 400], W, H).map((v) => Math.round(v * 1e4) / 1e4)]);
+	});
+
+	it("leaves a picture alone that has its labels as text, and judges a layout without noted pictures by its figures only", () => {
+		const labelled = extractLayout(
+			page({ images: [box2(20, 50, 250, 400)], drawings: [box2(260, 50, 580, 400)], items: [item("Greater palatine foramen", 40, 100), item("Foramen lacerum", 40, 140), item("Jugular foramen", 40, 180)] }),
+		);
+		assert.deepEqual(ocrRegions(labelled), []);
+		const { pictures: _, ...before } = photoBesideTable();
+		assert.deepEqual(ocrRegions(before), []);
+	});
+
+	it("does not read a picture twice that is a figure of its own", () => {
+		const layout = extractLayout(page({ images: [box2(50, 50, 300, 300)], items: [item("x".repeat(40), 350, 600)] }));
+		assert.equal(layout.pictures!.length, 1);
+		assert.deepEqual(ocrRegions(layout), [layout.figures[0]!.bbox]);
+	});
+
+	it("takes touching strips as one picture and neither icons nor page backgrounds as pictures", () => {
+		const strips = [box2(100, 100, 400, 200), box2(100, 200, 400, 300), box2(100, 300, 400, 400)];
+		const pictures = pictureRegions(page({ images: [...strips, box2(10, 10, 30, 30), box2(0, 0, W, H), box2(100, 500, 400, 700)] }));
+		assert.equal(pictures.length, 2);
+		assert.ok(pictures[0]![1] < pictures[1]![1], "top to bottom");
+		assert.deepEqual(pictures[0], normRect([100, 100, 400, 400], W, H).map((v) => Math.round(v * 1e4) / 1e4));
 	});
 
 	it("adds OCR lines as O1…, skips what the text layer already covers, and recomputes the totals", () => {

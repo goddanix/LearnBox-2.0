@@ -329,15 +329,33 @@ function clipToPage(r: Rect, W: number, H: number): Rect | null {
 	return c[2] > c[0] && c[3] > c[1] ? c : null;
 }
 
+/** An embedded image on the page, large enough to be a picture (not an icon, a bullet or a rule). */
+function bigImage(img: Rect, W: number, H: number): Rect | null {
+	const r = clipToPage(img, W, H);
+	if (!r || rectArea(r) < 0.02 * W * H || Math.min(r[2] - r[0], r[3] - r[1]) < 0.06 * Math.min(W, H)) return null;
+	return r;
+}
+
+/** The embedded pictures of a page, each on its own (strips and tiles that touch are one), top to bottom; no backgrounds. */
+export function pictureRegions(page: RawPage): Box[] {
+	const { widthPt: W, heightPt: H } = page;
+	const found = page.images.flatMap((img) => {
+		const r = bigImage(img, W, H);
+		return r && rectArea(r) < 0.92 * W * H ? [{ kind: "raster" as const, bbox: normRect(r, W, H) }] : [];
+	});
+	return mergeRegions(found, 0)
+		.map((f) => f.bbox.map((v) => round(v, 4)) as Box)
+		.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+}
+
 /** Raster images and vector clusters (diagrams) with their labels, top to bottom. */
 export function figureRegions(page: RawPage, lines: readonly PageLine[]): PageFigure[] {
 	const { widthPt: W, heightPt: H } = page;
 	const pageArea = W * H;
 	const found: { kind: PageFigureKind; rect: Rect }[] = [];
 	for (const img of page.images) {
-		const r = clipToPage(img, W, H);
-		if (!r || rectArea(r) < 0.02 * pageArea || Math.min(r[2] - r[0], r[3] - r[1]) < 0.06 * Math.min(W, H)) continue;
-		found.push({ kind: "raster", rect: r });
+		const r = bigImage(img, W, H);
+		if (r) found.push({ kind: "raster", rect: r });
 	}
 	// a shape covering (almost) the whole page is a background, and would glue every drawing into one cluster
 	const shapes = page.drawings.filter((r) => rectArea(r) < 0.9 * pageArea);
@@ -383,6 +401,7 @@ export function extractLayout(page: RawPage): PageLayout {
 		heightPt: page.heightPt,
 		lines,
 		figures,
+		pictures: pictureRegions(page),
 		legends: [],
 		chars: lines.reduce((n, l) => n + l.text.length, 0),
 		title: guessTitle(lines),
@@ -401,16 +420,18 @@ function overlapShare(a: readonly number[], b: readonly number[]): number {
 }
 
 /**
- * Where OCR is worth running: the whole page when the PDF has (almost) no text layer — a scan — else every
- * raster figure with fewer than three text lines of its own (labels inside the picture).
+ * Where OCR is worth running: the whole page when the PDF has (almost) no text layer — a scan — else every raster figure
+ * with fewer than three text lines of its own (labels inside the picture), and every embedded picture with that few. The
+ * pictures are asked on their own because a figure can be larger than its picture: a photo with printed names beside a
+ * table becomes ONE figure with plenty of text, and the names would never be read.
  */
 export function ocrRegions(layout: PageLayout): Box[] {
 	if (layout.chars < 30) return [[0, 0, 1, 1]];
-	const regions: Box[] = [];
-	for (const f of layout.figures) {
-		if (f.kind !== "raster") continue;
-		const inside = layout.lines.filter((l) => centerIn(l.bbox, f.bbox)).length;
-		if (inside < 3) regions.push(f.bbox);
+	const bare = (box: Box) => layout.lines.filter((l) => centerIn(l.bbox, box)).length < 3;
+	const regions = layout.figures.filter((f) => f.kind === "raster" && bare(f.bbox)).map((f) => f.bbox);
+	for (const picture of layout.pictures ?? []) {
+		// a picture inside a region that is read anyway is not read twice
+		if (bare(picture) && !regions.some((r) => overlapShare(picture, r) > 0.9)) regions.push(picture);
 	}
 	return regions;
 }

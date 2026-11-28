@@ -83,6 +83,7 @@ function layoutFor(n: number): PageLayout {
 		heightPt: 800,
 		lines,
 		figures: [{ id: "F1", kind: "raster", bbox: [0.1, 0.4, 0.9, 0.9] }],
+		pictures: [[0.1, 0.4, 0.9, 0.9]],
 		legends: [],
 		chars: lines.reduce((sum, l) => sum + l.text.length, 0),
 		title: `Topic ${n}`,
@@ -460,6 +461,21 @@ describe("running a page again", () => {
 		const fresh = again.cards.filter((c) => c.id !== a!.id && c.id !== b!.id);
 		assert.ok(fresh.length >= 1);
 		assert.ok(fresh.every((c) => Number(/-c(\d+)$/.exec(c.id)![1]) > 2), "fresh cards come after the kept ones");
+	});
+
+	it("keeps the stored page layout, unless it is from before the embedded pictures were noted", async () => {
+		const { deps, create, layoutCalls } = setup({}, 1);
+		const id = await runJob(deps);
+		let before = layoutCalls.length;
+		await startCardsJob(id, { pages: [1] }, deps).settled;
+		assert.equal(layoutCalls.length, before, "the stored layout is used");
+
+		const { pictures: _, ...old } = create.readLayout(id, 1)!;
+		create.writeLayout(id, 1, old);
+		before = layoutCalls.length;
+		await startCardsJob(id, { pages: [1] }, deps).settled;
+		assert.deepEqual(layoutCalls.slice(before), [[1]], "read from the PDF again");
+		assert.ok(create.readLayout(id, 1)!.pictures, "and stored in the new form");
 	});
 });
 

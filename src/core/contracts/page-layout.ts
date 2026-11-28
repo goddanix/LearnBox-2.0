@@ -74,6 +74,11 @@ export interface PageLayout {
 	heightPt: number;
 	lines: PageLine[];
 	figures: PageFigure[];
+	/**
+	 * The embedded pictures, each on its own (a figure can hold several, and text beside them). Absent in a layout stored
+	 * before 2026-11-28: such a page is read again when it is run again.
+	 */
+	pictures?: Box[];
 	legends: PageLegend[];
 	/** Characters of line text on the page. */
 	chars: number;
