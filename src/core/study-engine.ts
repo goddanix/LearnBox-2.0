@@ -7,7 +7,7 @@
  * the phone reads what it has downloaded).
  *
  * Stateless — every call re-derives the queue from the ledgers (core/study-queue.ts); the browser only carries a
- * `step` counter for the new/new/again pattern. Card HTML is rendered here (core/study-render.ts) with the media
+ * `step` counter of the cards answered in the session (the order does not depend on it). Card HTML is rendered here (core/study-render.ts) with the media
  * inlined as data: URIs: the card lives in a sandboxed iframe, so it could not fetch them over HTTP anyway.
  */
 
@@ -112,7 +112,7 @@ function view(
 }
 
 /**
- * The state of a course after a change: the queue's pick for `step`, or — when
+ * The state of a course after a change: the queue's pick, or — when
  * `showCardId` is given (undo, edit, restore) — exactly that card.
  */
 function nextResult(
@@ -129,7 +129,7 @@ function nextResult(
 	const queue = buildQueue(course, cards, reviews, clockAt(now));
 	let item: QueueItem | null;
 	if (showCardId === undefined) {
-		item = pickNext(queue, step);
+		item = pickNext(queue);
 	} else {
 		const card = cards.find((c) => c.id === showCardId && c.courseId === courseId && !c.suspended && !isArchived(c));
 		item = card ? itemForCard(card, reviews, queue.fsrs) : null;

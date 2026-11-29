@@ -70,7 +70,7 @@ export * from "./cost-summary.ts";
 export * from "./fuzzy.ts";
 export * from "./deadline.ts"; // study: deadline math (ported Deadline Scheduler)
 export * from "./fsrs.ts"; // study: FSRS review-ledger fold
-export * from "./study-queue.ts"; // study: next-card queue (Deadline Scheduler + StudyQueueOrder rules)
+export * from "./study-queue.ts"; // study: next-card queue (Deadline Scheduler rules, Anki's order)
 export * from "./study-render.ts"; // study: card → script-free HTML for the review screen
 export * from "./card-zoom.ts"; // study: zoom into a card's picture in the review (field, script, view)
 export * from "./study-engine.ts"; // study: the queue + answer + card faces over a StudyStore (shared by the Mac and the phone)

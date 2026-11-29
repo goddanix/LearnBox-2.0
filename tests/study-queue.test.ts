@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { StudyCard, StudyCourse, StudyReview } from "../src/core/contracts/study.ts";
+import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
+import { studyAnswer, studyNext } from "../src/core/study-engine.ts";
 import {
 	DEFAULT_NEW_PER_DAY,
 	addDays,
@@ -217,29 +219,100 @@ describe("study queue", () => {
 		assert.equal(done.review.length, 0);
 	});
 
-	it("pattern: new, new, learning — and falls back when a kind is empty", () => {
-		const learn1 = card();
-		const learn2 = card();
-		const fresh = Array.from({ length: 4 }, () => card());
-		const reviews = [review(learn1.id, minutes(-60 * 3)), review(learn2.id, minutes(-60 * 3))];
-		const q = queueOf(course(), [learn1, learn2, ...fresh], reviews);
-		assert.equal(q.learning.length, 2);
-		assert.equal(pickNext(q, 0)?.bucket, "new");
-		assert.equal(pickNext(q, 1)?.bucket, "new");
-		assert.equal(pickNext(q, 2)?.bucket, "learning");
-		assert.equal(pickNext(q, 3)?.bucket, "new");
+	/** Two Goods long ago: graduated into review, long overdue. */
+	const dueReview = (id: string) => [review(id, days(-400)), review(id, days(-399))];
 
-		const onlyLearning = queueOf(course(), [learn1], [review(learn1.id, minutes(-60 * 3))]);
-		assert.equal(pickNext(onlyLearning, 0)?.bucket, "learning"); // wanted new is empty → learning
-		const nothing = queueOf(course(), []);
-		assert.equal(pickNext(nothing, 0), null);
+	/** The kinds in the order the mix hands them out, as if every card picked were answered and gone. */
+	function drawMix(newCount: number, reviewCount: number): string {
+		const fresh = Array.from({ length: newCount }, () => card());
+		const old = Array.from({ length: reviewCount }, () => card());
+		const q = queueOf(course(), [...fresh, ...old], old.flatMap((c) => dueReview(c.id)));
+		let out = "";
+		for (let item = pickNext(q); item; item = pickNext(q)) {
+			if (item.bucket === "new") {
+				q.new.shift();
+				q.introducedToday++;
+				out += "N";
+			} else {
+				q.review.shift();
+				q.reviewedToday++;
+				out += "R";
+			}
+		}
+		return out;
+	}
+
+	it("new cards and reviews are one mix, spread in proportion as Anki spreads them", () => {
+		// the example of Anki's own intersperser test: 3 of one kind, 8 of the other
+		assert.equal(drawMix(8, 3), "NNRNNRNNRNN");
+		assert.equal(drawMix(3, 8), "RRNRRNRRNRR");
+		assert.equal(drawMix(4, 2), "NRNNRN");
+		assert.equal(drawMix(2, 2), "RNRN", "a tie goes to the review, as in Anki");
+		assert.equal(drawMix(3, 0), "NNN");
+		assert.equal(drawMix(0, 2), "RR");
+	});
+
+	it("learning cards that are due come first, the oldest first", () => {
+		const older = card();
+		const newer = card();
+		const fresh = card();
+		const old = card();
+		const q = queueOf(course(), [fresh, old, newer, older], [...dueReview(old.id), review(newer.id, minutes(-60)), review(older.id, minutes(-180))]);
+		assert.equal(q.learning.length, 2);
+		assert.equal(pickNext(q)?.card.id, older.id);
+		q.learning.shift();
+		assert.equal(pickNext(q)?.card.id, newer.id);
+		q.learning.shift();
+		assert.notEqual(pickNext(q)?.bucket, "learning");
+		assert.equal(pickNext(queueOf(course(), [])), null);
+	});
+
+	it("today's due reviews are counted from the answers, nothing else", () => {
+		const due = card(); // a due review, answered today → counts
+		const waiting = card(); // a due review, not answered yet
+		const fresh = card(); // first answer today → a new card, not a review
+		const relearn = card(); // still in learning before today
+		const early = card(); // in review, but not due today (opened from a lesson)
+		const reviews = [
+			...dueReview(due.id),
+			review(due.id, minutes(-30)),
+			...dueReview(waiting.id),
+			review(fresh.id, minutes(-20)),
+			review(relearn.id, days(-2), 1),
+			review(relearn.id, minutes(-20)),
+			review(early.id, days(-3), 4),
+			review(early.id, minutes(-10)),
+		];
+		const cards = [due, waiting, fresh, relearn, early];
+		const q = queueOf(course(), cards, reviews);
+		assert.equal(q.reviewedToday, 1);
+		assert.equal(q.introducedToday, 1);
+		// an undone answer is not counted
+		const undone = queueOf(course(), cards, [...reviews, { ...review(due.id, minutes(-1)), undo: true }]);
+		assert.equal(undone.reviewedToday, 0);
+	});
+
+	it("answering card after card keeps the spread, read from the ledger alone", () => {
+		const fresh = Array.from({ length: 4 }, () => card());
+		const old = Array.from({ length: 2 }, () => card());
+		const store = createMemoryStudyStore({ courses: [course()], cards: [...fresh, ...old], reviews: old.flatMap((c) => dueReview(c.id)) });
+		const deps = { store, resolve: () => null };
+		let out = "";
+		let shown = studyNext("k1", 0, NOW, deps).card;
+		for (let i = 1; shown && i <= 6; i++) {
+			out += old.some((c) => c.id === shown!.id) ? "R" : "N";
+			// Easy: a new card goes straight to review, so no learning card comes in between
+			shown = studyAnswer({ courseId: "k1", cardId: shown.id, grade: 4 }, minutes(i), deps).card;
+		}
+		assert.equal(out, "NRNNRN");
+		assert.equal(shown, null);
 	});
 
 	it("learn-ahead cards are the last resort", () => {
 		const b = card();
 		const q = queueOf(course(), [b], [review(b.id, NOW, 1)]);
 		assert.equal(q.learning.length, 0);
-		assert.equal(pickNext(q, 0)?.card.id, b.id);
+		assert.equal(pickNext(q)?.card.id, b.id);
 	});
 
 	it("course overviews count per course", () => {
@@ -266,7 +339,7 @@ describe("study queue", () => {
 	it("previews an interval for every grade, growing from Again to Easy", () => {
 		const a = card();
 		const q = queueOf(course(), [a]);
-		const item = pickNext(q, 0)!;
+		const item = pickNext(q)!;
 		const labels = previewIntervals(item, q, NOW);
 		assert.deepEqual(Object.keys(labels), ["1", "2", "3", "4"]);
 		assert.equal(labels[1], "1m");

@@ -13,9 +13,10 @@
  *    unlearned (the day's quota is fixed at day start: remaining + introduced
  *    today); core-knowledge cards are introduced before the rest; the longest review
  *    interval shrinks with the days left (a quarter of them) and never reaches past the exam, retention is boosted shortly before it;
- *  - StudyQueueOrder: the pattern new, new, "again" (a card in learning) —
- *    when the wanted kind is empty the order is learning, new, review (the
- *    deadline decks ran with "new cards first").
+ *  - the order is Anki's ("mix with reviews", 2026-11-29; it replaced the StudyQueueOrder add-on's new, new, learning):
+ *    learning cards that are due come first, oldest first; then today's new cards and due reviews as ONE mix, spread
+ *    in proportion; learning cards due within the learn-ahead window only when nothing else is left. The place in the
+ *    mix is read from today's answers, so nothing is stored and a restart keeps the spread.
  */
 
 import type {
@@ -40,9 +41,6 @@ export { addDays, DAY_ROLLOVER_HOUR, endOfStudyDay, localDay };
 export const DEFAULT_NEW_PER_DAY = 20;
 /** A card in learning that is due within this many minutes may be shown early when nothing else is left. */
 export const LEARN_AHEAD_MINUTES = 20;
-/** The StudyQueueOrder pattern, repeated forever. */
-export const QUEUE_PATTERN = ["new", "new", "learning"] as const;
-
 export type QueueBucket = "new" | "learning" | "review";
 
 export interface QueueClock {
@@ -79,6 +77,8 @@ export interface CourseQueue {
 	/** New cards already introduced today / today's quota. */
 	introducedToday: number;
 	newQuota: number;
+	/** Due reviews already answered today: with `introducedToday`, how far the mix of new cards and reviews has got. */
+	reviewedToday: number;
 	/** Live (unsuspended) cards of the course whose subdeck is on. */
 	total: number;
 	/** Unseen cards in total (not just today's share). */
@@ -97,6 +97,14 @@ export function groupReviews(reviews: readonly StudyReview[]): Map<string, Study
 		else raw.set(r.cardId, [r]);
 	}
 	return new Map([...raw].map(([id, list]) => [id, effectiveReviews(list)]));
+}
+
+/** Was the card answered today as a due review: when the day began it was in the review phase and due by the day's end? */
+function answeredDueReview(cardId: string, reviews: readonly StudyReview[], today: string, dayEnd: number, opts: FsrsOptions): boolean {
+	const earlier = reviews.filter((r) => localDay(new Date(r.at)) < today);
+	if (earlier.length === reviews.length) return false; // not answered today
+	const state = replay(cardId, earlier, opts);
+	return state !== null && state.phase === 2 && Date.parse(state.due) <= dayEnd;
 }
 
 /** Days left while the deadline (buffer included) has not passed; null otherwise. */
@@ -133,6 +141,7 @@ export function buildQueue(
 	const unseenCards: StudyCard[] = [];
 	let total = 0;
 	let introducedToday = 0;
+	let reviewedToday = 0;
 
 	for (const card of cards) {
 		// a switched-off subdeck (and an archived card) is left out like a suspended card: not counted, not due, not part of the new-cards plan
@@ -146,6 +155,7 @@ export function buildQueue(
 		}
 		const first = reviews!.reduce((min, r) => (r.at < min ? r.at : min), reviews![0]!.at);
 		if (localDay(new Date(first)) === clock.today) introducedToday++;
+		else if (answeredDueReview(card.id, reviews!, clock.today, dayEnd, fsrsOpts)) reviewedToday++;
 		// a buried card is counted but not offered until its day
 		if (card.buriedUntil && card.buriedUntil > clock.today) continue;
 		const due = Date.parse(state.due);
@@ -189,6 +199,7 @@ export function buildQueue(
 		},
 		introducedToday,
 		newQuota,
+		reviewedToday,
 		total,
 		unseen,
 		daysLeft: left,
@@ -208,22 +219,23 @@ export function itemForCard(
 	return { card, state, bucket };
 }
 
-/** The next card for step `step` (0 = first card of the session), or null when the course is done for today. */
-export function pickNext(queue: CourseQueue, step: number): QueueItem | null {
-	const wanted = QUEUE_PATTERN[Math.abs(Math.trunc(step)) % QUEUE_PATTERN.length]!;
-	const lists: Record<QueueBucket, QueueItem[]> = {
-		new: queue.new,
-		learning: queue.learning,
-		review: queue.review,
-	};
-	const preferred = lists[wanted][0];
-	if (preferred) return preferred;
-	for (const bucket of ["learning", "new", "review"] as const) {
-		if (bucket === wanted) continue;
-		const item = lists[bucket][0];
-		if (item) return item;
-	}
-	return queue.learnAhead[0] ?? null;
+/**
+ * Does the mix go on with a new card? Anki spreads the shorter of the two lists evenly through the longer one: with N new
+ * cards and R reviews for the whole day, a new card is next while (new done + 1) × (R + 1) < (reviews done + 1) × (N + 1).
+ */
+function newIsNext(queue: CourseQueue): boolean {
+	const newForDay = queue.introducedToday + queue.new.length;
+	const reviewsForDay = queue.reviewedToday + queue.review.length;
+	return (queue.introducedToday + 1) * (reviewsForDay + 1) < (queue.reviewedToday + 1) * (newForDay + 1);
+}
+
+/** The next card, or null when the course is done for today. */
+export function pickNext(queue: CourseQueue): QueueItem | null {
+	if (queue.learning[0]) return queue.learning[0];
+	const fresh = queue.new[0];
+	const due = queue.review[0];
+	if (fresh && due) return newIsNext(queue) ? fresh : due;
+	return fresh ?? due ?? queue.learnAhead[0] ?? null;
 }
 
 export interface CourseOverview {
