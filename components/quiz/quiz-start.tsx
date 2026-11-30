@@ -195,7 +195,7 @@ export function Runs({ runs, title = "Earlier runs" }: { runs: readonly QuizRunS
 					<span className="min-w-0 flex-1 truncate">{scopeLabel(r.scope)}</span>
 					<span className="text-xs text-muted-foreground">{new Date(r.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
 					<span className="shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-muted-foreground" data-testid="quiz-run-score">
-						{r.state === "failed" ? "failed" : r.state === "writing" && r.asked === 0 ? "writing…" : r.finished ? `${r.right} of ${r.asked} right` : `${r.answered} of ${r.asked} answered`}
+						{r.state === "failed" ? "failed" : r.state === "writing" && r.asked === 0 ? "writing…" : r.finished ? `${r.points} of ${r.maxPoints} points` : `${r.answered} of ${r.asked} answered`}
 					</span>
 				</Link>
 			))}

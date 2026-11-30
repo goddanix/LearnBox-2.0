@@ -7,7 +7,7 @@ import { SidebarToggle } from "@/components/sidebar";
 import { studyApi as api, postJson } from "@/components/study/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { MCQ_LETTERS, adoptableQuestions, scopeLabel, weakTopics } from "@/src/core";
+import { MCQ_LETTERS, adoptableQuestions, quizPoints, scopeLabel, weakTopics } from "@/src/core";
 import type { McqLetter, QuizQuestion, QuizView as QuizViewData } from "@/src/core";
 
 /**
@@ -169,7 +169,7 @@ export function QuizView({ runId }: { runId: string }) {
 
 							{!current && run.state === "writing" && run.questions.length > 0 && (
 								<p className="text-sm text-muted-foreground" data-testid="quiz-writing-more">
-									Writing the next questions… {view.progress.right} of {view.progress.answered} right so far.
+									Writing the next questions… {view.progress.points} of {view.progress.maxPoints} points so far.
 								</p>
 							)}
 
@@ -248,7 +248,7 @@ function QuestionCard({
 					<span className="block h-full rounded-full bg-amber-400" style={{ width: `${total > 0 ? Math.round((progress.answered / total) * 100) : 0}%` }} />
 				</span>
 				<span className="tabular-nums" data-testid="quiz-score-so-far">
-					{progress.right} right
+					{progress.maxPoints > 0 ? `${progress.points} of ${progress.maxPoints} points` : "0 points"}
 				</span>
 			</div>
 			<p className="text-base leading-relaxed" data-testid="quiz-question-text">
@@ -263,7 +263,7 @@ function QuestionCard({
 			{answer && (
 				<div className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm" data-testid="quiz-feedback">
 					<p className={cn("font-medium", answer.right ? "text-emerald-400" : "text-red-400")} data-testid="quiz-verdict">
-						{answer.right ? "Correct" : `Not quite — the correct answer is ${question.correct.join(", ")}`}
+						{answer.right ? `Correct · ${quizPoints(question)} of ${MCQ_LETTERS.length} points` : `${quizPoints(question)} of ${MCQ_LETTERS.length} points — the correct answer is ${question.correct.join(", ")}`}
 					</p>
 					{question.explanation.split("\n").map((line, i) => (
 						<p key={i} className="text-muted-foreground">
@@ -291,14 +291,14 @@ function QuestionCard({
 /** The end of a run: the score, the weakest subdecks, every question with its explanation and a way to keep a wrong one as a card, and where to go on. */
 function Result({ view, busy, onAdopt }: { view: QuizViewData; busy: boolean; onAdopt: (questionIds?: string[]) => void }) {
 	const { run, progress } = view;
-	const percent = progress.asked > 0 ? Math.round((progress.right / progress.asked) * 100) : 0;
+	const percent = progress.maxPoints > 0 ? Math.round((progress.points / progress.maxPoints) * 100) : 0;
 	const topics = weakTopics(run);
 	const open = adoptableQuestions(run);
 	return (
 		<section className="flex flex-col gap-5" aria-label="Result" data-testid="quiz-result">
 			<div className="flex flex-col gap-2 rounded-xl border bg-card p-5">
 				<p className="font-title text-4xl tracking-tight" data-testid="quiz-score">
-					{progress.right} of {progress.asked} right
+					{progress.points} of {progress.maxPoints} points
 				</p>
 				<p className="text-sm text-muted-foreground">{percent}%</p>
 				<span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
@@ -340,7 +340,10 @@ function Result({ view, busy, onAdopt }: { view: QuizViewData; busy: boolean; on
 								<span className="text-muted-foreground">{i + 1}. </span>
 								{q.question}
 							</span>
-						</summary>
+							<span className="shrink-0 text-xs tabular-nums text-muted-foreground" data-testid="quiz-review-points">
+									{quizPoints(q)} of {MCQ_LETTERS.length}
+								</span>
+							</summary>
 						<div className="flex flex-col gap-2 px-4 pb-4">
 							{MCQ_LETTERS.map((letter) => (
 								<Option key={letter} letter={letter} text={q.options[letter]} correct={q.correct.includes(letter)} picked={Boolean(q.answer?.picked.includes(letter))} checked />

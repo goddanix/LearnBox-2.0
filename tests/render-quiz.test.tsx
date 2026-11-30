@@ -14,6 +14,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { QuizStart } from "../components/quiz/quiz-start.tsx";
 import { QuizView } from "../components/quiz/quiz-view.tsx";
+import { quizPoints } from "../src/core/index.ts";
 import type { McqLetter, QuizProgress, QuizQuestion, QuizRun, QuizStartInfo, QuizView as QuizViewData } from "../src/core/index.ts";
 
 const originalFetch = globalThis.fetch;
@@ -127,14 +128,14 @@ describe("QuizStart", () => {
 		fakeStart(
 			info({
 				runs: [
-					{ id: "r1", createdAt: "2026-11-08T10:00:00.000Z", scope: { kind: "weak" }, state: "ready", asked: 10, answered: 10, right: 7, finished: true },
-					{ id: "r2", createdAt: "2026-11-09T10:00:00.000Z", scope: { kind: "subdeck", subdeck: "Bones" }, state: "ready", asked: 10, answered: 4, right: 3, finished: false },
+					{ id: "r1", createdAt: "2026-11-08T10:00:00.000Z", scope: { kind: "weak" }, state: "ready", asked: 10, answered: 10, points: 32, maxPoints: 40, finished: true },
+					{ id: "r2", createdAt: "2026-11-09T10:00:00.000Z", scope: { kind: "subdeck", subdeck: "Bones" }, state: "ready", asked: 10, answered: 4, points: 12, maxPoints: 16, finished: false },
 				],
 			}),
 		);
 		await mount(<QuizStart courseId="anat" />);
 		assert.deepEqual($$("quiz-run").map((a) => a.getAttribute("href")), ["/quiz/r1", "/quiz/r2"]);
-		assert.deepEqual($$("quiz-run-score").map((s) => s.textContent), ["7 of 10 right", "4 of 10 answered"]);
+		assert.deepEqual($$("quiz-run-score").map((s) => s.textContent), ["32 of 40 points", "4 of 10 answered"]);
 	});
 
 	it("shows the server's message when the run cannot be started, and stays on the panel", async () => {
@@ -168,7 +169,8 @@ const q = (n: number, over: Partial<QuizQuestion> = {}): QuizQuestion => ({
 const progressOf = (questions: QuizQuestion[], planned = questions.length): QuizProgress => {
 	const answered = questions.filter((x) => x.answer).length;
 	const right = questions.filter((x) => x.answer?.right).length;
-	return { asked: questions.length, answered, right, wrong: answered - right, finished: questions.length > 0 && answered === questions.length && questions.length >= planned };
+	const points = questions.reduce((sum, x) => sum + quizPoints(x), 0);
+	return { asked: questions.length, answered, right, wrong: answered - right, points, maxPoints: answered * 4, finished: questions.length > 0 && answered === questions.length && questions.length >= planned };
 };
 
 const view = (questions: QuizQuestion[], over: Partial<QuizRun> = {}): QuizViewData => {
@@ -210,6 +212,7 @@ describe("QuizView", () => {
 		await mount(<QuizView runId="r1" />);
 		assert.match($("quiz-scope-label")!.textContent!, /Anatomy · Weak spots · exam in 2 days/);
 		assert.equal($("quiz-position")!.textContent, "Question 1 of 2");
+		assert.equal($("quiz-score-so-far")!.textContent, "0 points", "nothing answered yet");
 		assert.equal($("quiz-question-text")!.textContent, "Question 1?");
 		assert.deepEqual(["A", "B", "C", "D"].map((l) => $(`quiz-option-${l}`)!.textContent), ["Aa1", "Bb1", "Cc1", "Dd1"]);
 		assert.equal(($("quiz-check") as HTMLButtonElement).disabled, true, "nothing ticked yet");
@@ -221,10 +224,10 @@ describe("QuizView", () => {
 		await tick("A", "C");
 		await click("quiz-check");
 		assert.deepEqual(server.calls, [{ url: "/api/study/quiz/r1/answer", body: { questionId: "q01", picked: ["A", "C"] } }]);
-		assert.equal($("quiz-verdict")!.textContent, "Correct");
+		assert.equal($("quiz-verdict")!.textContent, "Correct · 4 of 4 points");
 		assert.match($("quiz-feedback")!.textContent!, /B: no/);
 		assert.equal($("quiz-option-A")!.getAttribute("data-state"), "right");
-		assert.equal($("quiz-score-so-far")!.textContent, "1 right");
+		assert.equal($("quiz-score-so-far")!.textContent, "4 of 4 points");
 		assert.equal($("quiz-next")!.textContent, "Next question");
 		await click("quiz-next");
 		assert.equal($("quiz-position")!.textContent, "Question 2 of 2");
@@ -236,7 +239,8 @@ describe("QuizView", () => {
 		await mount(<QuizView runId="r1" />);
 		await tick("A", "B");
 		await click("quiz-check");
-		assert.equal($("quiz-verdict")!.textContent, "Not quite — the correct answer is A, C");
+		assert.equal($("quiz-verdict")!.textContent, "2 of 4 points — the correct answer is A, C");
+		assert.equal($("quiz-score-so-far")!.textContent, "2 of 4 points");
 		assert.equal($("quiz-option-A")!.getAttribute("data-state"), "right");
 		assert.equal($("quiz-option-B")!.getAttribute("data-state"), "wrong");
 		assert.equal($("quiz-option-C")!.getAttribute("data-state"), "missed");
@@ -266,7 +270,9 @@ describe("QuizView", () => {
 		await click("quiz-check");
 		assert.equal($("quiz-next")!.textContent, "See the result", "the last question");
 		await click("quiz-next");
-		assert.equal($("quiz-score")!.textContent, "1 of 2 right");
+		assert.equal($("quiz-score")!.textContent, "5 of 8 points");
+		assert.match($("quiz-result")!.textContent!, /63%/);
+		assert.deepEqual($$("quiz-review-points").map((p) => p.textContent), ["4 of 4", "1 of 4"]);
 		assert.deepEqual($$("quiz-weak-topic").map((t) => t.textContent), ["Muscles1 wrong"]);
 		assert.equal($$("quiz-review-item").length, 2);
 		assert.equal($("quiz-again")!.getAttribute("href"), "/quiz/new?course=anat");
@@ -294,7 +300,7 @@ describe("QuizView", () => {
 		fakeRun(view([q(1, { answer: { picked: ["A", "C"], right: true, at: "t" } }), q(2), q(3)]));
 		await mount(<QuizView runId="r1" />);
 		assert.equal($("quiz-position")!.textContent, "Question 2 of 3");
-		assert.equal($("quiz-score-so-far")!.textContent, "1 right");
+		assert.equal($("quiz-score-so-far")!.textContent, "4 of 4 points");
 	});
 
 	it("shows the writing state while no question is in yet, and starts with the first batch", async () => {
@@ -312,7 +318,7 @@ describe("QuizView", () => {
 	it("waits for the next questions when the learner is ahead of the writer", async () => {
 		fakeRun(view([q(1, { answer: { picked: ["A", "C"], right: true, at: "t" } })], { state: "writing", planned: 10, batches: { total: 3, done: 1 } }));
 		await mount(<QuizView runId="r1" />);
-		assert.match($("quiz-writing-more")!.textContent!, /Writing the next questions… 1 of 1 right so far/);
+		assert.match($("quiz-writing-more")!.textContent!, /Writing the next questions… 4 of 4 points so far/);
 		assert.equal($("quiz-result"), null, "not finished: more is coming");
 	});
 

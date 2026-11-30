@@ -176,7 +176,7 @@ describe("starting a run", () => {
 		assert.equal(done.run.questions.length, 10);
 		assert.deepEqual(done.run.questions.map((x) => x.id), Array.from({ length: 10 }, (_, i) => `q${String(i + 1).padStart(2, "0")}`));
 		assert.ok(done.run.questions.every((x) => x.cardIds.length === 1 && (x.topic === "Bones" || x.topic === "Nerves")));
-		assert.deepEqual(done.progress, { asked: 10, answered: 0, right: 0, wrong: 0, finished: false });
+		assert.deepEqual(done.progress, { asked: 10, answered: 0, right: 0, wrong: 0, points: 0, maxPoints: 0, finished: false });
 		assert.equal(requests.length, 3);
 		assert.ok(requests.every((r) => r.model === "sonnet" && r.system.includes("Write ALL cards in English") && r.cwd.includes("quiz_")));
 		assert.match(requests[0]!.prompt, /Kurs: Anatomy — Klausur am 2026-11-12 \(in 2 Tagen\)/);
@@ -362,7 +362,7 @@ describe("answering", () => {
 		assert.deepEqual(view.run.questions[0]!.answer, { picked: ["A", "D"], right: true, at: NOW.toISOString() });
 		view = answerQuiz(id, { questionId: "q02", picked: ["A", "B"] }, deps);
 		assert.equal(view.run.questions[1]!.answer?.right, false);
-		assert.deepEqual(view.progress, { asked: 10, answered: 2, right: 1, wrong: 1, finished: false });
+		assert.deepEqual(view.progress, { asked: 10, answered: 2, right: 1, wrong: 1, points: 6, maxPoints: 8, finished: false });
 		assert.equal(view.run.finishedAt, undefined);
 	});
 

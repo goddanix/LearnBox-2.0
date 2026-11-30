@@ -372,14 +372,14 @@ describe("CourseView", () => {
 		fakeCourse(
 			page({
 				quizzes: [
-					{ id: "r2", createdAt: "2026-11-09T10:00:00.000Z", scope: { kind: "course" }, state: "ready", asked: 20, answered: 5, right: 4, finished: false },
-					{ id: "r1", createdAt: "2026-11-08T10:00:00.000Z", scope: { kind: "weak" }, state: "ready", asked: 10, answered: 10, right: 8, finished: true },
+					{ id: "r2", createdAt: "2026-11-09T10:00:00.000Z", scope: { kind: "course" }, state: "ready", asked: 20, answered: 5, points: 17, maxPoints: 20, finished: false },
+					{ id: "r1", createdAt: "2026-11-08T10:00:00.000Z", scope: { kind: "weak" }, state: "ready", asked: 10, answered: 10, points: 34, maxPoints: 40, finished: true },
 				],
 			}),
 		);
 		await mount(<CourseView courseId="anat" />);
 		assert.deepEqual($$("quiz-run").map((a) => a.getAttribute("href")), ["/quiz/r2", "/quiz/r1"]);
-		assert.deepEqual($$("quiz-run-score").map((a) => a.textContent), ["5 of 20 answered", "8 of 10 right"]);
+		assert.deepEqual($$("quiz-run-score").map((a) => a.textContent), ["5 of 20 answered", "34 of 40 points"]);
 	});
 
 	it("shows no quiz list for a course without runs", async () => {

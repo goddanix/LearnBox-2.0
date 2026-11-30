@@ -84,8 +84,13 @@ export interface QuizRun {
 export interface QuizProgress {
 	asked: number;
 	answered: number;
+	/** Answered questions with all four statements judged right, and the others. */
 	right: number;
 	wrong: number;
+	/** Points of the answered questions: one for every statement judged right (ticked if it is true, left if it is false). */
+	points: number;
+	/** The points the answered questions could have given: four each. */
+	maxPoints: number;
 	/** Every question that will come is answered. */
 	finished: boolean;
 }
@@ -98,7 +103,8 @@ export interface QuizRunSummary {
 	state: QuizState;
 	asked: number;
 	answered: number;
-	right: number;
+	points: number;
+	maxPoints: number;
 	finished: boolean;
 }
 

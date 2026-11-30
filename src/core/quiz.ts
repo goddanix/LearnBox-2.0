@@ -202,18 +202,25 @@ export function judgeMcq(correct: readonly McqLetter[], picked: readonly McqLett
 	return want.size === got.size && [...want].every((l) => got.has(l));
 }
 
+/** The points of an answered question: one for every statement judged right — ticked if it is true, left if it is false. 0 while unanswered. */
+export function quizPoints(question: Pick<QuizQuestion, "correct" | "answer">): number {
+	const picked = question.answer?.picked;
+	return picked ? MCQ_LETTERS.filter((l) => picked.includes(l) === question.correct.includes(l)).length : 0;
+}
+
 export function quizProgress(run: Pick<QuizRun, "questions" | "state" | "planned">): QuizProgress {
 	const asked = run.questions.length;
 	const answered = run.questions.filter((q) => q.answer).length;
 	const right = run.questions.filter((q) => q.answer?.right).length;
+	const points = run.questions.reduce((sum, q) => sum + quizPoints(q), 0);
 	// A run that is still being written is not finished however many it has answered; a failed or short run is finished with its last answer.
 	const finished = run.state !== "writing" && asked > 0 && answered === asked;
-	return { asked, answered, right, wrong: answered - right, finished };
+	return { asked, answered, right, wrong: answered - right, points, maxPoints: answered * MCQ_LETTERS.length, finished };
 }
 
 export function summarizeRun(run: QuizRun): QuizRunSummary {
 	const p = quizProgress(run);
-	return { id: run.id, createdAt: run.createdAt, scope: run.scope, state: run.state, asked: p.asked, answered: p.answered, right: p.right, finished: p.finished };
+	return { id: run.id, createdAt: run.createdAt, scope: run.scope, state: run.state, asked: p.asked, answered: p.answered, points: p.points, maxPoints: p.maxPoints, finished: p.finished };
 }
 
 /** The topics the learner got wrong most, for the end screen: subdeck and how many wrong answers, most first (at most five). */

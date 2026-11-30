@@ -22,6 +22,7 @@ import {
 	questionsFromAnswer,
 	quizCardFields,
 	quizCardId,
+	quizPoints,
 	quizProgress,
 	scopeLabel,
 	shuffleStatements,
@@ -261,10 +262,22 @@ describe("answers and the score", () => {
 		assert.ok(!judgeMcq(["A"], []));
 	});
 
+	it("gives one point for every statement judged right: ticked if it is true, left if it is false", () => {
+		type Letters = Array<"A" | "B" | "C" | "D">;
+		const points = (correct: Letters, picked?: Letters) => quizPoints({ correct, ...(picked ? { answer: { picked, right: false, at: "x" } } : {}) });
+		assert.equal(points(["A", "C"], ["A", "C"]), 4, "all right");
+		assert.equal(points(["A", "C"], ["A", "B"]), 2, "A ticked and D left are right; B ticked and C missed are not");
+		assert.equal(points(["B"], ["B"]), 4);
+		assert.equal(points(["A"], ["A", "B", "C", "D"]), 1, "ticking everything earns the true ones only");
+		assert.equal(points(["A", "B", "C"], ["D"]), 0);
+		assert.equal(points(["A", "B"]), 0, "unanswered");
+	});
+
 	it("counts asked, answered, right and wrong, and is finished only when everything that will come is answered", () => {
 		const done = (right: boolean) => ({ picked: ["A" as const], right, at: "2026-11-10T10:00:00.000Z" });
 		const questions = [q("q01", { answer: done(true) }), q("q02", { answer: done(false) }), q("q03")];
-		assert.deepEqual(quizProgress(run(questions)), { asked: 3, answered: 2, right: 1, wrong: 1, finished: false });
+		// both picked only A of the true A and C: three statements judged right (A, B, D) in each
+		assert.deepEqual(quizProgress(run(questions)), { asked: 3, answered: 2, right: 1, wrong: 1, points: 6, maxPoints: 8, finished: false });
 		const all = [q("q01", { answer: done(true) }), q("q02", { answer: done(false) })];
 		assert.equal(quizProgress(run(all)).finished, true);
 		assert.equal(quizProgress(run(all, { state: "writing" })).finished, false, "more questions are still coming");
@@ -273,7 +286,7 @@ describe("answers and the score", () => {
 
 	it("summarises a run for the list", () => {
 		const s = summarizeRun(run([q("q01", { answer: { picked: ["A", "C"], right: true, at: "x" } }), q("q02")]));
-		assert.deepEqual(s, { id: "qz_1", createdAt: "2026-11-10T10:00:00.000Z", scope: { kind: "course" }, state: "ready", asked: 2, answered: 1, right: 1, finished: false });
+		assert.deepEqual(s, { id: "qz_1", createdAt: "2026-11-10T10:00:00.000Z", scope: { kind: "course" }, state: "ready", asked: 2, answered: 1, points: 4, maxPoints: 4, finished: false });
 	});
 
 	it("names the subdecks with the most wrong answers, at most five", () => {
