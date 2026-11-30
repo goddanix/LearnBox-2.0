@@ -20,6 +20,8 @@
 # installed after a full update; a failed widget build never undoes the app update. It starts at login (its first
 # launch registers it as a login item) and reads your study data read-only. Add it on the desktop or in the
 # Notification Center: right-click → Edit Widgets → Learnbox 2.0.
+# While an install replaces the app, a running widget companion is quit and started again afterwards: it runs its
+# helper from the installed app (2 s after Learnbox quits), which makes the copy fail ("Operation not permitted").
 #
 # Why not auto-update: macOS only lets an app replace itself with a package whose signature it can
 # verify against a developer certificate. This build is ad-hoc signed, so the update is a command.
@@ -40,6 +42,7 @@ WIDGET_NAME="Learnbox 2.0 Widget"
 WIDGET_APP="/Applications/$WIDGET_NAME.app"
 WIDGET_PROCESS="LearnboxWidgetCompanion"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+WIDGET_PAUSED=0
 
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
@@ -79,6 +82,8 @@ quit_app() {
 install_app() {
 	local src="$1" stamp trashed="" trashed_legacy=""
 	verify_signature "$src"
+	# before the app quits: its quitting is what makes the companion start the helper
+	pause_widget
 	quit_app
 	stamp="$(date +%Y%m%d-%H%M%S)"
 	if [ -d "$APP" ]; then
@@ -101,6 +106,7 @@ install_app() {
 	[ "$RESET_MIC" = "1" ] && { say "Resetting the microphone permission"; tccutil reset Microphone "$BUNDLE_ID" || true; }
 	say "Starting $APP_NAME"
 	open "$APP"
+	resume_widget
 }
 
 install_dmg() {
@@ -110,7 +116,7 @@ install_dmg() {
 	hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount" -quiet || die "could not open $dmg"
 	# Detach on any exit path from here, including a failed install.
 	# (double quotes: `mount` is local to this function and gone when the EXIT trap fires)
-	trap "hdiutil detach '$mount' -quiet >/dev/null 2>&1 || true; rmdir '$mount' 2>/dev/null || true" EXIT
+	trap "hdiutil detach '$mount' -quiet >/dev/null 2>&1 || true; rmdir '$mount' 2>/dev/null || true; resume_widget" EXIT
 	# the app inside carries the name of its time: "Learnbox 2.0.app", or "Learnbox.app" in an old release
 	local inside
 	inside="$(ls -d "$mount"/Learnbox*.app 2>/dev/null | head -1)"
@@ -152,6 +158,21 @@ quit_widget() {
 		sleep 0.5
 	done
 	pkill -KILL -x "$WIDGET_PROCESS" || true
+}
+
+# Quits the companion for the length of an app install; a companion that was not running stays off.
+pause_widget() {
+	pgrep -x "$WIDGET_PROCESS" >/dev/null || return 0
+	WIDGET_PAUSED=1
+	quit_widget
+}
+
+resume_widget() {
+	[ "$WIDGET_PAUSED" = "1" ] || return 0
+	WIDGET_PAUSED=0
+	[ -d "$WIDGET_APP" ] || return 0
+	say "Starting the widget companion again"
+	open -g "$WIDGET_APP" || echo "Warning: the widget companion did not start; it starts at the next login." >&2
 }
 
 # Moves the installed widget app to the Trash (restorable) and drops its registration, so macOS does not
@@ -204,6 +225,9 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
+
+# a failed install must not leave the widget companion off (install_dmg's own EXIT trap does the same)
+trap resume_widget EXIT
 
 case "$MODE" in
 	list)
