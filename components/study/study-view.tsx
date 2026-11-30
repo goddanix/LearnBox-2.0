@@ -29,7 +29,7 @@ import type {
  * The review screen. Two states: the course list ("which course?") and one
  * course's session. The server is stateless — it re-derives the queue from
  * the ledgers on every call — so the session only carries `step` (the
- * count of cards answered) and the card on screen.
+ * position in the queue's order) and the card on screen.
  */
 
 const GRADES: { grade: StudyGrade; label: string; tone: string }[] = [

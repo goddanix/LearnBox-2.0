@@ -13,10 +13,10 @@
  *    unlearned (the day's quota is fixed at day start: remaining + introduced
  *    today); core-knowledge cards are introduced before the rest; the longest review
  *    interval shrinks with the days left (a quarter of them) and never reaches past the exam, retention is boosted shortly before it;
- *  - the order is Anki's ("mix with reviews", 2026-11-29; it replaced the StudyQueueOrder add-on's new, new, learning):
- *    learning cards that are due come first, oldest first; then today's new cards and due reviews as ONE mix, spread
- *    in proportion; learning cards due within the learn-ahead window only when nothing else is left. The place in the
- *    mix is read from today's answers, so nothing is stored and a restart keeps the spread.
+ *  - the order (2026-11-30): one card of the mix, then two learning cards that are due (oldest first), over and over, so
+ *    a long pile of learning cards never holds the new ones back. The mix is today's new cards and due reviews as ONE,
+ *    spread in proportion as Anki's "mix with reviews" does it; its place is read from today's answers. An empty slot
+ *    takes the other kind; learning cards due within the learn-ahead window only when nothing else is left.
  */
 
 import type {
@@ -41,6 +41,8 @@ export { addDays, DAY_ROLLOVER_HOUR, endOfStudyDay, localDay };
 export const DEFAULT_NEW_PER_DAY = 20;
 /** A card in learning that is due within this many minutes may be shown early when nothing else is left. */
 export const LEARN_AHEAD_MINUTES = 20;
+/** Due learning cards that follow each card of the mix (a new card or a due review). */
+export const LEARNING_PER_MIX_CARD = 2;
 export type QueueBucket = "new" | "learning" | "review";
 
 export interface QueueClock {
@@ -229,13 +231,14 @@ function newIsNext(queue: CourseQueue): boolean {
 	return (queue.introducedToday + 1) * (reviewsForDay + 1) < (queue.reviewedToday + 1) * (newForDay + 1);
 }
 
-/** The next card, or null when the course is done for today. */
-export function pickNext(queue: CourseQueue): QueueItem | null {
-	if (queue.learning[0]) return queue.learning[0];
+/** The next card for step `step` (0 = first card of the session), or null when the course is done for today. */
+export function pickNext(queue: CourseQueue, step: number): QueueItem | null {
+	const mixTurn = Math.abs(Math.trunc(step)) % (LEARNING_PER_MIX_CARD + 1) === 0;
 	const fresh = queue.new[0];
 	const due = queue.review[0];
-	if (fresh && due) return newIsNext(queue) ? fresh : due;
-	return fresh ?? due ?? queue.learnAhead[0] ?? null;
+	const mix = fresh && due ? (newIsNext(queue) ? fresh : due) : (fresh ?? due);
+	const learning = queue.learning[0];
+	return (mixTurn ? (mix ?? learning) : (learning ?? mix)) ?? queue.learnAhead[0] ?? null;
 }
 
 export interface CourseOverview {

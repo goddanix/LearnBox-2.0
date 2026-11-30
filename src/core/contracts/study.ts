@@ -182,7 +182,7 @@ export interface StudyCardView {
 export interface StudyNextResult {
 	courseId: string;
 	counts: StudyQueueCounts;
-	/** Step counter the client sends back: the cards answered in this session (the order does not depend on it). */
+	/** Step counter the client sends back (the position in the queue's order). */
 	step: number;
 	card: StudyCardView | null;
 }

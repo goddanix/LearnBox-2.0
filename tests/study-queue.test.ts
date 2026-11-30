@@ -228,7 +228,8 @@ describe("study queue", () => {
 		const old = Array.from({ length: reviewCount }, () => card());
 		const q = queueOf(course(), [...fresh, ...old], old.flatMap((c) => dueReview(c.id)));
 		let out = "";
-		for (let item = pickNext(q); item; item = pickNext(q)) {
+		let step = 0;
+		for (let item = pickNext(q, step); item; item = pickNext(q, ++step)) {
 			if (item.bucket === "new") {
 				q.new.shift();
 				q.introducedToday++;
@@ -252,19 +253,31 @@ describe("study queue", () => {
 		assert.equal(drawMix(0, 2), "RR");
 	});
 
-	it("learning cards that are due come first, the oldest first", () => {
-		const older = card();
-		const newer = card();
-		const fresh = card();
-		const old = card();
-		const q = queueOf(course(), [fresh, old, newer, older], [...dueReview(old.id), review(newer.id, minutes(-60)), review(older.id, minutes(-180))]);
-		assert.equal(q.learning.length, 2);
-		assert.equal(pickNext(q)?.card.id, older.id);
-		q.learning.shift();
-		assert.equal(pickNext(q)?.card.id, newer.id);
-		q.learning.shift();
-		assert.notEqual(pickNext(q)?.bucket, "learning");
-		assert.equal(pickNext(queueOf(course(), [])), null);
+	it("one card of the mix, then two learning cards, over and over; an empty slot takes the other kind", () => {
+		const fresh = Array.from({ length: 4 }, () => card());
+		const learn = Array.from({ length: 4 }, () => card());
+		// one Good three hours ago: in learning and due, the first of them the longest
+		const store = createMemoryStudyStore({ courses: [course()], cards: [...fresh, ...learn], reviews: learn.map((c, i) => review(c.id, minutes(-180 + i))) });
+		const deps = { store, resolve: () => null };
+		let out = "";
+		const learned: string[] = [];
+		let result = studyNext("k1", 0, NOW, deps);
+		for (let i = 1; result.card && i <= 8; i++) {
+			const id = result.card.id;
+			const isLearning = learn.some((c) => c.id === id);
+			if (isLearning) learned.push(id);
+			out += isLearning ? "L" : "N";
+			// Easy: whatever is answered leaves the queue
+			result = studyAnswer({ courseId: "k1", cardId: id, grade: 4, step: result.step }, minutes(i), deps);
+		}
+		assert.equal(out, "NLLNLLNN");
+		assert.deepEqual(learned, learn.map((c) => c.id), "the oldest learning card first");
+		assert.equal(result.card, null);
+
+		const onlyLearning = card();
+		const q = queueOf(course(), [onlyLearning], [review(onlyLearning.id, minutes(-180))]);
+		assert.equal(pickNext(q, 0)?.card.id, onlyLearning.id, "the mix is empty: a learning card");
+		assert.equal(pickNext(queueOf(course(), []), 0), null);
 	});
 
 	it("today's due reviews are counted from the answers, nothing else", () => {
@@ -312,7 +325,7 @@ describe("study queue", () => {
 		const b = card();
 		const q = queueOf(course(), [b], [review(b.id, NOW, 1)]);
 		assert.equal(q.learning.length, 0);
-		assert.equal(pickNext(q)?.card.id, b.id);
+		assert.equal(pickNext(q, 0)?.card.id, b.id);
 	});
 
 	it("course overviews count per course", () => {
@@ -339,7 +352,7 @@ describe("study queue", () => {
 	it("previews an interval for every grade, growing from Again to Easy", () => {
 		const a = card();
 		const q = queueOf(course(), [a]);
-		const item = pickNext(q)!;
+		const item = pickNext(q, 0)!;
 		const labels = previewIntervals(item, q, NOW);
 		assert.deepEqual(Object.keys(labels), ["1", "2", "3", "4"]);
 		assert.equal(labels[1], "1m");
