@@ -377,7 +377,7 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		const prober = composeInstructions("prober");
 		assert.match(prober, /Enter near the top, not the bottom/);
 		assert.match(prober, /Strands inform each other/);
-		assert.match(prober, /never descending into already-bracketed territory/);
+		assert.match(prober, /never descending into already-measured territory/);
 		// the confidence + thinking signals are wired into question selection
 		assert.match(prober, /the verdict, his confidence, and his thinking field together set where the next question should sit/);
 	});

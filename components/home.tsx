@@ -99,6 +99,7 @@ export function Home({
 	// The lecture pick (Learnbox): lectureId → topicId → depth, edited in the
 	// lectures dialog and sent with a TEACH create. Practice works from the graph.
 	const [lecturePick, setLecturePick] = useState<LecturePick>({});
+	const [assessment, setAssessment] = useState(false);
 	const [lecturesOpen, setLecturesOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
 	const pickedIds = useMemo(() => new Set(practiceProps.map((p) => p.id)), [practiceProps]);
@@ -149,7 +150,7 @@ export function Home({
 					title: t,
 					...(mode === "practice" ? { kind: "practice" } : {}),
 					...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-					...(mode === "teach" && countPick(lecturePick).topics > 0 ? { lectureContext: pickRequest(lecturePick) } : {}),
+					...(mode === "teach" && countPick(lecturePick).topics > 0 ? { lectureContext: pickRequest(lecturePick, assessment) } : {}),
 				}),
 			});
 			const { id } = (await res.json()) as { id: string };
@@ -336,7 +337,7 @@ export function Home({
 			    interception's landing surface — stage 1 is the self-contained
 			    first-key screen (zero-keys wave); Save never sends — the
 			    draft stays for the learner to send (owner 2026-10-09). */}
-			<LecturesDialog open={lecturesOpen} onClose={() => setLecturesOpen(false)} pick={lecturePick} onPick={setLecturePick} />
+			<LecturesDialog open={lecturesOpen} onClose={() => setLecturesOpen(false)} pick={lecturePick} onPick={setLecturePick} assessment={assessment} onAssessment={setAssessment} />
 			<SetupDialog
 				open={setupOpen}
 				onClose={() => setSetupOpen(false)}

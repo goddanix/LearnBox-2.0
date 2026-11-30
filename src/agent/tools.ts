@@ -12,9 +12,12 @@ import {
 	quizInputObject,
 	quizInputProblems,
 	lectureExplainInputObject,
+	lectureProbeExplainInput,
+	lectureProbeQuizInput,
 	lectureQuizInputObject,
 } from "../core/question-core.ts";
 import { coverageText, lectureCoverage, lectureQuestionProblems, lectureReadProblem, type LectureCoverage } from "../core/lecture-coverage.ts";
+import { assessmentQuestionProblems } from "../core/assessment-limits.ts";
 import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import type { ChatStore, JobStore } from "../core/ports.ts";
@@ -264,6 +267,39 @@ export const probeExplainTool: AgentTool<typeof explainInputBase> = {
 	},
 };
 
+/** Why this assessment question may not be posed (core/assessment-limits.ts), read fresh from the record. */
+function assessmentProblems(ctx: ProberToolContext, toolCallId: string, input: unknown): string[] {
+	const messages = ctx.chatStore.getChat(ctx.chatId)?.messages ?? [];
+	const topics = coverageOf(ctx)?.lectures.flatMap((l) => l.topics.map((t) => t.key)) ?? null;
+	return assessmentQuestionProblems(messages, toolCallId, topics, (input as { topic?: unknown }).topic);
+}
+
+/** The assessment quiz of one request: the authoring contract plus the question limits; a lecture session's calls carry `topic`. */
+function probeQuizToolFor(ctx: ProberToolContext): AgentTool<typeof probeQuizInputSchema> {
+	return {
+		...probeQuizTool,
+		parameters: coverageOf(ctx) ? (lectureProbeQuizInput as unknown as typeof probeQuizInputSchema) : probeQuizInputSchema,
+		execute: async (toolCallId, input) => {
+			const problems = [...quizInputProblems(input), ...assessmentProblems(ctx, toolCallId, input)];
+			if (problems.length > 0) return invalidInputResult("probe", problems);
+			return questionResult();
+		},
+	};
+}
+
+/** The free-recall twin of the assessment quiz. */
+function probeExplainToolFor(ctx: ProberToolContext): AgentTool<typeof explainInputBase> {
+	return {
+		...probeExplainTool,
+		parameters: coverageOf(ctx) ? (lectureProbeExplainInput as unknown as typeof explainInputBase) : explainInputBase,
+		execute: async (toolCallId, input) => {
+			const problems = [...explainInputProblems(input), ...assessmentProblems(ctx, toolCallId, input)];
+			if (problems.length > 0) return invalidInputResult("recall", problems);
+			return questionResult();
+		},
+	};
+}
+
 /** The prober's registry context: the probe's own needs (probe_done —
  *  ProbeDoneContext) PLUS the job-dispatch wiring, since the owner ruling
  *  (2026-09-20) puts research + pdf in the probe phase's registry too. */
@@ -315,7 +351,7 @@ export function createProberTools(
 	// differently-typed literals makes the whole object's type a union —
 	// unusable as Record<string, AgentTool<any>> downstream).
 	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizTool };
+		mechanics === "free" ? { recall: probeExplainToolFor(ctx) } : { probe: probeQuizToolFor(ctx) };
 	// healToolRecord (owner, 2026-10-09 — the whitehead generalization):
 	// the standard argument heal over the WHOLE registry — every tool,
 	// not just the one the latest wobble incident landed on.
@@ -357,7 +393,7 @@ export function createProberTools(
 /** What this lecture session has covered, read fresh from the record and its jobs; null when it is no lecture session. */
 function coverageOf(ctx: { chatId: string; chatStore: ChatStore; jobStore?: JobStore }): LectureCoverage | null {
 	const record = ctx.chatStore?.getChat(ctx.chatId);
-	return record ? lectureCoverage(record.messages, ctx.jobStore?.listJobs(ctx.chatId) ?? []) : null;
+	return record?.messages ? lectureCoverage(record.messages, ctx.jobStore?.listJobs(ctx.chatId) ?? []) : null;
 }
 
 /** The teacher's look at the lecture's gaps: before moving on and before closing the lesson. */
@@ -367,8 +403,8 @@ function lectureCoverageTool(ctx: { chatId: string; chatStore: ChatStore; jobSto
 		name: "lecture_coverage",
 		label: "lecture coverage",
 		description:
-			"Lecture sessions: which pages of the chosen topics are unread and which topics have no check yet. Call it before you close the " +
-			"lesson and whenever you are unsure what is left.",
+			"Lecture sessions: which pages of the chosen topics are unread, which topics have no check yet, and which wrongly answered points " +
+			"still wait for their re-ask or stay open. Call it before you close the lesson and whenever you are unsure what is left.",
 		parameters: lectureCoverageInput,
 		execute: serverExecute("lecture_coverage", lectureCoverageInput, () => coverageText(coverageOf(ctx))),
 	};

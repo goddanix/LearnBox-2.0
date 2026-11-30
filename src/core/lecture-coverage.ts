@@ -23,6 +23,17 @@ export interface CoverageTopic {
 	covered: boolean;
 }
 
+/**
+ * A check the learner got wrong (question rules, 2026-11-30): `waiting` for its one re-ask, `open` once the re-ask was wrong too. The
+ * app can tell only for multiple choice (and for "I don't know"): free recall is graded in the teacher's reply.
+ */
+export interface MissedPoint {
+	topic: string;
+	pages: number[];
+	question: string;
+	state: "waiting" | "open";
+}
+
 export interface CoverageLecture {
 	id: string;
 	title: string;
@@ -42,6 +53,8 @@ export interface LectureCoverage {
 	readPages: number;
 	totalTopics: number;
 	coveredTopics: number;
+	/** Wrongly answered checks that are not settled yet. They do not stop a lesson from being complete. */
+	missed: MissedPoint[];
 	complete: boolean;
 }
 
@@ -94,18 +107,61 @@ function sessionLectures(messages: readonly unknown[]): Array<LectureContextData
 	return lectures.map((l, i) => ({ ...l, path: paths[i] ?? "" }));
 }
 
+/** The ids of the tool calls that were refused (an error result): such a question was never asked. */
+export function refusedCallIds(messages: readonly unknown[]): Set<string> {
+	return new Set((messages as readonly MessageLike[]).filter((m) => m.role === "toolResult" && m.isError && m.toolCallId).map((m) => m.toolCallId!));
+}
+
+interface AskedQuestion {
+	id: string;
+	name: string;
+	type: unknown;
+	topic: unknown;
+	pages: unknown;
+	question: unknown;
+	retry: boolean;
+}
+
 /** The question calls the tools accepted (a refused call has an error result; a pending one has no result yet). */
-function acceptedQuestions(messages: readonly unknown[]): Array<{ type: unknown; topic: unknown }> {
-	const refused = new Set((messages as readonly MessageLike[]).filter((m) => m.role === "toolResult" && m.isError && m.toolCallId).map((m) => m.toolCallId!));
-	const out: Array<{ type: unknown; topic: unknown }> = [];
+function acceptedQuestions(messages: readonly unknown[]): AskedQuestion[] {
+	const refused = refusedCallIds(messages);
+	const out: AskedQuestion[] = [];
 	for (const m of messages as readonly MessageLike[]) {
 		if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
-		for (const block of m.content as Array<{ type?: string; id?: string; name?: string; arguments?: { type?: unknown; topic?: unknown } }>) {
+		for (const block of m.content as Array<{ type?: string; id?: string; name?: string; arguments?: { type?: unknown; topic?: unknown; pages?: unknown; question?: unknown; retry?: unknown } }>) {
 			if (block.type !== "toolCall" || (block.name !== "quiz" && block.name !== "explain") || (block.id && refused.has(block.id))) continue;
-			out.push({ type: block.arguments?.type, topic: block.arguments?.topic });
+			const args = block.arguments;
+			out.push({ id: block.id ?? "", name: block.name, type: args?.type, topic: args?.topic, pages: args?.pages, question: args?.question, retry: args?.retry === true || args?.retry === "true" });
 		}
 	}
 	return out;
+}
+
+/** How the learner's answer to a call came out; null = not answered (or skipped). A free-recall answer counts as wrong only as "I don't know". */
+function outcomeOf(messages: readonly unknown[], question: AskedQuestion): "right" | "wrong" | null {
+	const result = (messages as readonly MessageLike[]).find((m) => m.role === "toolResult" && !m.isError && m.toolCallId === question.id);
+	const answer = result?.details as { dismissed?: unknown; dontKnow?: unknown; correct?: unknown } | null | undefined;
+	if (!answer || answer.dismissed === true) return null;
+	if (answer.dontKnow === true) return "wrong";
+	return question.name === "quiz" && answer.correct === false ? "wrong" : "right";
+}
+
+/** The checks that were answered wrongly and are not settled: a re-ask (`retry`) on the same topic and pages settles or opens a miss. */
+function missedPoints(messages: readonly unknown[], questions: readonly AskedQuestion[]): MissedPoint[] {
+	const points: MissedPoint[] = [];
+	for (const q of questions) {
+		if (q.type === "predict" || typeof q.topic !== "string") continue;
+		const pages = parsePageSpec(q.pages) ?? [];
+		const outcome = outcomeOf(messages, q);
+		const earlier = q.retry ? points.findIndex((p) => p.state === "waiting" && p.topic === q.topic && p.pages.some((n) => pages.includes(n))) : -1;
+		if (earlier >= 0) {
+			if (outcome === "wrong") points[earlier]!.state = "open";
+			else if (outcome === "right") points.splice(earlier, 1);
+		} else if (outcome === "wrong") {
+			points.push({ topic: q.topic, pages, question: typeof q.question === "string" ? q.question : "", state: "waiting" });
+		}
+	}
+	return points;
 }
 
 /** The session's coverage, or null when it is not a lecture session. */
@@ -144,6 +200,7 @@ export function lectureCoverage(messages: readonly unknown[], jobs: readonly Job
 		readPages,
 		totalTopics: all.length,
 		coveredTopics,
+		missed: missedPoints(messages, questions),
 		complete: readPages === totalPages && coveredTopics === all.length,
 	};
 }
@@ -195,5 +252,13 @@ export function coverageText(coverage: LectureCoverage | null): string {
 			lines.push(`- [${t.key}] ${t.title} (pp. ${t.pageStart}-${t.pageEnd}): ${gaps}`);
 		}
 	}
+	const listed = (state: MissedPoint["state"], heading: string) => {
+		const points = coverage.missed.filter((p) => p.state === state);
+		if (points.length === 0) return;
+		lines.push("", heading);
+		for (const p of points) lines.push(`- [${p.topic}] p. ${pageRanges(p.pages)}: ${p.question.replace(/\s+/g, " ").slice(0, 200)}`);
+	};
+	listed("waiting", "Missed, waiting for their one re-ask (same topic and pages, retry: true):");
+	listed("open", "Missed twice, open (tell the learner; do not ask again):");
 	return lines.join("\n");
 }

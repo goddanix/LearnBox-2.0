@@ -92,6 +92,8 @@ export const LECTURE_DEPTH_GUIDE: Readonly<Record<LectureDepth, string>> = {
 /** The learner's pick for one session: lectures, topics, and a depth per topic. */
 export interface LectureSelection {
 	lectures: Array<{ id: string; topics: Array<{ id: string; depth?: LectureDepth }> }>;
+	/** Run the opening assessment before the plan (question rules, 2026-11-30). Absent = off: the lesson starts with the plan. */
+	assessment?: boolean;
 }
 
 /** One topic as the session carries it: the outline entry plus the chosen depth. */

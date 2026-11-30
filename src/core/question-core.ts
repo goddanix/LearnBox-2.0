@@ -347,11 +347,31 @@ const lectureSourceFields = {
 	}),
 };
 
+/** Marks the one re-ask of a missed point (question rules, 2026-11-30): the app uses it to tell waiting misses from open ones. */
+const retryField = {
+	retry: Type.Optional(
+		Type.Boolean({ description: "true only when this question asks a missed point once more (same topic, pages that include the missed ones)." }),
+	),
+};
+
+/** The assessment questions of a lecture session carry their topic: the app allows one per topic. */
+export const lectureProbeQuizInput = Type.Object({
+	topic: lectureSourceFields.topic,
+	...quizInputBase.properties,
+});
+
+/** The assessment recall of a lecture session. */
+export const lectureProbeExplainInput = Type.Object({
+	topic: lectureSourceFields.topic,
+	...explainInputBase.properties,
+});
+
 /** The teach quiz of a lecture session. */
 export const lectureQuizInputObject = Type.Object({
 	type: quizInputObject.properties.type,
 	nodeId: quizInputObject.properties.nodeId,
 	...lectureSourceFields,
+	...retryField,
 	...quizInputBase.properties,
 });
 
@@ -360,6 +380,7 @@ export const lectureExplainInputObject = Type.Object({
 	type: explainInputObject.properties.type,
 	nodeId: explainInputObject.properties.nodeId,
 	...lectureSourceFields,
+	...retryField,
 	...explainInputBase.properties,
 });
 

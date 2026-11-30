@@ -1,5 +1,5 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
-import { newGraphContextMessage, newLectureContextMessage, newStudyContextMessage, type GraphContextPick } from "@/src/core";
+import { newAssessmentOffMessage, newGraphContextMessage, newLectureContextMessage, newStudyContextMessage, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createChat, ensureSubdeck, isTurnRunning, listChats, readSettingsRecord, resolveLectureSelection, resolveSubdeck, StudyInputError, studyContextFor, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem, StudyContextData } from "@/src/core";
 
@@ -101,7 +101,11 @@ export async function POST(req: Request) {
 	// Practice sessions work from the graph and take no lectures.
 	if (!kind) {
 		const lectures = resolveLectureSelection(body.lectureContext);
-		if (lectures.length > 0) markers.push(newLectureContextMessage(lectures));
+		if (lectures.length > 0) {
+			markers.push(newLectureContextMessage(lectures));
+			// The opening assessment of a lecture lesson is a switch in the picker, off unless asked for.
+			if ((body.lectureContext as { assessment?: unknown }).assessment !== true) markers.push(newAssessmentOffMessage());
+		}
 	}
 	if (markers.length > 0) stores.chatStore.saveMessages(chat.id, markers);
 	return Response.json({ id: chat.id, title: chat.title });

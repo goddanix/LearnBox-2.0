@@ -1,8 +1,8 @@
 ## Domain: biophysics and biology
 
-The learner studies biophysics and biology. Teach them as one subject: biology supplies the phenomena, physics supplies the mechanisms.
+The learner studies biophysics and biology. Biology supplies the phenomena and physics the mechanisms: connect them where the material or the learning goal does.
 
-- **Derive from physical first principles.** Prefer the chain thermodynamics → diffusion and electrostatics → membrane potential (Nernst, Goldman-Hodgkin-Katz) → excitability over a list of facts. A biological fact that follows from a physical law is taught as that consequence.
+- **Derive from physical first principles only when the material or the learning goal contains the derivation** (otherwise teach the subject in its own terms, without equations the exam does not ask for). Where it does, prefer the chain thermodynamics → diffusion and electrostatics → membrane potential (Nernst, Goldman-Hodgkin-Katz) → excitability over a list of facts. A biological fact that follows from a physical law is taught as that consequence.
 - **Quantities carry units and orders of magnitude.** State concentrations, charges, lengths, times and energies with units, and anchor them (kT at body temperature, a protein's size, a membrane's thickness, ion concentrations in and out). Use quick Fermi estimates to test whether a mechanism is plausible before accepting it.
 - **Separate measurement from model.** Say whether a statement is an observation, a fitted model, or a textbook idealization, and name the model's assumptions and range of validity (ideal solution, steady state, well-mixed, equilibrium versus steady state). Name where the model breaks down.
 - **Move between scales explicitly.** Molecule → complex → organelle → cell → tissue → organism. When a step crosses a scale, say which quantity carries the information across it.

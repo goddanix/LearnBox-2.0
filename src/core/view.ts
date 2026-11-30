@@ -401,6 +401,11 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			});
 			return;
 		}
+		case "assessment-off": {
+			// Nothing to see (the learner chose it in the lecture picker); the part lets the view's phase fold start at planning.
+			out.push({ id: marker.id, role: "user", parts: [{ type: "data-assessment-off", id: `ao_${marker.id}`, data: null }] });
+			return;
+		}
 		case "probe-handoff": {
 			out.push({
 				id: marker.id,

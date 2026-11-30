@@ -5,7 +5,9 @@
  * 2026-09-26, the verdict death):
  *
  *   probe  — until the prober's `probe_done` call CONCLUDES (a clean
- *            toolResult for it; the assessment rides the call's arguments)
+ *            toolResult for it; the assessment rides the call's arguments).
+ *            A lesson started with the opening assessment switched off
+ *            (the `assessment-off` marker) has no probe phase at all.
  *   plan   — probe concluded, until teaching actually BEGINS
  *   teach  — the first quiz tool call tagged with a `nodeId` (a question
  *            ABOUT a plan node — probe quizzes carry no nodeId in their
@@ -76,6 +78,8 @@ function advance(
 ): Phase3 {
 	if (!parts) return phase;
 	for (const part of parts) {
+		// A lesson started without the opening assessment plans from the start.
+		if (phase === "probe" && part.type === "data-assessment-off") phase = "plan";
 		// STRICTLY SEQUENTIAL: probe → plan only via a concluded probe_done,
 		// plan → teach only via the first nodeId-tagged quiz CALL (the call,
 		// not its answer — an errored-and-retried call still proves teaching
@@ -166,6 +170,7 @@ export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number): 
 	for (let i = 0; i <= last; i++) {
 		const m = messages[i]!;
 		const role = (m as { role?: string }).role;
+		if (role === "custom" && (m as { customType?: string }).customType === "assessment-off" && phase === "probe") phase = "plan";
 		if (role === "toolResult") {
 			const result = m as { toolName?: string; isError?: boolean };
 			if (

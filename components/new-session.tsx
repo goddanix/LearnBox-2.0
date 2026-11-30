@@ -97,6 +97,7 @@ export function DraftShell({
 	lecturePicker,
 	coursePicker,
 	overlay,
+	startsWithPlan = false,
 }: {
 	busy: boolean;
 	text: string;
@@ -127,6 +128,8 @@ export function DraftShell({
 	 *  the graph view (the overlay fills its column, never the sidebar).
 	 *  Passed as a node so the pick state stays in NewSession. */
 	overlay?: ReactNode;
+	/** Lecture topics picked with the opening assessment off: no questions before the plan. */
+	startsWithPlan?: boolean;
 }) {
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// draft text (via the parent's onChange — the truth lives there); the
@@ -194,7 +197,9 @@ export function DraftShell({
 									description={
 										mode === "practice"
 											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
-											: "The teacher will open by probing what you already know."
+											: startsWithPlan
+												? "The teacher will start with the plan for your lecture topics."
+												: "The teacher will open by probing what you already know."
 									}
 								/>
 							</ConversationContent>
@@ -312,6 +317,13 @@ export function NewSession({
 		lecturePickRef.current = next;
 		setLecturePick(next);
 	}, []);
+	// The opening assessment of a lecture lesson: off unless switched on in the dialog (mirrored in a ref like the pick).
+	const [assessment, setAssessment] = useState(false);
+	const assessmentRef = useRef(false);
+	const applyAssessment = (next: boolean) => {
+		assessmentRef.current = next;
+		setAssessment(next);
+	};
 	const [lecturesOpen, setLecturesOpen] = useState(false);
 	// The study course of the lesson, and the flashcards it starts from (cards belong to their
 	// course: choosing another one drops them). Mirrored in a ref like the other picks.
@@ -388,7 +400,7 @@ export function NewSession({
 			fetch,
 			mode === "practice" ? "practice" : undefined,
 			mode === "practice" ? picksRef.current : undefined,
-			mode === "practice" ? undefined : pickRequest(lecturePickRef.current),
+			mode === "practice" ? undefined : pickRequest(lecturePickRef.current, assessmentRef.current),
 			mode === "practice" ? undefined : studyWithSubdeck(studyRef.current, subdeckRef.current, draft),
 		)
 			.then((target) => {
@@ -406,6 +418,7 @@ export function NewSession({
 				onChange={applyText}
 				onSend={send}
 				mode={mode}
+				startsWithPlan={countPick(lecturePick).topics > 0 && !assessment}
 				picks={picks}
 				onOpenPicker={openPicker}
 				onClearPicks={() => applyPicks([])}
@@ -481,7 +494,7 @@ export function NewSession({
 					)
 				}
 			/>
-			<LecturesDialog open={lecturesOpen} onClose={() => setLecturesOpen(false)} pick={lecturePick} onPick={applyLecturePick} />
+			<LecturesDialog open={lecturesOpen} onClose={() => setLecturesOpen(false)} pick={lecturePick} onPick={applyLecturePick} assessment={assessment} onAssessment={applyAssessment} />
 			{/* First-run setup: the send interception's landing surface — stage
 			    1 is the self-contained first-key screen (zero-keys wave). */}
 			<SetupDialog

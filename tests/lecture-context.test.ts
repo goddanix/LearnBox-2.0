@@ -172,7 +172,7 @@ describe("POST /api/chats with a lecture pick", () => {
 
 	it("puts the lecture marker first in the new session", async () => {
 		const { id } = await readyLecture("e");
-		const chat = await post({ title: "Membrane exam", lectureContext: { lectures: [{ id, topics: [{ id: "t2", depth: "derivation" }] }] } });
+		const chat = await post({ title: "Membrane exam", lectureContext: { assessment: true, lectures: [{ id, topics: [{ id: "t2", depth: "derivation" }] }] } });
 		const messages = await messagesOf(chat.id);
 		assert.equal(messages.length, 1);
 		const marker = messages[0] as LhMarkerMessage;
@@ -185,9 +185,21 @@ describe("POST /api/chats with a lecture pick", () => {
 		const chat = await post({
 			title: "Both",
 			graphContext: { propositions: [{ id: "n1", name: "Diffusion", statement: "Particles spread down a gradient." }] },
-			lectureContext: { lectures: [{ id, topics: [{ id: "t1" }] }] },
+			lectureContext: { assessment: true, lectures: [{ id, topics: [{ id: "t1" }] }] },
 		});
 		assert.deepEqual((await messagesOf(chat.id)).map((m) => (m as LhMarkerMessage).customType), ["graph-context", "lecture-context"]);
+	});
+
+	it("starts without the opening assessment unless the pick asks for it", async () => {
+		const { id } = await readyLecture("h");
+		const pick = { lectures: [{ id, topics: [{ id: "t1" }] }] };
+		for (const lectureContext of [pick, { ...pick, assessment: false }, { ...pick, assessment: "yes" }]) {
+			const messages = await messagesOf((await post({ title: "Off", lectureContext })).id);
+			assert.deepEqual(messages.map((m) => (m as LhMarkerMessage).customType), ["lecture-context", "assessment-off"]);
+			assert.equal(natives.isTeaching(messages), true);
+		}
+		const asked = await messagesOf((await post({ title: "On", lectureContext: { ...pick, assessment: true } })).id);
+		assert.equal(natives.isTeaching(asked), false);
 	});
 
 	it("writes no marker for an empty or invalid pick, and none on a practice session", async () => {

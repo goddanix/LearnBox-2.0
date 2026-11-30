@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { CheckIcon, ChevronRightIcon, FileTextIcon, UploadIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useBackdropDismiss } from "@/components/backdrop-dismiss";
+import { Toggle } from "@/components/settings/controls";
 import { LECTURE_DEPTHS, DEFAULT_LECTURE_DEPTH, type LectureDepth, type LectureSelection, type LectureSource } from "@/src/core";
 
 /**
@@ -80,9 +81,10 @@ export function countPick(pick: LecturePick): { topics: number; lectures: number
 	return { topics: lectures.reduce((n, t) => n + Object.keys(t).length, 0), lectures: lectures.length };
 }
 
-/** The request body's `lectureContext` — ids and depths only; the server reads the text from the outlines. */
-export function pickRequest(pick: LecturePick): LectureSelection {
+/** The request body's `lectureContext` — ids, depths and the assessment switch; the server reads the text from the outlines. */
+export function pickRequest(pick: LecturePick, assessment = false): LectureSelection {
 	return {
+		...(assessment ? { assessment: true } : {}),
 		lectures: Object.entries(pick)
 			.filter(([, topics]) => Object.keys(topics).length > 0)
 			.map(([id, topics]) => ({ id, topics: Object.entries(topics).map(([topicId, depth]) => ({ id: topicId, depth })) })),
@@ -184,11 +186,16 @@ export function LecturesDialog({
 	onClose,
 	pick,
 	onPick,
+	assessment,
+	onAssessment,
 }: {
 	open: boolean;
 	onClose: () => void;
 	pick: LecturePick;
 	onPick: (next: LecturePick) => void;
+	/** The opening assessment of this lesson: off unless the learner switches it on. */
+	assessment: boolean;
+	onAssessment: (next: boolean) => void;
 }) {
 	const library = useLectureLibrary(open);
 	const backdropDismiss = useBackdropDismiss(onClose);
@@ -227,6 +234,8 @@ export function LecturesDialog({
 				onOutline={(id) => void library.outline(id)}
 				onRemove={(id) => void library.remove(id)}
 				onPick={onPick}
+				assessment={assessment}
+				onAssessment={onAssessment}
 				onClose={onClose}
 			/>
 		</div>,
@@ -244,6 +253,8 @@ export function LecturesBody({
 	onOutline,
 	onRemove,
 	onPick,
+	assessment = false,
+	onAssessment,
 	onClose,
 }: {
 	sources: readonly LectureSource[];
@@ -254,6 +265,8 @@ export function LecturesBody({
 	onOutline: (id: string) => void;
 	onRemove: (id: string) => void;
 	onPick: (next: LecturePick) => void;
+	assessment?: boolean;
+	onAssessment?: (next: boolean) => void;
 	onClose: () => void;
 }) {
 	const fileInput = useRef<HTMLInputElement>(null);
@@ -270,8 +283,8 @@ export function LecturesBody({
 		>
 			<h2 className="text-sm font-semibold text-foreground">Lectures</h2>
 			<p className="mt-1.5 text-sm text-muted-foreground">
-				Add your lecture PDFs once. Learnbox outlines each into topics; pick the topics and the depth for this session, and the
-				probe measures you against exactly those. The lectures are what there is to learn, not what you already know.
+				Add your lecture PDFs once. Learnbox outlines each into topics; pick the topics and the depth for this session. The
+				lectures are what there is to learn, not what you already know.
 			</p>
 
 			<button
@@ -321,6 +334,18 @@ export function LecturesBody({
 					<LectureRow key={source.id} source={source} pick={pick} onOutline={onOutline} onRemove={onRemove} onPick={onPick} />
 				))}
 			</div>
+
+			{counts.topics > 0 && (
+				<div data-testid="lectures-assessment" className="mt-4 flex items-center gap-3 border-t border-border/60 pt-3">
+					<div className="min-w-0 flex-1">
+						<div className="text-xs font-medium text-foreground">Opening assessment</div>
+						<div className="text-xs text-muted-foreground">
+							{assessment ? "Up to 6 questions before the plan, at most one per topic." : "Off: the lesson starts with the plan."}
+						</div>
+					</div>
+					<Toggle label="Opening assessment" checked={assessment} onChange={(next) => onAssessment?.(next)} />
+				</div>
+			)}
 
 			<div className="mt-4 flex items-center gap-3">
 				<span data-testid="lectures-count" className="min-w-0 flex-1 truncate text-xs text-muted-foreground">

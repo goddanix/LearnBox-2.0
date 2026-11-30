@@ -21,8 +21,8 @@ import { Type, type Static } from "typebox";
 export interface ProbeStrand {
 	/** Name/description of the strand (e.g. "the derivative as a limit"). */
 	strand: string;
-	/** Free-form: where the learner's edge sits on this strand — floor,
-	 *  ceiling, misconceptions found, what to build from. */
+	/** Free-form: what the learner showed on this strand (or that it was not
+	 *  measured), misconceptions seen, what to build from. */
 	assessment: string;
 }
 
@@ -55,8 +55,8 @@ export const probeDoneInputSchema = Type.Object({
 					}),
 					assessment: Type.String({
 						description:
-							"Where his edge sits on this strand: the floor (what he reliably gets right), the ceiling (where it runs out), " +
-							"misconceptions found, and what the lesson should build from.",
+							"What he showed on this strand, or that it was not measured; misconceptions seen; and what the lesson should " +
+							"build from.",
 					}),
 				}),
 				{ minItems: 1, description: "Every strand the planned lesson will depend on, each with your read of his edge on it." },

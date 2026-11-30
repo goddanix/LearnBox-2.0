@@ -208,6 +208,13 @@ export const HANDOFF_TEXT =
 	"Take your time here and really think this through. " +
 	"When it's genuinely reasoned out, call plan_init and present the plan; I'll accept it or ask for changes.";
 
+/** The model-facing text of the `assessment-off` marker (question rules, 2026-11-30): a lecture lesson started without the opening
+ *  assessment is taught from its first turn, and this takes the place of the handoff. */
+export const ASSESSMENT_OFF_TEXT =
+	"[Session context] — the learner switched the opening assessment off for this session. Do not assess before teaching: this " +
+	"overrides \"measure first\". Treat every chosen topic as new. Start with the plan: take your time to reason out how to teach " +
+	"it, then call plan_init and present the plan; the learner accepts it or asks for changes.";
+
 /** The question nudge (owner, 2026-11-11: "ich möchte die Frage immer als Fragemodul mit Anklicken haben"): the model-facing text
  *  of the hidden `question-nudge` marker. A teach turn that ends without any tool call while the lesson is mid-plan gets this ONE
  *  more call (at most twice per run — see core/question-guard.ts): a question written as text can never be answered in the dock.

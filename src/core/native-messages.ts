@@ -37,6 +37,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import { QUESTION_TOOLS } from "./pending.ts";
 import {
+	ASSESSMENT_OFF_TEXT,
 	CONCLUDE_ACK_TEXT,
 	HANDOFF_TEXT,
 	NEXT_PROBLEM_TEXT,
@@ -71,6 +72,7 @@ export interface LhMarkerMessage {
 		| "graph-context"
 		| "lecture-context"
 		| "study-context"
+		| "assessment-off"
 		| "probe-handoff"
 		| "subagent-steer"
 		| "subagent-abort"
@@ -341,6 +343,12 @@ export function newLectureContextMessage(lectures: readonly SessionLecture[]): L
 	};
 }
 
+/** The lesson was started without the opening assessment: a quiet marker after the lecture context. The UI renders nothing for it;
+ *  the phase folds read it as "planning from the start". */
+export function newAssessmentOffMessage(): LhMarkerMessage {
+	return { id: newMessageId(), role: "custom", customType: "assessment-off", content: ASSESSMENT_OFF_TEXT, display: false, details: null, timestamp: Date.now() };
+}
+
 /** The learner's thinking submission (ONE send lane, owner round
  *  2026-10-05): the register is no longer declared by a button — the
  *  model READS the text to tell working traces from claimed answers. The
@@ -596,6 +604,41 @@ function resultIdsFrom(messages: readonly AgentMessage[]): Set<string> {
 	return ids;
 }
 
+/** The room for the learner's older messages beside a compaction summary. */
+export const KEPT_LEARNER_CHARS = 8_000;
+
+/** The heading those messages carry on the wire. */
+export const KEPT_LEARNER_HEADING = "[The learner's own messages from before this summary, word for word. Their instructions still apply.]";
+
+/**
+ * The learner's typed messages from before a compaction cut, word for word (question rules, 2026-11-30: a summary dropped the learner's
+ * instructions about how to be asked): the first one always (cut to the room if it alone is longer), then the newest that still fit, in
+ * their original order. "" when there are none. Lessons only — a practice session is left as it was.
+ */
+function keptLearnerMessages(messages: readonly LhMessage[], cut: number): string {
+	if (messages.some((m) => m.role === "assistant" && (m as AssistantMessage).content.some((b) => b.type === "toolCall" && b.name === PRACTICE_PROBLEM_TOOL))) return "";
+	const texts: string[] = [];
+	for (let i = 0; i < cut; i++) {
+		const m = messages[i]!;
+		if (m.role !== "user") continue;
+		const content = (m as UserMessage).content;
+		const text = (typeof content === "string" ? content : content.map((c) => (c.type === "text" ? c.text : "")).join("\n")).trim();
+		if (text) texts.push(text);
+	}
+	if (texts.length === 0) return "";
+	if (texts[0]!.length > KEPT_LEARNER_CHARS) texts[0] = `${texts[0]!.slice(0, KEPT_LEARNER_CHARS)}…[cut here]`;
+	const keep = new Set<number>([0]);
+	let used = texts[0]!.length;
+	for (let i = texts.length - 1; i > 0; i--) {
+		if (used + texts[i]!.length > KEPT_LEARNER_CHARS) continue;
+		keep.add(i);
+		used += texts[i]!.length;
+	}
+	const kept = texts.filter((_, i) => keep.has(i));
+	const omitted = texts.length - kept.length;
+	return [KEPT_LEARNER_HEADING, ...kept, ...(omitted > 0 ? [`(${omitted} further message${omitted === 1 ? "" : "s"} not repeated here.)`] : [])].join("\n\n---\n\n");
+}
+
 /**
  * AgentMessage[] → the provider wire (the agent's convertToLlm — required
  * by pi-agent-core's loop config, the ONE place model-facing decisions
@@ -628,9 +671,10 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 		const kept = keptIndexFor(lhMessages, active);
 		if (kept > 0) {
 			start = kept;
+			const own = keptLearnerMessages(lhMessages, kept);
 			head = {
 				role: "user",
-				content: [{ type: "text", text: active.content }],
+				content: [{ type: "text", text: own ? `${active.content}\n\n${own}` : active.content }],
 				timestamp: active.timestamp,
 			};
 		}
@@ -733,6 +777,11 @@ export function hasProbeDone(messages: readonly LhMessage[]): boolean {
 	return false;
 }
 
+/** Which agent a lesson turn gets: the teacher once the assessment is concluded, or from the first turn when it was switched off. */
+export function isTeaching(messages: readonly LhMessage[]): boolean {
+	return hasProbeDone(messages) || messages.some((m) => m.role === "custom" && (m as LhMarkerMessage).customType === "assessment-off");
+}
+
 /** Every toolResult id in the record — answer-event validation (the call
  *  must be a DANGLING question call, not an already-answered one). */
 export function answeredCallIds(messages: readonly LhMessage[]): Set<string> {
@@ -788,7 +837,7 @@ export function nativeInputCause(message: AgentMessage, history: readonly AgentM
 	if (message.role === "custom") {
 		if (["probe-handoff", "subagent-steer", "subagent-abort"].includes(message.customType)) return "automatic";
 		if (["practice-thinking", "practice-next"].includes(message.customType)) return "learner";
-		return ["graph-context", "lecture-context", "study-context", "plan-block", "problem-dismissed", "question-nudge", "compaction"].includes(message.customType) ? "neutral" : "unrecognizable";
+		return ["graph-context", "lecture-context", "study-context", "assessment-off", "plan-block", "problem-dismissed", "question-nudge", "compaction"].includes(message.customType) ? "neutral" : "unrecognizable";
 	}
 	if (message.role === "toolResult") {
 		if (!(QUESTION_TOOLS as readonly string[]).includes(message.toolName) || message.isError || message.details == null || (message.details as { dismissed?: boolean }).dismissed) return "neutral";
