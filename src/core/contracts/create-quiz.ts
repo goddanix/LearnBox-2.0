@@ -1,7 +1,7 @@
 /**
  * Practice quiz contracts (Learnbox 2.0, 2026-11, workflow slice 3): a QUIZ RUN is a set of MC questions Claude writes FOR A COURSE
- * (from its flashcards, weak ones first) in MedAnki's exam style — four statements A–D, positive/negative question pairs, one to
- * three correct — that the learner answers one by one on a quiz screen. The run is saved as it goes (a question's answer is kept
+ * (from its flashcards, weak ones first) in the style of the learner's mock test — "Which statements about X are correct?", four
+ * statements A–D in random order, one to three of them true — that the learner answers one by one on a quiz screen. The run is saved as it goes (a question's answer is kept
  * when it is checked), so it can be left and reopened; at the end it shows a score, and wrong questions can be added to the course
  * as MC cards. Nothing here touches the schedule of the learner's existing cards.
  *
@@ -19,9 +19,12 @@ export const QUIZ_LENGTHS = [10, 20, 30] as const;
 export type QuizLength = (typeof QUIZ_LENGTHS)[number];
 export const DEFAULT_QUIZ_LENGTH: QuizLength = 20;
 
-/** Cards one batch of questions is written from, and the questions it asks for (two positive/negative pairs). */
+/** Cards one batch of questions is written from, and the questions it asks for. */
 export const QUIZ_BATCH_CARDS = 8;
 export const QUIZ_BATCH_QUESTIONS = 4;
+
+/** The longest "Leave out" text of the start panel. */
+export const QUIZ_LEAVE_OUT_CHARS = 300;
 
 /** What a run is about: the course's weak spots (cards it has lapsed), the whole course, or one subdeck. */
 export type QuizScope = { kind: "weak" } | { kind: "course" } | { kind: "subdeck"; subdeck: string };
@@ -60,6 +63,8 @@ export interface QuizRun {
 	id: string;
 	courseId: string;
 	scope: QuizScope;
+	/** What the learner told this run to leave out; absent when nothing. */
+	leaveOut?: string;
 	/** Questions asked for on the start panel. */
 	length: number;
 	/** Questions the plan will write: fewer than `length` when the scope has too few cards. */
@@ -116,5 +121,7 @@ export interface QuizStartInfo {
 	/** Live cards in the subdecks that are on. */
 	total: number;
 	subdecks: Array<{ name: string; total: number }>;
+	/** What the course's newest run was told to leave out ("" when nothing): the start panel offers it again. */
+	leaveOut: string;
 	runs: QuizRunSummary[];
 }

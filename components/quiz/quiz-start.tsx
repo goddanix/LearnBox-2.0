@@ -8,13 +8,13 @@ import { SidebarToggle } from "@/components/sidebar";
 import { studyApi as api, postJson } from "@/components/study/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { DEFAULT_QUIZ_LENGTH, QUIZ_LENGTHS, scopeLabel } from "@/src/core";
+import { DEFAULT_QUIZ_LENGTH, QUIZ_LEAVE_OUT_CHARS, QUIZ_LENGTHS, scopeLabel } from "@/src/core";
 import type { QuizRunSummary, QuizScope, QuizStartInfo } from "@/src/core";
 
 /**
  * The start panel of a practice quiz (Learnbox 2.0, 2026-11, workflow slice 3): what to practice (the weak spots, the whole course,
- * one subdeck) and how many questions (10 / 20 / 30), then "Start" — Claude writes the questions in the background and the quiz screen
- * opens at once. Below: the runs of the course so far.
+ * one subdeck), how many questions (10 / 20 / 30) and optionally what to leave out (offered again next time), then "Start" — Claude
+ * writes the questions in the background and the quiz screen opens at once. Below: the runs of the course so far.
  */
 export function QuizStart({ courseId }: { courseId: string }) {
 	const router = useRouter();
@@ -23,6 +23,8 @@ export function QuizStart({ courseId }: { courseId: string }) {
 	const [kind, setKind] = useState<QuizScope["kind"] | null>(null);
 	const [subdeck, setSubdeck] = useState("");
 	const [length, setLength] = useState<number>(DEFAULT_QUIZ_LENGTH);
+	// null while untouched: the field then shows what the course's newest run left out
+	const [leaveOut, setLeaveOut] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 
 	useEffect(() => {
@@ -48,6 +50,7 @@ export function QuizStart({ courseId }: { courseId: string }) {
 	const subdeckName = subdeck || info?.subdecks[0]?.name || "";
 	const cardsInScope = !info ? 0 : chosen === "weak" ? info.weak : chosen === "course" ? info.total : (info.subdecks.find((s) => s.name === subdeckName)?.total ?? 0);
 	const canStart = Boolean(info) && cardsInScope > 0 && !busy;
+	const leaveOutText = leaveOut ?? info?.leaveOut ?? "";
 
 	async function start() {
 		if (!info) return;
@@ -55,7 +58,7 @@ export function QuizStart({ courseId }: { courseId: string }) {
 		setBusy(true);
 		setError(null);
 		try {
-			const out = await api<{ id: string }>("/api/study/quiz", postJson({ courseId: info.course.id, scope, length }));
+			const out = await api<{ id: string }>("/api/study/quiz", postJson({ courseId: info.course.id, scope, length, leaveOut: leaveOutText.trim() }));
 			router.push(`/quiz/${encodeURIComponent(out.id)}`);
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
@@ -151,6 +154,20 @@ export function QuizStart({ courseId }: { courseId: string }) {
 								</div>
 								<p className="text-xs text-muted-foreground">Fewer when the scope has too few cards. Writing takes a minute or two; you can start as soon as the first questions are in.</p>
 							</fieldset>
+
+							<label className="flex flex-col gap-2">
+								<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Leave out (optional)</span>
+								<input
+									type="text"
+									className="h-9 rounded-lg border bg-card px-3 text-sm"
+									placeholder="e.g. nerves, blood vessels"
+									maxLength={QUIZ_LEAVE_OUT_CHARS}
+									value={leaveOutText}
+									onChange={(e) => setLeaveOut(e.target.value)}
+									data-testid="quiz-leave-out"
+								/>
+								<span className="text-xs text-muted-foreground">Claude writes no questions about these topics. Remembered for this course.</span>
+							</label>
 
 							<div className="flex items-center gap-3">
 								<Button disabled={!canStart} onClick={() => void start()} data-testid="quiz-start-button">

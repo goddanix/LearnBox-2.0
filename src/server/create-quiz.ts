@@ -27,8 +27,10 @@ import { daysUntil } from "../core/deadline.ts";
 import { isArchived } from "../core/card-archive.ts";
 import {
 	adoptableQuestions,
+	cleanLeaveOut,
 	cleanQuizLength,
 	cleanQuizScope,
+	drawCorrectCounts,
 	judgeMcq,
 	numbered,
 	planQuiz,
@@ -163,6 +165,7 @@ export function quizStartInfo(courseId: string, deps: QuizDeps = defaultQuizDeps
 		weak: all.filter((c) => c.lapses >= 1).length,
 		total: all.length,
 		subdecks: [...subdecks].map(([name, total]) => ({ name, total })).sort((a, b) => a.name.localeCompare(b.name)),
+		leaveOut: deps.quizzes.list().find((r) => r.courseId === courseId)?.leaveOut ?? "",
 		runs: quizRuns(courseId, deps),
 	};
 }
@@ -195,6 +198,7 @@ export interface StartQuizInput {
 	courseId: string;
 	scope: unknown;
 	length?: unknown;
+	leaveOut?: unknown;
 }
 
 /** Plan a run and begin writing its questions; the returned record is the run as it starts (state "writing"). `settled` ends when the writing has. */
@@ -203,6 +207,7 @@ export function startQuiz(input: StartQuizInput, deps: QuizDeps = defaultQuizDep
 	const scope = cleanQuizScope(input.scope);
 	if (!scope) throw new CreateInputError("Choose what to practice: the weak spots, the whole course or one subdeck", 400);
 	const length = cleanQuizLength(input.length);
+	const leaveOut = cleanLeaveOut(input.leaveOut);
 	const today = clockAt(deps.now()).today;
 	const reviews = groupReviews(deps.study.readReviews());
 	const pool = poolOf(course, deps.study.readCards(), reviews, today, scope).filter((c) => {
@@ -222,6 +227,7 @@ export function startQuiz(input: StartQuizInput, deps: QuizDeps = defaultQuizDep
 		id: `qz_${at.getTime().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
 		courseId: course.id,
 		scope,
+		...(leaveOut ? { leaveOut } : {}),
 		length,
 		planned: plan.reduce((n, b) => n + b.questions, 0),
 		state: "writing",
@@ -261,7 +267,7 @@ async function writeQuiz(
 			const result = answers[next]!;
 			deps.quizzes.update(runId, (r) => {
 				if ("raw" in result) {
-					const fresh = questionsFromAnswer(result.raw, batch, (id) => topics.get(id), r.questions);
+					const fresh = questionsFromAnswer(result.raw, batch, (id) => topics.get(id), r.questions, deps.rng);
 					r.questions.push(...numbered(fresh, r.questions.length));
 				}
 				r.batches.done += 1;
@@ -277,7 +283,16 @@ async function writeQuiz(
 				const cards = batch.cardIds.flatMap((id) => (faces.has(id) ? [faces.get(id)!] : []));
 				const avoid = deps.quizzes.read(runId)?.questions.map((q) => q.question) ?? [];
 				const raw = await askJson(deps, {
-					prompt: quizBatchPrompt({ courseName: course.name, exam, scope: scopeLabel(run0.scope), cards, questions: batch.questions, avoid }),
+					prompt: quizBatchPrompt({
+						courseName: course.name,
+						exam,
+						scope: scopeLabel(run0.scope),
+						cards,
+						questions: batch.questions,
+						avoid,
+						correctCounts: drawCorrectCounts(batch.questions, deps.rng),
+						leaveOut: run0.leaveOut,
+					}),
 					system: quizSystemPrompt(batch.questions),
 					cwd: deps.create.workDir(`quiz_${runId}`),
 					model: QUIZ_MODEL,

@@ -6,14 +6,16 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { mcqSystemPrompt, MCQ_PAIR_FORMAT, MCQ_STYLE, MCQ_STYLE_REST } from "../src/agent/create/mcq-prompts.ts";
+import { mcqSystemPrompt, MCQ_EVIDENCE_RULES, MCQ_PAIR_FORMAT, MCQ_STYLE, MCQ_STYLE_REST } from "../src/agent/create/mcq-prompts.ts";
 import { quizBatchPrompt, quizSystemPrompt } from "../src/agent/create/quiz-prompts.ts";
 import type { QuizQuestion, QuizRun } from "../src/core/contracts/create-quiz.ts";
 import {
 	adoptableQuestions,
+	cleanLeaveOut,
 	cleanQuizLength,
 	cleanQuizScope,
 	dominantTopic,
+	drawCorrectCounts,
 	judgeMcq,
 	numbered,
 	planQuiz,
@@ -22,6 +24,7 @@ import {
 	quizCardId,
 	quizProgress,
 	scopeLabel,
+	shuffleStatements,
 	summarizeRun,
 	weakTopics,
 	type QuizPoolCard,
@@ -150,8 +153,9 @@ describe("planning the batches", () => {
 describe("what Claude wrote", () => {
 	const batch = { cardIds: ["c1", "c2", "c3"], questions: 2 };
 	const topicOf = (id: string) => (id === "c3" ? "Nerves" : "Bones");
-	const good = (text: string, cards?: unknown) => ({
-		question: text,
+	const asks = (topic: string) => `Which statements about ${topic} are correct?`;
+	const good = (topic: string, cards?: unknown) => ({
+		question: asks(topic),
 		options: { A: "one", B: "two", C: "three", D: "four" },
 		correct: ["B", "D"],
 		explanation: "A incorrect.\nB correct.\nC incorrect.\nD correct.",
@@ -159,7 +163,7 @@ describe("what Claude wrote", () => {
 	});
 
 	it("keeps the good questions with their cards and subdeck, numbered after the ones already in the run", () => {
-		const fresh = questionsFromAnswer({ questions: [good("First?", ["c1", "c2"]), good("Second?", ["c3"])] }, batch, topicOf, []);
+		const fresh = questionsFromAnswer({ questions: [good("first", ["c1", "c2"]), good("second", ["c3"])] }, batch, topicOf, []);
 		assert.equal(fresh.length, 2);
 		assert.deepEqual(fresh[0]!.cardIds, ["c1", "c2"]);
 		assert.equal(fresh[0]!.topic, "Bones");
@@ -168,17 +172,79 @@ describe("what Claude wrote", () => {
 	});
 
 	it("drops a broken question quietly, and cards it names that are not in the batch", () => {
-		const fresh = questionsFromAnswer({ questions: [{ question: "No options" }, good("Fine?", ["zzz", "c2"]), good("Names nothing valid?", ["zzz"]), good("Not a list?", "c1")] }, { ...batch, questions: 5 }, topicOf, []);
-		assert.deepEqual(fresh.map((x) => x.question), ["Fine?", "Names nothing valid?", "Not a list?"]);
+		const fresh = questionsFromAnswer({ questions: [{ question: "No options" }, good("fine", ["zzz", "c2"]), good("names nothing valid", ["zzz"]), good("not a list", "c1")] }, { ...batch, questions: 5 }, topicOf, []);
+		assert.deepEqual(fresh.map((x) => x.question), [asks("fine"), asks("names nothing valid"), asks("not a list")]);
 		assert.deepEqual(fresh[0]!.cardIds, ["c2"]);
 		assert.deepEqual(fresh[1]!.cardIds, ["c1", "c2", "c3"], "no valid card named: the whole batch");
 	});
 
 	it("asks for no more than the batch wants and repeats nothing the run has", () => {
-		const answer = { questions: [good("Same?"), good("Other?"), good("Third?")] };
+		const answer = { questions: [good("same"), good("other"), good("third")] };
 		assert.equal(questionsFromAnswer(answer, batch, topicOf, []).length, 2);
-		const existing = [{ question: "  same? " }];
-		assert.deepEqual(questionsFromAnswer(answer, batch, topicOf, existing).map((x) => x.question), ["Other?", "Third?"]);
+		const existing = [{ question: `  ${asks("SAME")} ` }];
+		assert.deepEqual(questionsFromAnswer(answer, batch, topicOf, existing).map((x) => x.question), [asks("other"), asks("third")]);
+	});
+
+	it("keeps only the one wording of the mock test", () => {
+		const worded = (question: string) => questionsFromAnswer({ questions: [{ ...good("x"), question }] }, batch, topicOf, []).length;
+		assert.equal(worded("Which statements about the maxillary sinus are correct?"), 1);
+		assert.equal(worded("Which Statements about the nasal conchae are correct?"), 1, "the mock test writes it so once");
+		for (const other of [
+			"Which of the following statements describe(s) the mandible?",
+			"Which statements about the mandible are NOT correct?",
+			"Which statements about the mandible are incorrect?",
+			"When considering the mandible, it should be noted that the ___",
+		]) {
+			assert.equal(worded(other), 0, other);
+		}
+	});
+
+	it("shuffles the statements, and the correct letters and the explanation's lines move with them", () => {
+		const written = {
+			question: asks("x"),
+			options: { A: "one", B: "two", C: "three", D: "four" },
+			correct: ["A" as const, "B" as const],
+			explanation: "A correct, because 1.\nB correct, because 2.\nC incorrect, because 3.\nD incorrect, because 4.",
+		};
+		const said = (q: typeof written) =>
+			(["A", "B", "C", "D"] as const).map((l, i) => `${q.options[l]}|${(q.correct as string[]).includes(l)}|${q.explanation.split("\n")[i]!.replace(/^[A-D] /, `${""}`)}`).sort();
+		const places = new Set<string>();
+		for (let seed = 1; seed <= 40; seed++) {
+			const shown = shuffleStatements(written, lcg(seed * 7919));
+			assert.deepEqual(said(shown), said(written), "every statement keeps its truth and its reason");
+			assert.deepEqual(shown.explanation.split("\n").map((l) => l[0]), ["A", "B", "C", "D"]);
+			assert.deepEqual(shown.correct, [...shown.correct].sort());
+			places.add(shown.correct.join(""));
+		}
+		assert.equal(places.size, 6, "two true statements land on every pair of places");
+	});
+
+	it("leaves a question as written when its explanation cannot be moved", () => {
+		const base = { question: asks("x"), options: { A: "one", B: "two", C: "three", D: "four" }, correct: ["A" as const] };
+		for (const explanation of [
+			"Only A is right.",
+			"A correct.\nB incorrect.\nC incorrect.",
+			"A correct.\nA incorrect.\nC incorrect.\nD incorrect.",
+			"A correct.\nB incorrect, see statement A.\nC incorrect.\nD incorrect.",
+		]) {
+			const question = { ...base, explanation };
+			assert.equal(shuffleStatements(question, () => 0), question, explanation);
+		}
+	});
+
+	it("draws one, two or three true statements for each question", () => {
+		assert.deepEqual(drawCorrectCounts(3, () => 0), [1, 1, 1]);
+		assert.deepEqual(drawCorrectCounts(2, () => 0.5), [2, 2]);
+		assert.deepEqual(drawCorrectCounts(2, () => 0.999999), [3, 3]);
+		const counts = drawCorrectCounts(300, lcg());
+		for (const n of [1, 2, 3]) assert.ok(counts.filter((c) => c === n).length > 60, `${n} comes up often enough`);
+		assert.ok(counts.every((c) => c >= 1 && c <= 3));
+	});
+
+	it("takes the leave-out text on one line, at most 300 characters, and nothing from anything else", () => {
+		assert.equal(cleanLeaveOut("  nerves,\n\tblood   vessels "), "nerves, blood vessels");
+		assert.equal(cleanLeaveOut("x".repeat(400)).length, 300);
+		for (const bad of [undefined, null, 4, ["nerves"], "   "]) assert.equal(cleanLeaveOut(bad), "");
 	});
 
 	it("reads anything that is not a list of questions as none", () => {
@@ -249,37 +315,48 @@ describe("the prompt", () => {
 		assert.ok(mcqSystemPrompt("en", 4).includes(MCQ_STYLE.replaceAll("{nQuestions}", "4").replaceAll("{language}", "")));
 	});
 
-	it("is the exam style for a stack of cards: English output, the number of questions, the cards-field and no page", () => {
+	it("is the mock test's style for a stack of cards: English output, the number of questions, the cards-field and no page", () => {
 		const system = quizSystemPrompt(6);
 		assert.match(system, /Write ALL cards in English/);
 		assert.ok(system.includes("Erstelle 6 Fragen"), "the number of questions");
-		assert.ok(system.includes("Which of the following statements describe(s) X?"), "the tuned wording of the positive form");
-		assert.ok(system.includes("do(es) NOT describe X?"), "and of the negative form");
+		assert.ok(system.includes('Jede Frage lautet IMMER: "Which statements about X are correct?"'));
+		assert.ok(system.includes("X ist EINE Struktur"));
+		assert.ok(system.includes("höchstens etwa 14 Wörter"));
+		assert.ok(system.includes("genau EIN Detail"));
+		assert.match(system, /Formuliere die Aussagen neu/);
 		assert.ok(system.includes('"cards": ["c12", "c40"]'));
 		assert.ok(!system.includes("{language}") && !system.includes("{nQuestions}"));
 	});
 
-	it("asks every topic ONCE: no pair of a positive and a negative question over the same statements (the explanation would give the second away)", () => {
+	it("has no negative form, no sentence completion, no pairs and no rule of its own on how many are true", () => {
 		const system = quizSystemPrompt(6);
+		for (const gone of ["describe(s)", "do(es) NOT", "do(es) not", "INCORRECT about", "When considering", "ZWEIMAL", "Mehrfachantworten", "teste Verständnis"]) {
+			assert.ok(!system.includes(gone), gone);
+		}
 		assert.ok(!system.includes(MCQ_PAIR_FORMAT.replaceAll("{nQuestions}", "6")), "the page generator's pair format is not in the quiz prompt");
-		assert.ok(!system.includes("ZWEIMAL"), "nothing tells the model to ask twice");
-		assert.ok(!system.includes("Paare aus positiv + negativ"));
-		assert.match(system, /jede Aussagengruppe nur EINMAL/);
-		assert.match(system, /Erstelle KEINE Paare/);
-		assert.match(system, /Nie beide Formen zu denselben Aussagen/);
 	});
 
-	it("still shares the rest of the tuned style with the PDF generator: several correct answers, the evidence rule, the JSON format", () => {
+	it("still shares the evidence, explanation and safety rules with the PDF generator, character for character", () => {
 		const system = quizSystemPrompt(6);
-		assert.ok(system.includes(MCQ_STYLE_REST), "the shared rest, character for character");
-		assert.match(system, /Mehrfachantworten BEWUSST einsetzen/);
+		assert.ok(system.includes(MCQ_EVIDENCE_RULES));
+		assert.ok(MCQ_STYLE_REST.includes(MCQ_EVIDENCE_RULES));
 		assert.match(system, /Antworte AUSSCHLIESSLICH mit einem JSON-Objekt/);
 	});
 
-	it("leaves the PDF generator's pairs alone", () => {
+	it("leaves the PDF generator's pairs and rule on several correct answers alone", () => {
 		const pdf = mcqSystemPrompt("en", 4);
 		assert.ok(pdf.includes("ZWEIMAL"));
+		assert.ok(pdf.includes("# Mehrfachantworten BEWUSST einsetzen"));
 		assert.equal(MCQ_STYLE, MCQ_PAIR_FORMAT + MCQ_STYLE_REST);
+	});
+
+	it("names the true statements per question and what to leave out, only when given", () => {
+		const bare = quizBatchPrompt({ courseName: "X", exam: null, scope: "Whole course", cards: [], questions: 2 });
+		assert.ok(!bare.includes("Richtige Aussagen je Frage") && !bare.includes("# Weglassen"));
+		const full = quizBatchPrompt({ courseName: "X", exam: null, scope: "Whole course", cards: [], questions: 2, correctCounts: [3, 1], leaveOut: "nerves" });
+		assert.match(full, /Richtige Aussagen je Frage \(vorgegeben, in dieser Reihenfolge\): Frage 1: 3, Frage 2: 1\./);
+		assert.match(full, /# Weglassen \(Vorgabe des Studierenden\)\nZu diesen Themen KEINE Fragen und keine Aussagen, weder richtige noch falsche: nerves\n/);
+		assert.ok(full.endsWith("Erstelle jetzt 2 Multiple-Choice-Fragen als JSON-Objekt."));
 	});
 
 	it("lists the cards with their ids, marks the weak ones, and names the exam and the questions to avoid", () => {

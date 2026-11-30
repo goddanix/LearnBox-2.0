@@ -55,8 +55,9 @@ function reviewsWithLapses(cardId: string, lapses: number): StudyReview[] {
 	return out;
 }
 
-const goodQuestion = (text: string, cards: string[]) => ({
-	question: text,
+/** A question about `topic` in the quiz's one wording. The tests' fixed rng (0.5) shows the statements in the order A, D, B, C. */
+const goodQuestion = (topic: string, cards: string[]) => ({
+	question: `Which statements about ${topic} are correct?`,
 	options: { A: "one", B: "two", C: "three", D: "four" },
 	correct: ["A", "C"],
 	explanation: "A correct.\nB incorrect.\nC correct.\nD incorrect.",
@@ -94,7 +95,7 @@ function setup(options: Options = {}) {
 		const call = ++calls;
 		const out = options.answer
 			? await options.answer(request, call)
-			: { questions: idsIn(request.prompt).slice(0, 4).map((id, i) => goodQuestion(`Which of the following statements describe(s) ${id} (${call}.${i})?`, [id])) };
+			: { questions: idsIn(request.prompt).slice(0, 4).map((id, i) => goodQuestion(`${id} (${call}.${i})`, [id])) };
 		if (out instanceof Error) throw out;
 		return { text: JSON.stringify(out), costUsd: 0, durationMs: 1 };
 	};
@@ -182,6 +183,50 @@ describe("starting a run", () => {
 		assert.match(requests[0]!.prompt, /Umfang der Übung: Whole course/);
 	});
 
+	it("names for every question how many statements are to be true, and shows them shuffled with their explanation", async () => {
+		const { deps, quizzes, requests } = setup();
+		const { run, settled } = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, deps);
+		await settled;
+		assert.match(requests[0]!.prompt, /Richtige Aussagen je Frage \(vorgegeben, in dieser Reihenfolge\): Frage 1: 2, Frage 2: 2, Frage 3: 2, Frage 4: 2\./);
+		const first = quizzes.read(run.id)!.questions[0]!;
+		assert.deepEqual(first.options, { A: "one", B: "four", C: "two", D: "three" });
+		assert.deepEqual(first.correct, ["A", "D"]);
+		assert.equal(first.explanation, "A correct.\nB incorrect.\nC incorrect.\nD correct.");
+	});
+
+	it("drops a question that is not worded as the quiz asks", async () => {
+		const { deps, quizzes } = setup({
+			answer: (request, call) => ({
+				questions: idsIn(request.prompt)
+					.slice(0, 4)
+					.map((id, i) => ({ ...goodQuestion(`${id} (${call})`, [id]), ...(i === 0 ? { question: `Which of the following statements do(es) NOT describe ${id}?` } : {}) })),
+			}),
+		});
+		const { run, settled } = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, deps);
+		await settled;
+		const done = quizzes.read(run.id)!;
+		assert.ok(done.questions.every((x) => x.question.startsWith("Which statements about ")));
+		assert.equal(done.questions.length, 8, "three of each of the first two batches, two of the last");
+	});
+
+	it("tells the model what to leave out, keeps it with the run and offers it for the next one", async () => {
+		const made = setup();
+		let minute = 0;
+		const deps: QuizDeps = { ...made.deps, now: () => new Date(NOW.getTime() + minute++ * 60_000) };
+		assert.equal(quizStartInfo("anat", deps).leaveOut, "", "nothing before the first run");
+		const first = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10, leaveOut: "  nerves,\n blood vessels " }, deps);
+		await first.settled;
+		assert.equal(made.quizzes.read(first.run.id)!.leaveOut, "nerves, blood vessels");
+		assert.ok(made.requests.every((r) => r.prompt.includes("weder richtige noch falsche: nerves, blood vessels\n")));
+		assert.equal(quizStartInfo("anat", deps).leaveOut, "nerves, blood vessels");
+
+		const second = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10, leaveOut: "" }, deps);
+		await second.settled;
+		assert.ok(!("leaveOut" in made.quizzes.read(second.run.id)!));
+		assert.ok(!made.requests.at(-1)!.prompt.includes("# Weglassen"));
+		assert.equal(quizStartInfo("anat", deps).leaveOut, "", "cleared stays cleared");
+	});
+
 	it("takes only the weak spots for the weak scope and tells the model which cards are weak", async () => {
 		const { deps, requests } = setup({ reviews: weakReviews(["c001", "c002", "c003"], 3) });
 		const { settled } = startQuiz({ courseId: "anat", scope: { kind: "weak" }, length: 10 }, deps);
@@ -208,7 +253,7 @@ describe("starting a run", () => {
 			answer: async (request, call) => {
 				const ids = idsIn(request.prompt);
 				if (call === 1) await gate; // the first batch is the slow one
-				return { questions: ids.slice(0, 4).map((id) => goodQuestion(`Batch ${call}: ${id}?`, [id])) };
+				return { questions: ids.slice(0, 4).map((id) => goodQuestion(`Batch ${call}: ${id}`, [id])) };
 			},
 		});
 		const { run, settled } = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, deps);
@@ -219,7 +264,7 @@ describe("starting a run", () => {
 		assert.equal(getQuiz(run.id, deps).live, true);
 		release();
 		await settled;
-		const texts = quizzes.read(run.id)!.questions.map((x) => x.question.split(":")[0]);
+		const texts = quizzes.read(run.id)!.questions.map((x) => x.question.match(/Batch \d/)![0]);
 		assert.deepEqual(texts, [...Array(4).fill("Batch 1"), ...Array(4).fill("Batch 2"), ...Array(2).fill("Batch 3")], "batches of 4, 4 and 2 questions");
 	});
 
@@ -230,7 +275,7 @@ describe("starting a run", () => {
 			concurrency: 1,
 			answer: async (request, call) => {
 				if (call === 2) await gate;
-				return { questions: idsIn(request.prompt).slice(0, 4).map((id) => goodQuestion(`Call ${call}: ${id}?`, [id])) };
+				return { questions: idsIn(request.prompt).slice(0, 4).map((id) => goodQuestion(`call ${call}: ${id}`, [id])) };
 			},
 		});
 		const { run, settled } = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, deps);
@@ -245,7 +290,7 @@ describe("starting a run", () => {
 	});
 
 	it("drops a question that repeats another one of the run", async () => {
-		const { deps, quizzes } = setup({ answer: (request) => ({ questions: idsIn(request.prompt).slice(0, 4).map((id) => goodQuestion("The very same question?", [id])) }) });
+		const { deps, quizzes } = setup({ answer: (request) => ({ questions: idsIn(request.prompt).slice(0, 4).map((id) => goodQuestion("the very same thing", [id])) }) });
 		const { run, settled } = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, deps);
 		await settled;
 		const done = quizzes.read(run.id)!;
@@ -313,8 +358,8 @@ describe("answering", () => {
 
 	it("judges the picked letters, keeps the answer, and counts it", async () => {
 		const { deps, id } = await ready();
-		let view = answerQuiz(id, { questionId: "q01", picked: ["C", "A"] }, deps);
-		assert.deepEqual(view.run.questions[0]!.answer, { picked: ["A", "C"], right: true, at: NOW.toISOString() });
+		let view = answerQuiz(id, { questionId: "q01", picked: ["D", "A"] }, deps);
+		assert.deepEqual(view.run.questions[0]!.answer, { picked: ["A", "D"], right: true, at: NOW.toISOString() });
 		view = answerQuiz(id, { questionId: "q02", picked: ["A", "B"] }, deps);
 		assert.equal(view.run.questions[1]!.answer?.right, false);
 		assert.deepEqual(view.progress, { asked: 10, answered: 2, right: 1, wrong: 1, finished: false });
@@ -353,7 +398,7 @@ describe("adding wrong questions to the course as MC cards", () => {
 		const { run, settled } = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, made.deps);
 		await settled;
 		answerQuiz(run.id, { questionId: "q01", picked: ["B"] }, made.deps); // wrong
-		answerQuiz(run.id, { questionId: "q02", picked: ["A", "C"] }, made.deps); // right
+		answerQuiz(run.id, { questionId: "q02", picked: ["A", "D"] }, made.deps); // right
 		answerQuiz(run.id, { questionId: "q03", picked: ["D"] }, made.deps); // wrong
 		return { ...made, id: run.id };
 	}
@@ -368,7 +413,8 @@ describe("adding wrong questions to the course as MC cards", () => {
 		assert.equal(first.kind, "mcq");
 		assert.equal(first.courseId, "anat");
 		assert.ok(first.topic === "Bones" || first.topic === "Nerves");
-		assert.equal(first.fields.Correct, "A, C");
+		assert.equal(first.fields.Correct, "A, D", "the correct statements moved with the shuffle");
+		assert.deepEqual([first.fields.OptionA, first.fields.OptionB, first.fields.OptionC, first.fields.OptionD], ["one", "four", "two", "three"]);
 		assert.equal(first.fields.Source, "Practice quiz · Anatomy");
 		assert.deepEqual(first.origin, { kind: "manual" });
 		assert.deepEqual(first.tags, ["Quiz::Practice"]);

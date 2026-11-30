@@ -5,11 +5,12 @@
  * agent/create/quiz-prompts.ts; the contracts are contracts/create-quiz.ts.
  */
 
-import type { McqLetter } from "./contracts/create.ts";
+import { MCQ_LETTERS, type McqLetter } from "./contracts/create.ts";
 import {
 	DEFAULT_QUIZ_LENGTH,
 	QUIZ_BATCH_CARDS,
 	QUIZ_BATCH_QUESTIONS,
+	QUIZ_LEAVE_OUT_CHARS,
 	QUIZ_LENGTHS,
 	type QuizLength,
 	type QuizProgress,
@@ -18,7 +19,7 @@ import {
 	type QuizRunSummary,
 	type QuizScope,
 } from "./contracts/create-quiz.ts";
-import { mcqCardFields, validateMcqQuestion } from "./create.ts";
+import { mcqCardFields, validateMcqQuestion, type McqDraft } from "./create.ts";
 
 // ─── the request ─────────────────────────────────────────────────────────────
 
@@ -35,6 +36,11 @@ export function cleanQuizScope(raw: unknown): QuizScope | null {
 /** One of the offered lengths; anything else is the default. */
 export function cleanQuizLength(raw: unknown): QuizLength {
 	return (QUIZ_LENGTHS as readonly unknown[]).includes(raw) ? (raw as QuizLength) : DEFAULT_QUIZ_LENGTH;
+}
+
+/** The "Leave out" text of a request, on one line and no longer than allowed; "" for none. */
+export function cleanLeaveOut(raw: unknown): string {
+	return typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, QUIZ_LEAVE_OUT_CHARS).trim() : "";
 }
 
 /** A scope in words, for the list of runs and the quiz screen. */
@@ -70,8 +76,8 @@ function shuffled<T>(items: readonly T[], rng: () => number): T[] {
 
 /**
  * Split a run into batches. The cards of the scope come weak ones first (most lapses first, equal ones in random order, so a second
- * run asks about other cards); a batch takes `QUIZ_BATCH_CARDS` of them and is asked for `QUIZ_BATCH_QUESTIONS` questions (two
- * positive/negative pairs). Too few cards for the length: fewer batches, never the same card in two of them; a batch asks for at most
+ * run asks about other cards); a batch takes `QUIZ_BATCH_CARDS` of them and is asked for `QUIZ_BATCH_QUESTIONS` questions.
+ * Too few cards for the length: fewer batches, never the same card in two of them; a batch asks for at most
  * two questions per card. The chosen cards are grouped by subdeck before they are cut into batches, so one batch is about one area.
  * No card at all: no batch.
  */
@@ -113,18 +119,55 @@ export function dominantTopic(topics: ReadonlyArray<string | undefined>): string
 
 // ─── what Claude wrote ───────────────────────────────────────────────────────
 
+/** The one wording of a quiz question (the learner's mock test); a question worded otherwise is dropped. */
+export const QUIZ_STEM = /^Which statements about \S.* are correct\?$/i;
+
+/** How many statements of each of `n` questions are to be true: 1, 2 or 3, each as likely. Drawn here because a model asked to vary does not. */
+export function drawCorrectCounts(n: number, rng: () => number = Math.random): number[] {
+	return Array.from({ length: n }, () => 1 + Math.min(2, Math.floor(rng() * 3)));
+}
+
+/**
+ * The question with its statements in a random order, the correct letters and the explanation's lines moved along (a model tends to
+ * put a true statement first). The question stays as written when its explanation is not one line per letter, or names another
+ * statement by its letter.
+ */
+export function shuffleStatements<T extends McqDraft>(question: T, rng: () => number = Math.random): T {
+	const reasons = new Map<McqLetter, string>();
+	for (const line of question.explanation.split("\n").map((l) => l.trim()).filter(Boolean)) {
+		const match = /^([A-D])\b(.*)$/.exec(line);
+		if (!match || reasons.has(match[1] as McqLetter) || /\b(?:[Oo]ptions?|[Ss]tatements?|[Aa]nswers?) [A-D]\b/.test(match[2]!)) return question;
+		reasons.set(match[1] as McqLetter, match[2]!);
+	}
+	if (reasons.size !== MCQ_LETTERS.length) return question;
+
+	const order = shuffled(MCQ_LETTERS, rng); // order[i]: the old letter now shown at place i
+	const options = {} as Record<McqLetter, string>;
+	MCQ_LETTERS.forEach((letter, i) => {
+		options[letter] = question.options[order[i]!];
+	});
+	return {
+		...question,
+		options,
+		correct: MCQ_LETTERS.filter((_, i) => question.correct.includes(order[i]!)),
+		explanation: MCQ_LETTERS.map((letter, i) => letter + reasons.get(order[i]!)!).join("\n"),
+	};
+}
+
 const questionIdOf = (n: number): string => `q${String(n).padStart(2, "0")}`;
 
 /**
  * The questions of one batch from Claude's JSON answer: each checked like the PDF generator's (four options, one to three correct,
- * an explanation — a broken one is dropped), tied to the batch's cards it names (all of them when it names none valid), at most
- * the number asked for, and none that repeats a question text already in the run. Numbered from `after` (the questions already in the run).
+ * an explanation — a broken one is dropped, and so is one not worded QUIZ_STEM), its statements shuffled, tied to the batch's cards
+ * it names (all of them when it names none valid), at most the number asked for, and none that repeats a question text already in
+ * the run. Numbered from `after` (the questions already in the run).
  */
 export function questionsFromAnswer(
 	raw: unknown,
 	batch: QuizBatch,
 	topicOf: (cardId: string) => string | undefined,
 	existing: readonly Pick<QuizQuestion, "question">[],
+	rng: () => number = Math.random,
 ): Array<Omit<QuizQuestion, "id">> {
 	const list = typeof raw === "object" && raw !== null && Array.isArray((raw as { questions?: unknown }).questions) ? ((raw as { questions: unknown[] }).questions) : [];
 	const seen = new Set(existing.map((q) => q.question.trim().toLowerCase()));
@@ -133,14 +176,14 @@ export function questionsFromAnswer(
 	for (const item of list) {
 		if (out.length >= batch.questions) break;
 		const draft = validateMcqQuestion(item);
-		if (!draft) continue;
+		if (!draft || !QUIZ_STEM.test(draft.question)) continue;
 		const key = draft.question.trim().toLowerCase();
 		if (seen.has(key)) continue;
 		seen.add(key);
 		const named = Array.isArray((item as { cards?: unknown }).cards) ? ((item as { cards: unknown[] }).cards.filter((c): c is string => typeof c === "string" && inBatch.has(c))) : [];
 		const cardIds = named.length > 0 ? [...new Set(named)] : [...batch.cardIds];
 		const topic = dominantTopic(cardIds.map(topicOf));
-		out.push({ ...draft, ...(topic ? { topic } : {}), cardIds });
+		out.push({ ...shuffleStatements(draft, rng), ...(topic ? { topic } : {}), cardIds });
 	}
 	return out;
 }

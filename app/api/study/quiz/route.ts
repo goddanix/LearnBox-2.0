@@ -14,14 +14,14 @@ export async function GET(req: Request) {
 }
 
 /**
- * POST /api/study/quiz { courseId, scope: {kind: "weak"|"course"} | {kind: "subdeck", subdeck}, length?: 10|20|30 } — plan a run and start writing
+ * POST /api/study/quiz { courseId, scope: {kind: "weak"|"course"} | {kind: "subdeck", subdeck}, length?: 10|20|30, leaveOut?: string } — plan a run and start writing
  * its questions in the background; answers { id } — poll GET /api/study/quiz/:id. A scope with no cards is a 400 with the reason.
  */
 export async function POST(req: Request) {
 	return respond(async () => {
 		const body = await bodyOf(req);
 		if (typeof body.courseId !== "string" || !body.courseId) throw new CreateInputError("courseId is required", 400);
-		const { run } = startQuiz({ courseId: body.courseId, scope: body.scope, length: body.length });
+		const { run } = startQuiz({ courseId: body.courseId, scope: body.scope, length: body.length, leaveOut: body.leaveOut });
 		return { id: run.id };
 	});
 }

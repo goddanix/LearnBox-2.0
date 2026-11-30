@@ -53,6 +53,7 @@ const info = (over: Partial<QuizStartInfo> = {}): QuizStartInfo => ({
 	weak: 7,
 	total: 120,
 	subdecks: [{ name: "Bones", total: 40 }, { name: "Muscles", total: 80 }],
+	leaveOut: "",
 	runs: [],
 	...over,
 });
@@ -79,7 +80,7 @@ describe("QuizStart", () => {
 		assert.equal(($("quiz-length-20") as HTMLInputElement).checked, true);
 		assert.match($("quiz-intro")!.textContent!, /exam is in 3 days/);
 		await click("quiz-start-button");
-		assert.deepEqual(posts, [{ courseId: "anat", scope: { kind: "weak" }, length: 20 }]);
+		assert.deepEqual(posts, [{ courseId: "anat", scope: { kind: "weak" }, length: 20, leaveOut: "" }]);
 		assert.deepEqual(pushed, ["/quiz/run%2F1"], "the quiz screen opens at once");
 	});
 
@@ -89,7 +90,7 @@ describe("QuizStart", () => {
 		assert.equal(($("quiz-scope-weak") as HTMLInputElement).disabled, true);
 		assert.equal(($("quiz-scope-course") as HTMLInputElement).checked, true);
 		await click("quiz-start-button");
-		assert.deepEqual(posts[0], { courseId: "anat", scope: { kind: "course" }, length: 20 });
+		assert.deepEqual(posts[0], { courseId: "anat", scope: { kind: "course" }, length: 20, leaveOut: "" });
 	});
 
 	it("posts the picked subdeck and length", async () => {
@@ -98,7 +99,21 @@ describe("QuizStart", () => {
 		await click("quiz-scope-subdeck");
 		await click("quiz-length-10");
 		await click("quiz-start-button");
-		assert.deepEqual(posts[0], { courseId: "anat", scope: { kind: "subdeck", subdeck: "Bones" }, length: 10 });
+		assert.deepEqual(posts[0], { courseId: "anat", scope: { kind: "subdeck", subdeck: "Bones" }, length: 10, leaveOut: "" });
+	});
+
+	it("offers what was left out last time, and posts what the field says now", async () => {
+		const posts = fakeStart(info({ leaveOut: "nerves" }));
+		await mount(<QuizStart courseId="anat" />);
+		const field = $("quiz-leave-out") as HTMLInputElement;
+		assert.equal(field.value, "nerves");
+		assert.equal(field.getAttribute("maxlength") ?? field.getAttribute("maxLength"), "300");
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, "  nerves, blood vessels ");
+			field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+		});
+		await click("quiz-start-button");
+		assert.equal((posts[0] as { leaveOut: string }).leaveOut, "nerves, blood vessels");
 	});
 
 	it("has no subdeck option for a course without subdecks and cannot start on an empty scope", async () => {
