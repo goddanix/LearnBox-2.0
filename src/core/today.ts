@@ -75,8 +75,8 @@ export interface CourseLesson {
 
 /** Everything the course page shows (GET /api/study/courses/[id]). */
 export interface CoursePageData {
-	/** The course's own settings, editable on the page. `newPerDay` absent = automatic. */
-	course: { id: string; name: string; deadline?: string; bufferDays: number; newPerDay?: number; color: CourseColor };
+	/** The course's own settings, editable on the page. `newPerDay` absent = automatic; `mixNew` / `mixLearning` absent = the default order. */
+	course: { id: string; name: string; deadline?: string; bufferDays: number; newPerDay?: number; mixNew?: number; mixLearning?: number; color: CourseColor };
 	/** The course as the Today plan shows it: progress and today's tasks. */
 	today: TodayCourse;
 	/** New cards per day the plan works with today. */

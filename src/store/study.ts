@@ -80,6 +80,8 @@ const isCourse = (v: unknown): v is StudyCourse =>
 	isString(v.createdAt) &&
 	(v.deadline === undefined || isString(v.deadline)) &&
 	(v.newPerDay === undefined || isNumber(v.newPerDay)) &&
+	(v.mixNew === undefined || isNumber(v.mixNew)) &&
+	(v.mixLearning === undefined || isNumber(v.mixLearning)) &&
 	(v.topics === undefined || (Array.isArray(v.topics) && v.topics.every(isString))) &&
 	(v.strictTopics === undefined || typeof v.strictTopics === "boolean") &&
 	(v.inactiveTopics === undefined || (Array.isArray(v.inactiveTopics) && v.inactiveTopics.every(isString))) &&

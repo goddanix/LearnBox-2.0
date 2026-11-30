@@ -16,7 +16,7 @@ import { COURSE_STYLE, TASK_TONE, daysLabel } from "@/components/today/course-st
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/create/confirm-dialog";
-import { COURSE_COLORS, pageRanges } from "@/src/core";
+import { COURSE_COLORS, DEFAULT_MIX_LEARNING, DEFAULT_MIX_NEW, MIX_MAX, pageRanges } from "@/src/core";
 import type { CourseColor, CourseLecture, CourseLesson, CoursePageData, CreateCourse, CreateJobSummary, LectureCoverageView, LectureSource } from "@/src/core";
 
 /**
@@ -200,6 +200,29 @@ function Head({ page, onChanged }: { page: CoursePageData; onChanged: () => void
 						hint="Empty = spread the new cards evenly up to the exam"
 						onSave={(v) => save({ newPerDay: v ?? null })}
 					/>
+					{/* the two numbers of the study order stay side by side when the row wraps */}
+					<div className="flex items-end gap-x-5" data-testid="course-mix">
+						<NumberSetting
+							label="New in a row"
+							value={course.mixNew}
+							min={0}
+							max={MIX_MAX}
+							placeholder={String(DEFAULT_MIX_NEW)}
+							testid="course-mix-new"
+							hint="Studying: this many new cards (or due reviews), then the learning cards. 0 = learning cards first"
+							onSave={(v) => save({ mixNew: v ?? null })}
+						/>
+						<NumberSetting
+							label="Learning in a row"
+							value={course.mixLearning}
+							min={0}
+							max={MIX_MAX}
+							placeholder={String(DEFAULT_MIX_LEARNING)}
+							testid="course-mix-learning"
+							hint="Then this many learning cards. 0 = new cards first"
+							onSave={(v) => save({ mixLearning: v ?? null })}
+						/>
+					</div>
 				</div>
 				<div className="flex items-center gap-2" role="radiogroup" aria-label="Course colour" data-testid="course-colors">
 					{COURSE_COLORS.map((c) => (

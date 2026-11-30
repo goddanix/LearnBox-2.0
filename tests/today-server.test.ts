@@ -148,6 +148,24 @@ describe("PATCH /api/study/courses/[id] — settings", () => {
 		assert.equal("color" in c, false);
 	});
 
+	it("keeps the study order's two numbers per course, shows them on the page and drops them with null", async () => {
+		assert.equal((await patch("phys", { mixNew: 3, mixLearning: 99 })).status, 200);
+		assert.deepEqual([course("phys").mixNew, course("phys").mixLearning], [3, 20]);
+		const route = await import("../app/api/study/courses/[id]/route.ts");
+		const page = async () => (await (await route.GET(new Request("http://localhost/x"), { params: Promise.resolve({ id: "phys" }) })).json()) as { course: Record<string, unknown> };
+		assert.deepEqual([(await page()).course.mixNew, (await page()).course.mixLearning], [3, 20]);
+
+		assert.equal((await patch("phys", { mixNew: 0 })).status, 200);
+		assert.equal(course("phys").mixNew, 0, "0 is a value, not 'unset'");
+		const before = JSON.stringify(course("phys"));
+		for (const body of [{ mixLearning: 0 }, { mixNew: -1 }, { mixNew: "2" }]) assert.equal((await patch("phys", body)).status, 400, JSON.stringify(body));
+		assert.equal(JSON.stringify(course("phys")), before);
+
+		await patch("phys", { mixNew: null, mixLearning: null });
+		assert.equal("mixNew" in course("phys") || "mixLearning" in course("phys"), false);
+		assert.equal("mixNew" in (await page()).course, false);
+	});
+
 	it("leaves untouched what the body does not mention, subdeck switches included", async () => {
 		await patch("anat", { inactiveTopics: ["Bones"] });
 		await patch("anat", { bufferDays: 2 });

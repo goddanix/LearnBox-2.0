@@ -9,6 +9,7 @@ import {
 	buildQueue,
 	clockAt,
 	courseFsrsOptions,
+	courseMix,
 	courseOverviews,
 	formatDelay,
 	groupReviews,
@@ -278,6 +279,34 @@ describe("study queue", () => {
 		const q = queueOf(course(), [onlyLearning], [review(onlyLearning.id, minutes(-180))]);
 		assert.equal(pickNext(q, 0)?.card.id, onlyLearning.id, "the mix is empty: a learning card");
 		assert.equal(pickNext(queueOf(course(), []), 0), null);
+	});
+
+	/** The kinds of the first `n` steps: new (or review) against learning, with every card picked answered and gone. */
+	function drawOrder(over: Partial<StudyCourse>, newCount: number, learningCount: number): string {
+		const fresh = Array.from({ length: newCount }, () => card());
+		const learn = Array.from({ length: learningCount }, () => card());
+		const q = queueOf(course(over), [...fresh, ...learn], learn.map((c) => review(c.id, minutes(-180))));
+		let out = "";
+		let step = 0;
+		for (let item = pickNext(q, step); item; item = pickNext(q, ++step)) {
+			if (item.bucket === "learning") q.learning.shift();
+			else {
+				q.new.shift();
+				q.introducedToday++;
+			}
+			out += item.bucket === "learning" ? "L" : "N";
+		}
+		return out;
+	}
+
+	it("a course sets its own two numbers; 0 lets the other kind go first", () => {
+		assert.equal(drawOrder({}, 3, 4), "NLLNLLN", "unset: 1 and 2");
+		assert.equal(drawOrder({ mixNew: 2, mixLearning: 1 }, 4, 2), "NNLNNL");
+		assert.equal(drawOrder({ mixNew: 3 }, 5, 3), "NNNLLNNL", "the other number stays the default");
+		assert.equal(drawOrder({ mixNew: 0, mixLearning: 1 }, 2, 3), "LLLNN", "learning cards first, as Anki does it");
+		assert.equal(drawOrder({ mixNew: 1, mixLearning: 0 }, 3, 2), "NNNLL");
+		assert.deepEqual(courseMix({ mixNew: 0, mixLearning: 0 }), { mixNew: 1, mixLearning: 2 });
+		assert.deepEqual(courseMix({ mixNew: 99, mixLearning: -3 }), { mixNew: 20, mixLearning: 0 });
 	});
 
 	it("today's due reviews are counted from the answers, nothing else", () => {

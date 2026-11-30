@@ -24,7 +24,7 @@ import {
 } from "../core/study-engine.ts";
 import type { MediaResolver } from "../core/study-render.ts";
 import { isCourseColor } from "../core/course-color.ts";
-import { groupReviews } from "../core/study-queue.ts";
+import { MIX_MAX, groupReviews } from "../core/study-queue.ts";
 import { SUBDECKS_MAX, cleanSubdeckName, courseSubdecks, declaredSubdecks, findSubdeck } from "../core/subdecks.ts";
 import { studyStore } from "../store/study.ts";
 
@@ -117,28 +117,30 @@ export function createStudyCourse(
 	return course;
 }
 
-/** What the course page may change about a course. A field that is absent stays; `deadline`, `newPerDay` and `color` may be null (= none / automatic). */
+/** What the course page may change about a course. A field that is absent stays; `deadline`, `newPerDay`, `mixNew`, `mixLearning` and `color` may be null (= none / automatic / the default). */
 export interface CourseSettingsInput {
 	name?: unknown;
 	deadline?: unknown;
 	bufferDays?: unknown;
 	newPerDay?: unknown;
+	mixNew?: unknown;
+	mixLearning?: unknown;
 	color?: unknown;
 }
 
 /** The fields of the body that are course settings (the rest of a PATCH body is about subdecks). */
 export function hasCourseSettings(input: Record<string, unknown>): boolean {
-	return ["name", "deadline", "bufferDays", "newPerDay", "color"].some((k) => k in input);
+	return ["name", "deadline", "bufferDays", "newPerDay", "mixNew", "mixLearning", "color"].some((k) => k in input);
 }
 
 /**
- * Change a course's own settings: name, exam date, buffer days, new cards a day (null = automatic) and colour (null = the
- * automatic one). The id stays, so everything that points at the course keeps working. A name that another course has, a
+ * Change a course's own settings: name, exam date, buffer days, new cards a day (null = automatic), the study order's two
+ * numbers (null = the default) and colour (null = the automatic one). The id stays, so everything that points at the course keeps working. A name that another course has, a
  * date that is not a real day, a number out of range or a colour outside the palette is a 400; an unknown course a 404.
  */
 export function updateCourseSettings(courseId: string, input: CourseSettingsInput, deps: StudyDeps = defaultDeps()): StudyCourse {
 	const course = requireCourse(courseId, deps);
-	const { deadline: _deadline, newPerDay: _newPerDay, color: _color, ...rest } = course;
+	const { deadline: _deadline, newPerDay: _newPerDay, mixNew: _mixNew, mixLearning: _mixLearning, color: _color, ...rest } = course;
 	let name = course.name;
 	if (input.name !== undefined) {
 		name = typeof input.name === "string" ? input.name.trim().replace(/\s+/g, " ") : "";
@@ -159,6 +161,15 @@ export function updateCourseSettings(courseId: string, input: CourseSettingsInpu
 		else if (typeof input.newPerDay === "number" && Number.isFinite(input.newPerDay) && input.newPerDay >= 1) newPerDay = Math.min(500, Math.trunc(input.newPerDay));
 		else throw new StudyInputError("newPerDay must be a number of at least 1, or null for automatic", 400);
 	}
+	const mixNumber = (raw: unknown, now: number | undefined, key: string): number | undefined => {
+		if (raw === undefined) return now;
+		if (raw === null) return undefined;
+		if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) throw new StudyInputError(`${key} must be a number of at least 0, or null for the default`, 400);
+		return Math.min(MIX_MAX, Math.trunc(raw));
+	};
+	const mixNew = mixNumber(input.mixNew, course.mixNew, "mixNew");
+	const mixLearning = mixNumber(input.mixLearning, course.mixLearning, "mixLearning");
+	if (mixNew === 0 && mixLearning === 0) throw new StudyInputError("At least one of the two study-order numbers must be above 0", 400);
 	let color = course.color;
 	if (input.color !== undefined) {
 		if (input.color === null) color = undefined;
@@ -171,6 +182,8 @@ export function updateCourseSettings(courseId: string, input: CourseSettingsInpu
 		bufferDays,
 		...(deadline ? { deadline } : {}),
 		...(newPerDay !== undefined ? { newPerDay } : {}),
+		...(mixNew !== undefined ? { mixNew } : {}),
+		...(mixLearning !== undefined ? { mixLearning } : {}),
 		...(color ? { color } : {}),
 	};
 	deps.store.upsertCourse(next);

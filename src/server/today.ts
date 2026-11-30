@@ -69,6 +69,8 @@ export function coursePage(courseId: string, now: Date = new Date(), deps: Today
 			...(course.deadline ? { deadline: course.deadline } : {}),
 			bufferDays: course.bufferDays,
 			...(course.newPerDay !== undefined ? { newPerDay: course.newPerDay } : {}),
+			...(course.mixNew !== undefined ? { mixNew: course.mixNew } : {}),
+			...(course.mixLearning !== undefined ? { mixLearning: course.mixLearning } : {}),
 			color: courseColor(course, index),
 		},
 		today: todayCourse(summary, { weak, chats, jobs, lectures }),

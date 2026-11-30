@@ -13,10 +13,10 @@
  *    unlearned (the day's quota is fixed at day start: remaining + introduced
  *    today); core-knowledge cards are introduced before the rest; the longest review
  *    interval shrinks with the days left (a quarter of them) and never reaches past the exam, retention is boosted shortly before it;
- *  - the order (2026-11-30): one card of the mix, then two learning cards that are due (oldest first), over and over, so
- *    a long pile of learning cards never holds the new ones back. The mix is today's new cards and due reviews as ONE,
- *    spread in proportion as Anki's "mix with reviews" does it; its place is read from today's answers. An empty slot
- *    takes the other kind; learning cards due within the learn-ahead window only when nothing else is left.
+ *  - the order (2026-11-30): `mixNew` cards of the mix, then `mixLearning` learning cards that are due (oldest first),
+ *    over and over; each course sets the two numbers, 1 and 2 when it does not. The mix is today's new cards and due
+ *    reviews as ONE, spread in proportion as Anki's "mix with reviews" does it; its place is read from today's answers.
+ *    An empty slot takes the other kind; learning cards due within the learn-ahead window only when nothing else is left.
  */
 
 import type {
@@ -41,8 +41,19 @@ export { addDays, DAY_ROLLOVER_HOUR, endOfStudyDay, localDay };
 export const DEFAULT_NEW_PER_DAY = 20;
 /** A card in learning that is due within this many minutes may be shown early when nothing else is left. */
 export const LEARN_AHEAD_MINUTES = 20;
-/** Due learning cards that follow each card of the mix (a new card or a due review). */
-export const LEARNING_PER_MIX_CARD = 2;
+/** The study order of a course that sets none: one card of the mix (new or due review), then two due learning cards. */
+export const DEFAULT_MIX_NEW = 1;
+export const DEFAULT_MIX_LEARNING = 2;
+/** The largest of either number. */
+export const MIX_MAX = 20;
+
+/** The course's two numbers, each 0–`MIX_MAX`, the default when absent; two zeros say nothing, so they mean the default. */
+export function courseMix(course: Pick<StudyCourse, "mixNew" | "mixLearning">): { mixNew: number; mixLearning: number } {
+	const clean = (v: number | undefined, fallback: number) => (v === undefined || !Number.isFinite(v) ? fallback : Math.min(MIX_MAX, Math.max(0, Math.trunc(v))));
+	const mixNew = clean(course.mixNew, DEFAULT_MIX_NEW);
+	const mixLearning = clean(course.mixLearning, DEFAULT_MIX_LEARNING);
+	return mixNew + mixLearning === 0 ? { mixNew: DEFAULT_MIX_NEW, mixLearning: DEFAULT_MIX_LEARNING } : { mixNew, mixLearning };
+}
 export type QueueBucket = "new" | "learning" | "review";
 
 export interface QueueClock {
@@ -233,7 +244,8 @@ function newIsNext(queue: CourseQueue): boolean {
 
 /** The next card for step `step` (0 = first card of the session), or null when the course is done for today. */
 export function pickNext(queue: CourseQueue, step: number): QueueItem | null {
-	const mixTurn = Math.abs(Math.trunc(step)) % (LEARNING_PER_MIX_CARD + 1) === 0;
+	const { mixNew, mixLearning } = courseMix(queue.course);
+	const mixTurn = Math.abs(Math.trunc(step)) % (mixNew + mixLearning) < mixNew;
 	const fresh = queue.new[0];
 	const due = queue.review[0];
 	const mix = fresh && due ? (newIsNext(queue) ? fresh : due) : (fresh ?? due);

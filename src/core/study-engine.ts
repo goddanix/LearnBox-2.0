@@ -7,7 +7,7 @@
  * the phone reads what it has downloaded).
  *
  * Stateless — every call re-derives the queue from the ledgers (core/study-queue.ts); the browser only carries a
- * `step` counter, the session's place in the order of one new card, then two learning cards. Card HTML is rendered here (core/study-render.ts) with the media
+ * `step` counter, the session's place in the course's order of new and learning cards. Card HTML is rendered here (core/study-render.ts) with the media
  * inlined as data: URIs: the card lives in a sandboxed iframe, so it could not fetch them over HTTP anyway.
  */
 

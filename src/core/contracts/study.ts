@@ -29,6 +29,11 @@ export interface StudyCourse {
 	bufferDays: number;
 	/** Manual new-cards-per-day override; absent = automatic. */
 	newPerDay?: number;
+	/** The study order: this many cards of the mix (new cards and due reviews) in a row, then `mixLearning` due learning cards.
+	 *  Absent = 1; 0 = the learning cards go first (core/study-queue.ts `courseMix`). Never both 0. */
+	mixNew?: number;
+	/** The due learning cards that follow them; absent = 2; 0 = the mix goes first. */
+	mixLearning?: number;
 	/** LEGACY (before Learnbox 2.0, 2026-11): the topic list of the subject (MedAnki's Themenliste). It is the same thing as the subdeck
 	 *  list now: it is read as declared subdecks (`declaredSubdecks`) and dropped the next time the course is written. Never written anew. */
 	topics?: string[];

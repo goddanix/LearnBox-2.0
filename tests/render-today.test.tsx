@@ -297,6 +297,17 @@ describe("CourseView", () => {
 		assert.equal($("course-color-violet")!.getAttribute("aria-checked"), "true");
 	});
 
+	it("shows the study order's defaults and saves a number of its own when the field is left", async () => {
+		const server = fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		const field = (id: string) => $(id) as HTMLInputElement;
+		assert.deepEqual([field("course-mix-new").getAttribute("placeholder"), field("course-mix-learning").getAttribute("placeholder")], ["1", "2"]);
+		await type(field("course-mix-learning"), "4");
+		await act(async () => { field("course-mix-learning").dispatchEvent(new dom.window.Event("focusout", { bubbles: true })); });
+		await settle();
+		assert.deepEqual(server.patches.at(-1), { mixLearning: 4 });
+	});
+
 	it("shows the server's message when a setting is refused", async () => {
 		const server = fakeCourse(page());
 		await mount(<CourseView courseId="anat" />);
