@@ -37,6 +37,7 @@ import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import { modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
+import { attachedFigures, emptyFigureBook, placedFigure, questionFigures, recordFigures, splitFigureRefs } from "./lesson-figures.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
 
@@ -161,6 +162,11 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	// user (full history is never hidden); only the MODEL's context jumps.
 	const compaction = activeCompactionOf(messages);
 
+	// Figures of the lecture PDFs (core/lesson-figures.ts): what exists so far and what was shown, in transcript order.
+	const book = emptyFigureBook();
+	// The app attaches figures to explanations only: from the lesson plan on, never during the opening assessment.
+	let teaching = false;
+
 	for (const m of messages) {
 		const role = (m as { role?: string }).role;
 
@@ -189,12 +195,19 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "custom") {
+			recordFigures(book, m);
 			projectMarker(m as LhMarkerMessage, out);
 			continue;
 		}
 
 		if (role === "toolResult") {
-			applyResultTo(findToolPart((m as ToolResultMessage).toolCallId), m as ToolResultMessage);
+			const part = findToolPart((m as ToolResultMessage).toolCallId);
+			applyResultTo(part, m as ToolResultMessage);
+			// An answered question gets the figures of its pages with the feedback.
+			if (part && isAnsweredQuestion(part)) {
+				const figures = questionFigures(book, part.input);
+				if (figures.length > 0) part.figures = figures;
+			}
 			continue;
 		}
 
@@ -212,6 +225,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			const reasoning: LhViewPart[] = [];
 			let textN = 0;
 			let reasoningN = 0;
+			let figureN = 0;
 			// LIVE IS POSITIVE EVIDENCE (owner, 2026-10-05): a call renders
 			// live ONLY when its own message is streaming THIS turn — session
 			// busyness alone can never resurrect a settled call (the practice
@@ -219,9 +233,30 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			// back to a spinner mid-transcript; live cards belong at the
 			// bottom, and this gate is what puts them there by construction).
 			const streamingMessage = live?.streamingIds.has(m.id) === true;
+			// One message to the learner: its text, cut where it places a figure, and the figures the app adds.
+			const say = (text: string) => {
+				const pushText = (piece: string) => rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: piece, state: "done" });
+				const pushFigures = (data: unknown) => rest.push({ type: "lesson-figures", id: `${m.id}-f${figureN++}`, data });
+				let placed = false;
+				if (!text.includes("![")) pushText(text);
+				else {
+					for (const segment of splitFigureRefs(text, streamingMessage)) {
+						if (segment.kind === "text") {
+							pushText(segment.text);
+							continue;
+						}
+						placed = true;
+						const figure = placedFigure(book, segment);
+						if (figure) pushFigures([figure]);
+					}
+				}
+				if (placed || !teaching || streamingMessage) return;
+				const attached = attachedFigures(book, text);
+				if (attached.length > 0) pushFigures(attached);
+			};
 			for (const block of assistant.content) {
 				if (block.type === "text") {
-					rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" });
+					say(block.text);
 				} else if (block.type === "thinking") {
 					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" });
 				} else if (block.type === "toolCall") {
@@ -236,14 +271,13 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 							rest.push(part);
 						} else {
 							const text = sendToUserText(block);
-							if (text !== undefined) {
-								rest.push({ type: "text", id: `${m.id}-t${textN++}`, text, state: "done" });
-							}
+							if (text !== undefined) say(text);
 						}
 						// No live tool card or acknowledgement: this channel is
 						// ordinary prose, including while its arguments stream.
 						continue;
 					}
+					if (block.name === "plan_init") teaching = true;
 					// The conclusion's reveal join (owner round, 2026-10-05): the
 					// hero of a conclude card is the modelSolution committed at POSE
 					// time — a record fold, enriched here so the card renders pure.
@@ -282,6 +316,16 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	}
 
 	return out;
+}
+
+/** A question the learner has answered (not skipped). */
+function isAnsweredQuestion(part: LhViewPart): boolean {
+	const tool = part.type.slice("tool-".length);
+	return (
+		(QUESTION_TOOLS as readonly string[]).includes(tool) &&
+		part.state === "output-available" &&
+		(part.output as { dismissed?: unknown } | null | undefined)?.dismissed !== true
+	);
 }
 
 /** The dock-owned tools: question tools (client-owned results — the dock

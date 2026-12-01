@@ -1,17 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowLeftIcon, SendIcon } from "lucide-react";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { AnsweredCard } from "@/components/answered-card";
+import { LessonFigureContext, LessonFigures, type ZoomImage } from "@/components/lesson-figures";
+import { MermaidOverlay } from "@/components/session-overlay";
 import { QuestionDock } from "@/components/question-dock";
 import { useChatSession } from "@/components/session";
 import { StudyContextCard } from "@/components/study-context-card";
-import { findPendingToolCall, phaseTimeline } from "@/src/core";
-import type { LhMessage, LhViewMessage, QuestionAnswerData, StudyContextData } from "@/src/core";
+import { figureName, findPendingToolCall, phaseTimeline } from "@/src/core";
+import type { LhMessage, LhViewMessage, QuestionAnswerData, ShownFigure, StudyContextData } from "@/src/core";
 import { NEEDS_MAC } from "./phone-course-extras";
 import { phoneJson } from "./phone-http";
+import { phoneFigureLoader } from "./phone-figures";
 import { describeLessonError, lessonFetch } from "./phone-lessons";
 import { useOnline } from "./use-online";
 
@@ -97,6 +100,12 @@ function LessonSession({ chatId, record, firstMessage, onExit }: { chatId: strin
 	const online = useOnline();
 	const s = useChatSession({ chatId, initialMessages: record.messages, initialError: record.turnError, initiallyInFlight: record.turnInFlight, fetch: wire });
 	const [text, setText] = useState("");
+	// figures of the lecture script: fetched with the phone's key, opened large over the lesson
+	const [zoomed, setZoomed] = useState<ZoomImage | null>(null);
+	const figures = useMemo(() => phoneFigureLoader((f) => `/api/phone/lesson/${encodeURIComponent(chatId)}/figure/${encodeURIComponent(figureName(f))}`), [chatId]);
+	useEffect(() => () => figures.dispose(), [figures]);
+	const figureHost = useMemo(() => ({ load: figures.load, open: setZoomed }), [figures]);
+	const closeZoom = useCallback(() => setZoomed(null), []);
 	const busy = s.status === "submitted" || s.status === "streaming";
 	const pending = findPendingToolCall(s.messages);
 	const phases = useMemo(() => phaseTimeline(s.messages), [s.messages]);
@@ -127,10 +136,15 @@ function LessonSession({ chatId, record, firstMessage, onExit }: { chatId: strin
 	};
 
 	return (
-		<div className="flex h-dvh flex-col" data-testid="phone-lesson">
+		<LessonFigureContext.Provider value={figureHost}>
+		<div className="relative flex h-dvh flex-col" data-testid="phone-lesson">
 			<LessonHeader title={record.title} onExit={onExit} />
 			<div
 				ref={scroller}
+				// a picture that arrives later makes the transcript taller: stay at the end
+				onLoadCapture={(e) => {
+					if (atEnd.current) e.currentTarget.scrollTop = e.currentTarget.scrollHeight;
+				}}
 				onScroll={(e) => {
 					const el = e.currentTarget;
 					atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -192,7 +206,9 @@ function LessonSession({ chatId, record, firstMessage, onExit }: { chatId: strin
 					</button>
 				</div>
 			)}
+			{zoomed && <MermaidOverlay image={zoomed} onClose={closeZoom} />}
 		</div>
+		</LessonFigureContext.Provider>
 	);
 }
 
@@ -214,7 +230,8 @@ function LessonMessage({ message: m }: { message: LhViewMessage }): ReactNode {
 		<div className="flex flex-col gap-3" data-testid="phone-lesson-teacher">
 			{m.parts.map((part, pi) => {
 				if (part.type === "text") return <MessageResponse key={(part.id as string) || pi}>{part.text as string}</MessageResponse>;
-				if (QUESTION_TOOLS.includes(part.type) && part.state === "output-available") return <AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} />;
+				if (part.type === "lesson-figures") return <LessonFigures key={(part.id as string) || pi} figures={part.data as ShownFigure[]} />;
+				if (QUESTION_TOOLS.includes(part.type) && part.state === "output-available") return <AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} figures={part.figures as ShownFigure[] | undefined} />;
 				return null;
 			})}
 		</div>

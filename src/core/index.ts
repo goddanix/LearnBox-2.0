@@ -22,6 +22,7 @@ export * from "./render-settings.ts";
 
 export * from "./question-core.ts";
 export * from "./lecture-coverage.ts";
+export * from "./lesson-figures.ts";
 // Drawing and dragging boxes on a page picture (the Create focus screen).
 export * from "./box-edit.ts";
 // The colour of each gap of a whole-figure card (the gap editor paints its boxes in them).

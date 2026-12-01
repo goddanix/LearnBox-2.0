@@ -21,6 +21,7 @@
  */
 
 import type { LhMessage } from "./native-messages.ts";
+import { figureRefsAsText } from "./lesson-figures.ts";
 import {
 	failedOutputCallIds,
 	PRACTICE_CONCLUDE_TOOL,
@@ -171,7 +172,8 @@ export function messageMarkdown(
 		}
 	} else if (role === "assistant") {
 		for (const text of userFacingTextOf((message as { content: unknown }).content, ctx?.failedOutputCalls ?? failedOutputCallIds([message]))) {
-			parts.push(`### Teacher${anchor}\n\n${text.trim()}`);
+			// a placed figure is a picture in the app and a note in text
+			parts.push(`### Teacher${anchor}\n\n${figureRefsAsText(text).trim()}`);
 		}
 	} else if (role === "toolResult") {
 		const result = message as ToolResultMessage;

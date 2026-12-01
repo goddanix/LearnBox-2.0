@@ -8,6 +8,7 @@ import { renderMermaid } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { Hint } from "@/components/ui/hint";
 import { SvgImage } from "@/components/artifacts/svg-image";
+import type { ZoomImage } from "@/components/lesson-figures";
 
 /**
  * SESSION-SCOPED OVERLAYS (owner wave, 2026-09-19): the "fullscreen"
@@ -72,16 +73,20 @@ export function chartSize(svg: string): { w: number; h: number } {
  *  (2026-10-07): pass a raw `svg` instead of a mermaid `chart` — the same
  *  shell then focuses a figure card's svg on a white stage, with the
  *  caller's invert state carried over (the filter rides the white stage,
- *  exactly like the in-card holder). */
+ *  exactly like the in-card holder). IMAGE MODE (2026-12-01): `image` is a
+ *  figure from a lecture script, shown on the same stage with its caption,
+ *  script and page below; two fingers zoom it (the phone uses this too). */
 export function MermaidOverlay({
 	chart,
 	svg: rawSvg,
 	inverted = false,
+	image,
 	onClose,
 }: {
 	chart?: string;
 	svg?: string;
 	inverted?: boolean;
+	image?: ZoomImage;
 	onClose: () => void;
 }) {
 	// ── chart render (own instance, own ids); figure mode uses the raw svg ──
@@ -136,7 +141,13 @@ export function MermaidOverlay({
 		return () => ro.disconnect();
 	}, []);
 
-	const box = useMemo(() => (svg ? chartSize(svg) : { w: 0, h: 0 }), [svg]);
+	const ready = image !== undefined || !!svg;
+	const imageWidth = image?.width;
+	const imageHeight = image?.height;
+	const box = useMemo(
+		() => (imageWidth && imageHeight ? { w: imageWidth, h: imageHeight } : svg ? chartSize(svg) : { w: 0, h: 0 }),
+		[svg, imageWidth, imageHeight],
+	);
 	const fitZoom = useMemo(() => fitZoomFor(box, size), [box, size]);
 
 	const [view, setView] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
@@ -149,11 +160,11 @@ export function MermaidOverlay({
 		if (atFloor) userAdjustedRef.current = false;
 	}, [atFloor]);
 	useEffect(() => {
-		if (userAdjustedRef.current || !size.w || !size.h || !svg) return;
+		if (userAdjustedRef.current || !size.w || !size.h || !ready) return;
 		setView(fitGraphView(box, size, fitZoom));
 		const raf = requestAnimationFrame(() => setSettled(true));
 		return () => cancelAnimationFrame(raf);
-	}, [fitZoom, size, box, svg]);
+	}, [fitZoom, size, box, ready]);
 
 	useEffect(() => {
 		const el = viewportRef.current;
@@ -173,9 +184,23 @@ export function MermaidOverlay({
 	}, [fitZoom, box, size]);
 
 	const dragRef = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
+	// two fingers on a touch screen: the distance between them is the zoom
+	const touches = useRef(new Map<number, { x: number; y: number }>());
+	const pinchRef = useRef<number | null>(null);
 	const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
 		if ((e.target as HTMLElement).closest("button")) return;
+		if (e.pointerType === "touch") {
+			touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+			if (touches.current.size === 2) {
+				const [a, b] = [...touches.current.values()];
+				pinchRef.current = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+				dragRef.current = null;
+				setPanning(true);
+				e.currentTarget.setPointerCapture(e.pointerId);
+				return;
+			}
+		}
 		if (atFloor) return;
 		dragRef.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, moved: false };
 		setPanning(true);
@@ -183,6 +208,18 @@ export function MermaidOverlay({
 		e.currentTarget.setPointerCapture(e.pointerId);
 	};
 	const moveDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+		if (touches.current.has(e.pointerId)) touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		if (pinchRef.current !== null && touches.current.size === 2) {
+			const [a, b] = [...touches.current.values()];
+			const distance = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+			const rect = e.currentTarget.getBoundingClientRect();
+			const middle = { x: (a!.x + b!.x) / 2 - rect.left, y: (a!.y + b!.y) / 2 - rect.top };
+			const factor = pinchRef.current > 0 ? distance / pinchRef.current : 1;
+			pinchRef.current = distance;
+			userAdjustedRef.current = true;
+			setView((v) => zoomedGraphView(v, factor, fitZoom, middle, box, size));
+			return;
+		}
 		const d = dragRef.current;
 		if (!d) return;
 		d.moved = true;
@@ -191,6 +228,8 @@ export function MermaidOverlay({
 		);
 	};
 	const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+		touches.current.delete(e.pointerId);
+		if (touches.current.size < 2) pinchRef.current = null;
 		const d = dragRef.current;
 		if (d) {
 			dragRef.current = null;
@@ -219,10 +258,10 @@ export function MermaidOverlay({
 			className="absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm"
 			role="dialog"
 			aria-modal="true"
-			aria-label="Diagram focus"
+			aria-label={image ? "Figure focus" : "Diagram focus"}
 		>
 			<div className="mb-2 flex items-center gap-2">
-				<span className="text-sm font-medium">Diagram</span>
+				<span className="text-sm font-medium">{image ? "Figure" : "Diagram"}</span>
 				<span className="text-xs text-muted-foreground">from this lesson</span>
 				<Hint label="Close" binding="escape" side="left">
 <button
@@ -251,7 +290,7 @@ export function MermaidOverlay({
 					<div className="flex h-full items-center justify-center p-4">
 						<MermaidError chart={chart ?? ""} error={error} retry={() => setAttempt((a) => a + 1)} />
 					</div>
-				) : svg ? (
+				) : ready ? (
 					<>
 						<div
 							className="absolute top-0 left-0 origin-top-left"
@@ -273,19 +312,25 @@ export function MermaidOverlay({
 							{/* Figures share the card's image boundary and white backing.
 							    Mermaid keeps its inline renderer; globals.css removes
 							    its max-width cap so it fills the natural-size box. */}
-							{rawSvg !== undefined ? (
+							{image ? (
+								<div data-lh-overlay-chart className="bg-white">
+									{/* a local picture of a script page: nothing for Next to optimise */}
+									{/* eslint-disable-next-line @next/next/no-img-element */}
+									<img src={image.src} alt={image.caption || image.source} draggable={false} className="block h-auto w-full" />
+								</div>
+							) : rawSvg !== undefined ? (
 								<div
 									data-lh-overlay-chart
 									className="bg-white"
 									style={inverted ? { filter: "invert(1) hue-rotate(180deg)" } : undefined}
 								>
-									<SvgImage svg={svg} className="block h-auto w-full" />
+									<SvgImage svg={svg!} className="block h-auto w-full" />
 								</div>
 							) : (
 								<div
 									data-lh-overlay-chart
 									className="[&_svg]:h-auto [&_svg]:w-full"
-									dangerouslySetInnerHTML={{ __html: svg }}
+									dangerouslySetInnerHTML={{ __html: svg! }}
 								/>
 							)}
 						</div>
@@ -302,10 +347,10 @@ export function MermaidOverlay({
 									<MinusIcon className="size-3.5" />
 								</button>
 </Hint>
-								<Hint label="Fit diagram to view" side="bottom">
+								<Hint label={image ? "Fit figure to view" : "Fit diagram to view"} side="bottom">
 <button
 									type="button"
-									aria-label="Fit diagram to view"
+									aria-label={image ? "Fit figure to view" : "Fit diagram to view"}
 									onClick={fitView}
 									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 								>
@@ -332,6 +377,12 @@ export function MermaidOverlay({
 					</div>
 				)}
 			</div>
+			{image && (
+				<p className="mt-2 text-sm text-muted-foreground" data-testid="figure-overlay-source">
+					{image.caption && <span className="text-foreground">{image.caption} · </span>}
+					{image.source}
+				</p>
+			)}
 		</div>
 	);
 }

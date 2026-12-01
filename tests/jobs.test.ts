@@ -794,6 +794,38 @@ describe("pdf runner (sources v0)", () => {
 		assert.ok(steer.content.includes("integral rule"), "steer text carries the brief");
 	});
 
+	it("a pdf read brings the lecture's figures along: only pages it read, never at the cost of the read", async () => {
+		for (const failing of [false, true]) {
+			const chat = chatStore.createChat(`Test: pdf figures ${failing}`);
+			trackChat(chat.id);
+			const toolCallId = `call-pdf-fig-${failing}`;
+			chatStore.saveMessages(chat.id, nativeToolMessages("read this pdf", "pdf", toolCallId, PDF_INPUT));
+			const job = jobStore.createJob({ kind: "pdf", chatId: chat.id, toolCallId });
+			trackJob(job.id);
+
+			const delivery = fakeDeliver();
+			const lectureFigures = async () => {
+				if (failing) throw new Error("no canvas");
+				return [
+					{ lecture: "lec_a", page: 2, n: 1, labels: [] },
+					{ lecture: "lec_a", page: 9, n: 1, labels: [] },
+				];
+			};
+			const runner = createJobRunner({ chatStore, jobStore, deliver: delivery.deliver, lectureFigures });
+			pdfModelOverride.current = pdfReaderModel();
+			try {
+				await runner.runJob(job.id);
+			} finally {
+				pdfModelOverride.current = undefined;
+			}
+
+			const result = jobStore.getJob(job.id)!.result as PdfResult;
+			assert.match(result.brief, /integral rule/);
+			assert.deepEqual(result.figures?.map((f) => f.page), failing ? undefined : [2]);
+			assert.equal(delivery.steers[0]!.content.includes("figure:lec_a/2/1"), !failing);
+		}
+	});
+
 	for (const mode of ["dispatch", "recovery"] as const) {
 		it(`resolves a home-relative PDF from ${mode} input without rewriting history`, async () => {
 			const chat = chatStore.createChat(`Test: relative PDF ${mode}`);

@@ -10,6 +10,7 @@ import {
 	type JobKind,
 	type JobRecord,
 	type JobUsage,
+	type LectureFigure,
 	type PdfResult,
 	type PdfToolInput,
 	type ResearchResult,
@@ -93,7 +94,12 @@ export interface JobRunnerDeps {
 	 *  Injected because the agent layer may not read the key store; absent
 	 *  in tests that inject engines directly (test engines never owe a key). */
 	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
+	/** The figures on pages of a stored lecture PDF, cut out for the lesson (server/lecture-figures.ts); none for any other file. */
+	lectureFigures?: (file: string, pages: readonly number[]) => Promise<LectureFigure[]>;
 }
+
+/** Cutting figures out never holds a read back longer than this; the brief then comes without them. */
+const FIGURE_TIMEOUT_MS = 90_000;
 
 export interface JobRunner {
 	/** Run one job's sub-agent loop to completion (background; never throws).
@@ -510,15 +516,40 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					},
 				);
 			const list = parsePageSpec(pages);
+			// The figures are cut out while the reader works.
+			const early = list ? figuresOf(path, list) : null;
 			const result = list ? await readPagesWithRetry(list, read, loop.abortSignal) : await read(pages);
-			if (isPdfFailure(result) && stillRunning(jobId))
-				jobStore.updateJob(jobId, { error: result.brief.replace(/^PDF failed:\s*/i, "") });
+			if (isPdfFailure(result)) {
+				if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: result.brief.replace(/^PDF failed:\s*/i, "") });
+			} else {
+				const figures = (await (early ?? figuresOf(path, result.pagesRead))).filter((f) => result.pagesRead.includes(f.page));
+				if (figures.length > 0) result.figures = figures;
+			}
 			await finishJob(jobId, result);
 		} catch (err) {
 			if (loop.abortSignal.aborted) return;
 			const reason = err instanceof Error ? err.message : String(err);
 			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
 			await finishJob(jobId, { path, question, brief: `PDF failed: ${reason}`, pagesRead: [], pagesConsulted: [] });
+		}
+	}
+
+	/** A lecture's figures on these pages. They are an extra: a failure or a slow file never costs the read. */
+	async function figuresOf(file: string, pages: readonly number[]): Promise<LectureFigure[]> {
+		if (!deps.lectureFigures || pages.length === 0) return [];
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await Promise.race([
+				deps.lectureFigures(file, pages),
+				new Promise<LectureFigure[]>((resolve) => {
+					timer = setTimeout(() => resolve([]), FIGURE_TIMEOUT_MS);
+				}),
+			]);
+		} catch (err) {
+			console.error("[lecture figures]", err);
+			return [];
+		} finally {
+			clearTimeout(timer);
 		}
 	}
 

@@ -9,6 +9,7 @@
 import type { CallUsage } from "./chat.ts";
 import type { LhMessage, LhMarkerMessage } from "../native-messages.ts";
 import { newHandoffMessage } from "../native-messages.ts";
+import { figureListText } from "../lesson-figures.ts";
 
 // ─── Async sub-agent jobs (vision §2.5; plan.md Wave 0 protocol) ────────────
 
@@ -252,6 +253,20 @@ export interface PdfResult {
 	/** Every page whose content entered the loop, search-hit context lines
 	 *  included — the full audit set (the brief's citations may point here). */
 	pagesConsulted: number[];
+	/** Lecture reads: the figures cut out of the pages read (absent for other PDFs and for reads before 2026-12). */
+	figures?: LectureFigure[];
+}
+
+/** A figure of a lecture page, cut out and stored beside the lecture (Learnbox 2.0, 2026-12). */
+export interface LectureFigure {
+	/** Library id of the lecture. */
+	lecture: string;
+	/** 1-based page. */
+	page: number;
+	/** 1-based, top to bottom on its page. */
+	n: number;
+	/** Names printed inside the figure, to tell the figures of a page apart. */
+	labels: string[];
 }
 
 // ─── Sub-agent steer messages (THE ASYNC PROTOCOL §3–4) ─────────────────────
@@ -351,8 +366,11 @@ function steerText(kind: JobKind, result: ResearchResult | DemoResult | VisualRe
 	}
 	if (kind === "research")
 		return `Research complete — the researcher's full brief follows. Weave it into the lesson and cite its sources when you use its findings:\n\n${(result as ResearchResult).brief}`;
-	if (kind === "pdf")
-		return `PDF reading complete — the reader's brief on "${(result as PdfResult).path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n${(result as PdfResult).brief}`;
+	if (kind === "pdf") {
+		const read = result as PdfResult;
+		const figures = figureListText(read.figures ?? []);
+		return `PDF reading complete — the reader's brief on "${read.path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n${read.brief}${figures ? `\n\n${figures}` : ""}`;
+	}
 	if (kind === "demo")
 		return `The demo "${(result as DemoResult).title}" is built, headlessly tested, and rendered in the lesson. Builder notes: ${
 			(result as DemoResult).notes ?? "(none)"

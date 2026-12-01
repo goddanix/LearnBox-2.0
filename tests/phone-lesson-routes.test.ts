@@ -155,6 +155,32 @@ describe("the lesson gate", () => {
 	});
 });
 
+describe("a lesson's figures", () => {
+	it("serves a figure of the lesson's own lecture and nothing else", async () => {
+		const natives = await import("../src/core/native-messages.ts");
+		const route = await import("../app/api/phone/lesson/[id]/figure/[name]/route.ts");
+		const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+		for (const lecture of ["lec_mine", "lec_other"]) {
+			fs.mkdirSync(path.join(dir, "library", lecture, "figures"), { recursive: true });
+			fs.writeFileSync(path.join(dir, "library", lecture, "source.pdf"), "%PDF-1.4");
+			fs.writeFileSync(path.join(dir, "library", lecture, "figures", "3-1.png"), png);
+		}
+		const study = ((await (await start.POST(post("/api/phone/lesson", { courseId: "k1", title: "With a script" }))).json()) as { id: string }).id;
+		const { chatStore } = await import("../src/store/chats.ts");
+		const marker = natives.newLectureContextMessage([{ id: "lec_mine", title: "Skull", fileName: "s.pdf", pages: 9, path: path.join(dir, "library", "lec_mine", "source.pdf"), topics: [] }]);
+		chatStore.saveMessages(study, [...chatStore.getChat(study)!.messages, marker as never]);
+		const ask = (id: string, name: string) => route.GET(get(`/api/phone/lesson/${id}/figure/${name}`), { params: Promise.resolve({ id, name }) });
+
+		const found = await ask(study, "lec_mine.3.1");
+		assert.equal(found.status, 200);
+		assert.equal(found.headers.get("Content-Type"), "image/png");
+		assert.deepEqual(new Uint8Array(await found.arrayBuffer()), png);
+		for (const [id, name] of [[study, "lec_other.3.1"], [study, "lec_mine.3.2"], [study, "nonsense"], [plainId, "lec_mine.3.1"], [lessonId, "lec_mine.3.1"]] as const) {
+			assert.equal((await ask(id, name)).status, 404, `${id} ${name}`);
+		}
+	});
+});
+
 describe("a lesson's turn wire", () => {
 	it("says whether a turn is running", async () => {
 		assert.deepEqual(await (await wire.GET(get("/x"), ctx({ id: lessonId, action: "turn" }))).json(), { turnInFlight: false });

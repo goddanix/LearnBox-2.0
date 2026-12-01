@@ -20,6 +20,7 @@ import { BrailleSpinner } from "@/components/braille-spinner";
 import { LiveToolCard } from "@/components/artifacts/live-tool-card";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
+import { LessonFigureContext, LessonFigures, type ZoomImage } from "@/components/lesson-figures";
 import { artifactRenderers } from "@/components/artifacts";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { Composer } from "@/components/composer";
@@ -61,7 +62,7 @@ import { SessionCourseChip } from "@/components/session-course-chip";
 import { LessonCardsButton } from "@/components/lesson-cards-button";
 import { LessonNextSteps } from "@/components/lesson-next-steps";
 import { TopBar } from "@/components/top-bar";
-import type { ArtifactPartProps, JobRecord, LectureContextData, Phase3, QuestionAnswerData, QuestionFormDraft, StudyContextData, TurnUsage, SessionPricing } from "@/src/core";
+import type { ArtifactPartProps, JobRecord, LectureContextData, Phase3, QuestionAnswerData, QuestionFormDraft, ShownFigure, StudyContextData, TurnUsage, SessionPricing } from "@/src/core";
 import type { LhViewMessage } from "@/src/core";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
@@ -839,7 +840,9 @@ export function Chat({
 	// Figure focus (2026-10-07): the figure card's fullscreen button — same
 	// overlay shell as mermaid, but carrying the raw svg + the card's invert
 	// state so the fullscreen view stays faithful to the toggled card.
-	const [figureFocus, setFigureFocus] = useState<{ svg: string; inverted: boolean } | null>(null);
+	// A figure from the lecture script (2026-12-01) opens in the same slot.
+	const [figureFocus, setFigureFocus] = useState<{ svg: string; inverted: boolean } | { image: ZoomImage } | null>(null);
+	const lessonFigureHost = useMemo(() => ({ open: (image: ZoomImage) => setFigureFocus({ image }) }), []);
 
 	// Overlay mirrors for the layered-Esc gate (owner 2026-10-04): the
 	// lh:kbd-abort-turn handler reads these at EVENT time — declared here
@@ -1208,6 +1211,7 @@ export function Chat({
 				openFigure: (svg, inverted) => setFigureFocus({ svg, inverted }),
 			}}
 		>
+		<LessonFigureContext.Provider value={lessonFigureHost}>
 		<JobsContext.Provider value={jobs}>
 		{/* The session surface: the transcript column (header + scroller) and
 		    the plan-tree panel as full-height SIBLINGS — the panel spans top to
@@ -1510,6 +1514,8 @@ export function Chat({
 															</div>
 														);
 													}
+													case "lesson-figures":
+														return <LessonFigures key={part.id || pi} figures={part.data as ShownFigure[]} />;
 													case "reasoning":
 														return (
 															<Reasoning key={pi} isStreaming={status === "streaming" && isLastPart} className="mb-2">
@@ -1540,7 +1546,7 @@ export function Chat({
 														// transcript; answered ones render as graded records.
 														if (part.state === "output-available") {
 															return (
-																<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} />
+																<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} figures={part.figures as ShownFigure[] | undefined} />
 															);
 														}
 														return null;
@@ -1716,8 +1722,7 @@ export function Chat({
 				)}
 				{figureFocus !== null && (
 					<MermaidOverlay
-						svg={figureFocus.svg}
-						inverted={figureFocus.inverted}
+						{...("image" in figureFocus ? { image: figureFocus.image } : { svg: figureFocus.svg, inverted: figureFocus.inverted })}
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
@@ -1727,6 +1732,7 @@ export function Chat({
 			</div>
 		</div>
 		</JobsContext.Provider>
+		</LessonFigureContext.Provider>
 		</SessionMermaidContext.Provider>
 		{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
 		    persistent CTA, the refused-send interception, and the job cards'

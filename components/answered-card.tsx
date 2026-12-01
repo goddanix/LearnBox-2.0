@@ -4,9 +4,10 @@ import { useState } from "react";
 import { ConfidenceRail } from "@/components/confidence-rail";
 import { GlyphMark } from "@/components/ui/glyph-mark";
 import { ThinkingBlock } from "@/components/thinking-block";
+import { LessonFigures } from "@/components/lesson-figures";
 import { cn } from "@/lib/utils";
 import { ToolContentResponse } from "@/components/ai-elements/message";
-import type { QuestionAnswerData } from "@/src/core";
+import type { QuestionAnswerData, ShownFigure } from "@/src/core";
 import { answerForPresentation, parseAskInput, parseQuizInput } from "@/src/core";
 
 /**
@@ -19,7 +20,7 @@ import { answerForPresentation, parseAskInput, parseQuizInput } from "@/src/core
  * client — the card reveals his answer, the committed correct answer, and
  * the explanation, with NO verdict chips (owner ruling 2026-09-27).
  */
-export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionAnswerData; input?: unknown }) {
+export function AnsweredCard({ answer: savedAnswer, input, figures }: { answer: QuestionAnswerData; input?: unknown; figures?: readonly ShownFigure[] }) {
 	const answer = answerForPresentation(savedAnswer, input);
 	const [whyOpen, setWhyOpen] = useState(false); // the tucked explanation (predictions, owner 2026-10-03)
 	if (answer.dismissed) {
@@ -95,6 +96,12 @@ export function AnsweredCard({ answer: savedAnswer, input }: { answer: QuestionA
 				<p className="mb-3 text-xs text-muted-foreground" data-testid="answered-source-pages">
 					From the lecture: p. {sourcePages}
 				</p>
+			)}
+			{figures && figures.length > 0 && (
+				// the figure of the cited page, only now that the answer is in
+				<div className="mb-3">
+					<LessonFigures figures={figures} />
+				</div>
 			)}
 			{parsedDetails && (
 				// The details line, same paint as the pending dock (owner,

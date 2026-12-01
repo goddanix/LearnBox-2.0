@@ -13,6 +13,7 @@ import {
 	PAIRING_CODE_LENGTH,
 } from "./contracts/mobile.ts";
 import type { MobileConfig, MobileDevice, MobileDeviceSummary, TailscaleState } from "./contracts/mobile.ts";
+import { parseFigureName } from "./lesson-figures.ts";
 import { PHONE_LESSON_ID } from "./phone-lessons.ts";
 
 export const DEFAULT_MOBILE_CONFIG: MobileConfig = { v: MOBILE_SCHEMA, enabled: false, port: MOBILE_DEFAULT_PORT };
@@ -152,7 +153,7 @@ const DEVICE_ROUTES: readonly { method: string; path: string }[] = [
 ];
 /** One media file by name: `/api/phone/media/<name>`, exactly one non-empty segment after the prefix. */
 const MEDIA_PREFIX = ["api", "phone", "media"];
-/** One lesson: `/api/phone/lesson/<id>` (read it) and `/api/phone/lesson/<id>/<what>` for the turn's wire. */
+/** One lesson: `/api/phone/lesson/<id>` (read it), `/api/phone/lesson/<id>/<what>` for the turn's wire, `…/figure/<name>` for a picture. */
 const LESSON_PREFIX = ["api", "phone", "lesson"];
 const LESSON_READS: ReadonlySet<string> = new Set(["stream", "turn"]);
 const LESSON_WRITES: ReadonlySet<string> = new Set(["send", "steer", "dismiss"]);
@@ -183,6 +184,8 @@ export function mobileRoute(method: string, target: string): MobileRouteClass {
 		if (lesson.length === 4) return method === "GET" ? "device" : "deny";
 		const what = lesson[4]!;
 		if (lesson.length === 5 && ((method === "GET" && LESSON_READS.has(what)) || (method === "POST" && LESSON_WRITES.has(what)))) return "device";
+		// one figure of the lesson's lecture: /api/phone/lesson/<id>/figure/<name>
+		if (lesson.length === 6 && method === "GET" && what === "figure" && parseFigureName(lesson[5]!)) return "device";
 		return "deny";
 	}
 	return DEVICE_ROUTES.some((r) => r.method === method && r.path === path) ? "device" : "deny";
