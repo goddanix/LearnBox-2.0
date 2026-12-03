@@ -108,6 +108,7 @@ function setup(script: Script = {}) {
 		},
 		layouts: async (_file, pages) => new Map(pages.map((n) => [n, layoutFor(n, `Page ${n}`)])),
 		recognize: async () => [],
+		ocrRetryDelayMs: 0,
 		studyMediaDir: path.join(dir, "media"),
 		notes: createNotesStore(path.join(dir, "notes")),
 		vault: createVaultSettings(path.join(dir, "vault.json"), { home: dir, env: vaultDir }),

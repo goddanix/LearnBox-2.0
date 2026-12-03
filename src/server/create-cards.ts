@@ -13,10 +13,14 @@
  * (core/card-adopt.ts maps the fields). A page that is run again keeps the learner's own cards and the
  * ones already adopted. The run machinery (live runs, interrupted jobs, blocked sign-in) is shared with the
  * MC-test runner (create-shared.ts).
+ *
+ * A page whose text recognition failed is tried once more after all the others (2026-12-03: the Neural Engine
+ * failed for a few minutes and then worked again; the immediate second try of pdf-raw.ts hit the same minutes).
  */
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { PATHS } from "../../config.ts";
 import { ClaudeAskError } from "../agent/claude-ask.ts";
 import { PAGE_IMAGE_LONG_SIDE, type PdfSession, openPdfSession, realizeMedia } from "../agent/create/card-media.ts";
@@ -85,14 +89,17 @@ export interface CardsDeps extends CreateDeps {
 	recognize: (pngPath: string) => Promise<OcrLine[]>;
 	/** Where the pictures of adopted cards go (the study media folder). */
 	studyMediaDir: string;
+	/** How long after the last failed text recognition a run waits before it tries those pages again. */
+	ocrRetryDelayMs: number;
 }
 
 /** The seams of a cards run in their live form. */
-const liveSeams = (): Pick<CardsDeps, "openPdf" | "layouts" | "recognize" | "studyMediaDir"> => ({
+const liveSeams = (): Pick<CardsDeps, "openPdf" | "layouts" | "recognize" | "studyMediaDir" | "ocrRetryDelayMs"> => ({
 	openPdf: openPdfSession,
 	layouts: (file, pages, opts) => pdfLayouts(file, pages, opts),
 	recognize: (pngPath) => recognizeImage(pngPath),
 	studyMediaDir: PATHS.studyMedia,
+	ocrRetryDelayMs: 60_000,
 });
 
 export const defaultCardsDeps = (): CardsDeps => ({ ...defaultCreateDeps(), ...liveSeams() });
@@ -219,6 +226,9 @@ function retentionNote(job: CardsJob, deps: CreateDeps): string {
 const latinEnabled = (job: CardsJob): boolean =>
 	job.settings.latinTerms === "on" ? true : job.settings.latinTerms === "off" ? false : /anatom/i.test(job.name);
 
+/** Text recognition failed on a page: the one failure a run waits out and tries again. */
+class OcrFailed extends Error {}
+
 /**
  * The page layout, read once and kept in the job's folder (a rerun and the focus screen need no second reading). A run reads
  * a page anew when its stored layout does not note the embedded pictures (from before 2026-11-28): the names printed in them
@@ -230,7 +240,7 @@ async function layoutOf(jobId: string, n: number, ctx: RunContext): Promise<Page
 	const layout = (await ctx.deps.layouts(ctx.pdf, [n])).get(n);
 	if (!layout) throw new Error(`page ${n} could not be read`);
 	// Without the words printed in the pictures nothing would be covered there, and the cards would show their own answers.
-	if (layout.ocrError) throw new Error(`Reading the text in this page's pictures failed, so no cards were made. (${layout.ocrError})`);
+	if (layout.ocrError) throw new OcrFailed(`Reading the text in this page's pictures failed, so no cards were made. (${layout.ocrError})`);
 	ctx.deps.create.writeLayout(jobId, n, layout);
 	return layout;
 }
@@ -362,7 +372,8 @@ async function critique(job: CardsJob, layout: PageLayout, cards: CardDraft[], w
 	}
 }
 
-async function processCardPage(job: CardsJob, n: number, ctx: RunContext): Promise<void> {
+/** Makes one page's cards. True: the page is to be tried again later in this run (only where `mayRetry`). */
+async function processCardPage(job: CardsJob, n: number, ctx: RunContext, mayRetry: boolean): Promise<boolean> {
 	const { deps, signal } = ctx;
 	const setPage = (change: (page: CreatePage) => void) =>
 		deps.create.update(job.id, (j) => {
@@ -418,6 +429,7 @@ async function processCardPage(job: CardsJob, n: number, ctx: RunContext): Promi
 		setPage((p) => {
 			p.status = "done";
 		});
+		return false;
 	} catch (err) {
 		if (err instanceof RunBlocked) {
 			setPage((p) => {
@@ -429,12 +441,19 @@ async function processCardPage(job: CardsJob, n: number, ctx: RunContext): Promi
 			setPage((p) => {
 				p.status = "pending";
 			});
-			return;
+			return false;
+		}
+		if (mayRetry && err instanceof OcrFailed) {
+			setPage((p) => {
+				p.status = "pending";
+			});
+			return true;
 		}
 		setPage((p) => {
 			p.status = "error";
 			p.error = errorText(err).slice(0, 400);
 		});
+		return false;
 	}
 }
 
@@ -485,25 +504,40 @@ async function runJob(jobId: string, pages: number[], controller: AbortControlle
 			controller.abort();
 		}
 
-		const queue = [...pages];
-		const worker = async () => {
-			while (!controller.signal.aborted) {
-				const n = queue.shift();
-				if (n === undefined) return;
-				const current = deps.create.get(jobId);
-				if (!current) return; // deleted meanwhile
-				if (current.kind !== "cards") return;
-				if (current.pages[String(n)]?.excluded) continue; // the learner left it out after this run began
-				try {
-					await processCardPage(current, n, ctx);
-				} catch (err) {
-					if (!(err instanceof RunBlocked)) throw err;
-					blocked ??= err.message;
-					controller.abort(); // every further page would fail the same way
+		let lastOcrFailure = 0;
+		/** Works through some pages; returns those to be tried again. */
+		const workThrough = async (queue: number[], mayRetry: boolean): Promise<number[]> => {
+			const again: number[] = [];
+			const worker = async () => {
+				while (!controller.signal.aborted) {
+					const n = queue.shift();
+					if (n === undefined) return;
+					const current = deps.create.get(jobId);
+					if (!current) return; // deleted meanwhile
+					if (current.kind !== "cards") return;
+					if (current.pages[String(n)]?.excluded) continue; // the learner left it out after this run began
+					try {
+						if (await processCardPage(current, n, ctx, mayRetry)) {
+							again.push(n);
+							lastOcrFailure = Date.now();
+						}
+					} catch (err) {
+						if (!(err instanceof RunBlocked)) throw err;
+						blocked ??= err.message;
+						controller.abort(); // every further page would fail the same way
+					}
 				}
-			}
+			};
+			await Promise.all(Array.from({ length: Math.min(job.settings.concurrency, queue.length) }, worker));
+			return again.sort((a, b) => a - b);
 		};
-		await Promise.all(Array.from({ length: Math.min(job.settings.concurrency, pages.length) }, worker));
+		const again = await workThrough([...pages], true);
+		if (again.length > 0 && !controller.signal.aborted) {
+			// the pages made meanwhile count towards the wait; a stop of the run ends it
+			const left = Math.max(0, deps.ocrRetryDelayMs - (Date.now() - lastOcrFailure));
+			await sleep(left, undefined, { signal: controller.signal }).catch(() => undefined);
+			await workThrough(again, false);
+		}
 		if (!controller.signal.aborted) {
 			finalizeDuplicates(jobId, deps);
 			// the gaps of the drafts that name a structure another gap of this PDF asks: set aside, still covered (a failure leaves them as they are)

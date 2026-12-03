@@ -204,6 +204,7 @@ function setup(over: Partial<CardsDeps> = {}, pages = 3, title = "Cardiology") {
 		},
 		now: () => NOW,
 		retryDelayMs: 0,
+		ocrRetryDelayMs: 0,
 		openPdf: async () => fakeSession({ regions }),
 		layouts: async (_file, pageList) => {
 			layoutCalls.push([...pageList]);
@@ -501,6 +502,72 @@ describe("a page whose text recognition failed", () => {
 		assert.equal(getCardsJob(id, deps).pages[0]!.status, "done");
 		assert.ok(getCardsJob(id, deps).pages[0]!.cards.length > 0);
 		assert.ok(create.readLayout(id, 1), "and now it is kept");
+	});
+
+	/** Page 2's text recognition fails on its first `failures` readings (the first is the glossary's sample). */
+	const failingPage2 = (failures: number, over: Partial<CardsDeps> = {}) => {
+		const state = { reads: 0 };
+		const { deps, asked } = setup({
+			layouts: async (_file, pageList, opts) =>
+				new Map(
+					pageList.map((n) => {
+						const broken = n === 2 && opts?.ocr !== false && ++state.reads <= failures;
+						return [n, { ...layoutFor(n), ...(broken ? { ocrError: "no vision today" } : {}) }];
+					}),
+				),
+			...over,
+		});
+		const pagesAsked = () => asked.filter((r) => !isGlossary(r) && !isCritic(r)).map(pageOf);
+		return { deps, state, pagesAsked };
+	};
+
+	it("is tried once more after all the others, and made then", async () => {
+		const { deps, state, pagesAsked } = failingPage2(2);
+		const id = await runJob(deps, { concurrency: 1 });
+		assert.deepEqual(pagesAsked(), [1, 3, 2]);
+		assert.equal(state.reads, 3);
+		const detail = getCardsJob(id, deps);
+		assert.deepEqual(detail.pages.map((p) => p.status), ["done", "done", "done"]);
+		assert.equal(detail.pages[1]!.error, undefined);
+		assert.equal(detail.job.state, "done");
+	});
+
+	it("is given up after that one further try", async () => {
+		const { deps, state, pagesAsked } = failingPage2(99);
+		const id = await runJob(deps, { concurrency: 1 });
+		assert.equal(state.reads, 3, "the sample, the run, the further try");
+		assert.deepEqual(pagesAsked(), [1, 3]);
+		assert.deepEqual(getCardsJob(id, deps).pages.map((p) => p.status), ["done", "error", "done"]);
+		assert.equal(getCardsJob(id, deps).job.state, "done");
+	});
+
+	it("waits as waiting, and a stop of the run ends the wait", async () => {
+		const { deps, state } = failingPage2(99, { ocrRetryDelayMs: 60_000 });
+		const summary = await createCardsJob({ lectureId: "lec1", settings: { concurrency: 1 }, autostart: false }, deps);
+		const { settled } = startCardsJob(summary.id, {}, deps);
+		const statuses = () => getCardsJob(summary.id, deps).pages.map((p) => p.status);
+		while (!(statuses()[2] === "done" && statuses()[1] === "pending")) await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(stopCreateJob(summary.id), true);
+		await settled;
+		assert.equal(state.reads, 2, "no further try");
+		assert.deepEqual(statuses(), ["done", "pending", "done"]);
+		assert.equal(getCardsJob(summary.id, deps).job.state, "stopped");
+	});
+
+	it("is the only failure tried again", async () => {
+		const state = { reads: 0 };
+		const { deps } = setup({
+			layouts: async (_file, pageList, opts) => {
+				if (pageList.includes(2) && opts?.ocr !== false) {
+					state.reads++;
+					throw new Error("broken page");
+				}
+				return new Map(pageList.map((n) => [n, layoutFor(n)]));
+			},
+		});
+		const id = await runJob(deps, { concurrency: 1 });
+		assert.equal(state.reads, 2, "the sample and the run");
+		assert.deepEqual(getCardsJob(id, deps).pages.map((p) => p.status), ["done", "error", "done"]);
 	});
 
 	it("still lets a card be made by hand, without keeping the reading", async () => {

@@ -93,6 +93,7 @@ async function setup(options: Options = {}) {
 			throw new Error("the layouts are kept: nothing is read from a PDF");
 		},
 		recognize: async () => [],
+		ocrRetryDelayMs: 0,
 		studyMediaDir: path.join(dir, "media"),
 		audio: createAudioStore(path.join(dir, "audio")),
 		speak: (request) => elevenSpeech(request, { base: fake.base }),
