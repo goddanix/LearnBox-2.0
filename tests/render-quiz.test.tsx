@@ -55,6 +55,7 @@ const info = (over: Partial<QuizStartInfo> = {}): QuizStartInfo => ({
 	total: 120,
 	subdecks: [{ name: "Bones", total: 40 }, { name: "Muscles", total: 80 }],
 	leaveOut: "",
+	repeats: { course: 0, subdecks: {} },
 	runs: [],
 	...over,
 });
@@ -146,6 +147,22 @@ describe("QuizStart", () => {
 		assert.deepEqual(pushed, []);
 	});
 
+	it("names the wrong questions waiting in the chosen scope, and can start with nothing but them", async () => {
+		fakeStart(info({ weak: 0, total: 0, subdecks: [{ name: "Bones", total: 40 }], repeats: { course: 3, subdecks: { Bones: 1 } } }));
+		await mount(<QuizStart courseId="anat" />);
+		assert.equal(($("quiz-scope-weak") as HTMLInputElement).disabled, false);
+		assert.match($("quiz-waiting")!.textContent!, /^3 wrong questions are waiting; up to half of a quiz repeats them\.$/);
+		assert.equal(($("quiz-start-button") as HTMLButtonElement).disabled, false);
+		await click("quiz-scope-subdeck");
+		assert.match($("quiz-waiting")!.textContent!, /^1 wrong question is waiting/);
+	});
+
+	it("says nothing about waiting questions when there are none", async () => {
+		fakeStart(info());
+		await mount(<QuizStart courseId="anat" />);
+		assert.equal($("quiz-waiting"), null);
+	});
+
 	it("asks for a course when none is given", async () => {
 		fakeStart(info());
 		await mount(<QuizStart courseId="" />);
@@ -207,6 +224,16 @@ function fakeRun(initial: QuizViewData) {
 const tick = async (...letters: McqLetter[]) => { for (const l of letters) await click(`quiz-option-${l}`); };
 
 describe("QuizView", () => {
+	it("marks a question that is asked again", async () => {
+		fakeRun(view([q(1, { repeat: { of: "r0/q01" } }), q(2)]));
+		await mount(<QuizView runId="r1" />);
+		assert.equal($("quiz-repeat")?.textContent, "Repeat");
+		await click("quiz-option-A");
+		await click("quiz-check");
+		await click("quiz-next");
+		assert.equal($("quiz-repeat"), null, "the second question is new");
+	});
+
 	it("shows the first unanswered question with its position and the four statements", async () => {
 		fakeRun(view([q(1), q(2)]));
 		await mount(<QuizView runId="r1" />);

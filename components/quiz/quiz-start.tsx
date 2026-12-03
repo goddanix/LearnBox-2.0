@@ -14,7 +14,8 @@ import type { QuizRunSummary, QuizScope, QuizStartInfo } from "@/src/core";
 /**
  * The start panel of a practice quiz (Learnbox 2.0, 2026-11, workflow slice 3): what to practice (the weak spots, the whole course,
  * one subdeck), how many questions (10 / 20 / 30) and optionally what to leave out (offered again next time), then "Start" — Claude
- * writes the questions in the background and the quiz screen opens at once. Below: the runs of the course so far.
+ * writes the questions in the background and the quiz screen opens at once. Questions answered wrong before are named as waiting
+ * (the quiz repeats them). Below: the runs of the course so far.
  */
 export function QuizStart({ courseId }: { courseId: string }) {
 	const router = useRouter();
@@ -49,7 +50,8 @@ export function QuizStart({ courseId }: { courseId: string }) {
 	const chosen: QuizScope["kind"] = kind ?? (info && info.weak > 0 ? "weak" : "course");
 	const subdeckName = subdeck || info?.subdecks[0]?.name || "";
 	const cardsInScope = !info ? 0 : chosen === "weak" ? info.weak : chosen === "course" ? info.total : (info.subdecks.find((s) => s.name === subdeckName)?.total ?? 0);
-	const canStart = Boolean(info) && cardsInScope > 0 && !busy;
+	const waiting = !info ? 0 : chosen === "subdeck" ? (info.repeats.subdecks[subdeckName] ?? 0) : info.repeats.course;
+	const canStart = Boolean(info) && (cardsInScope > 0 || waiting > 0) && !busy;
 	const leaveOutText = leaveOut ?? info?.leaveOut ?? "";
 
 	async function start() {
@@ -102,11 +104,11 @@ export function QuizStart({ courseId }: { courseId: string }) {
 						<>
 							<fieldset className="flex flex-col gap-2" data-testid="quiz-scope">
 								<legend className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">What to practice</legend>
-								<label className={option(chosen === "weak", info.weak === 0)}>
-									<input type="radio" name="scope" className="mt-0.5" checked={chosen === "weak"} disabled={info.weak === 0} onChange={() => setKind("weak")} data-testid="quiz-scope-weak" />
+								<label className={option(chosen === "weak", info.weak === 0 && info.repeats.course === 0)}>
+									<input type="radio" name="scope" className="mt-0.5" checked={chosen === "weak"} disabled={info.weak === 0 && info.repeats.course === 0} onChange={() => setKind("weak")} data-testid="quiz-scope-weak" />
 									<span className="flex flex-col">
 										Weak spots
-										<span className="text-xs text-muted-foreground">{info.weak === 0 ? "None yet — cards you keep getting wrong show up here." : `${info.weak} card${info.weak === 1 ? "" : "s"} you have failed`}</span>
+										<span className="text-xs text-muted-foreground">{info.weak === 0 ? (info.repeats.course > 0 ? "No failed cards — only the questions you got wrong" : "None yet — cards you keep getting wrong show up here.") : `${info.weak} card${info.weak === 1 ? "" : "s"} you have failed`}</span>
 									</span>
 								</label>
 								<label className={option(chosen === "course")}>
@@ -153,6 +155,11 @@ export function QuizStart({ courseId }: { courseId: string }) {
 									))}
 								</div>
 								<p className="text-xs text-muted-foreground">Fewer when the scope has too few cards. Writing takes a minute or two; you can start as soon as the first questions are in.</p>
+								{waiting > 0 && (
+									<p className="text-xs text-amber-300" data-testid="quiz-waiting">
+										{waiting === 1 ? "1 wrong question is" : `${waiting} wrong questions are`} waiting; up to half of a quiz repeats them.
+									</p>
+								)}
 							</fieldset>
 
 							<label className="flex flex-col gap-2">
@@ -173,7 +180,7 @@ export function QuizStart({ courseId }: { courseId: string }) {
 								<Button disabled={!canStart} onClick={() => void start()} data-testid="quiz-start-button">
 									{busy ? "Starting…" : "Start"}
 								</Button>
-								{cardsInScope === 0 && <span className="text-xs text-muted-foreground">Nothing to write questions from in this scope.</span>}
+								{cardsInScope === 0 && waiting === 0 && <span className="text-xs text-muted-foreground">Nothing to write questions from in this scope.</span>}
 							</div>
 
 							{info.runs.length > 0 && <Runs runs={info.runs} />}

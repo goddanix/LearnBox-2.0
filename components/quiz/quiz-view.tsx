@@ -184,6 +184,15 @@ export function QuizView({ runId }: { runId: string }) {
 
 const STEP = "inline-flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm transition-colors hover:bg-accent";
 
+/** On a question asked again because it was answered wrong before. */
+function RepeatMark() {
+	return (
+		<span className="shrink-0 rounded-md border border-amber-400/60 px-1.5 text-xs text-amber-300" data-testid="quiz-repeat">
+			Repeat
+		</span>
+	);
+}
+
 /** One option row: the statement with its letter; after the check it shows what was right (green), what was ticked wrongly (red), what was missed (dashed). */
 function Option({ letter, text, correct, picked, checked, onToggle }: { letter: McqLetter; text: string; correct: boolean; picked: boolean; checked: boolean; onToggle?: () => void }) {
 	const state = !checked ? (picked ? "picked" : "open") : correct ? (picked ? "right" : "missed") : picked ? "wrong" : "open";
@@ -244,6 +253,7 @@ function QuestionCard({
 				<span className="tabular-nums" data-testid="quiz-position">
 					Question {index + 1} of {total}
 				</span>
+				{question.repeat && <RepeatMark />}
 				<span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
 					<span className="block h-full rounded-full bg-amber-400" style={{ width: `${total > 0 ? Math.round((progress.answered / total) * 100) : 0}%` }} />
 				</span>
@@ -340,6 +350,7 @@ function Result({ view, busy, onAdopt }: { view: QuizViewData; busy: boolean; on
 								<span className="text-muted-foreground">{i + 1}. </span>
 								{q.question}
 							</span>
+							{q.repeat && <RepeatMark />}
 							<span className="shrink-0 text-xs tabular-nums text-muted-foreground" data-testid="quiz-review-points">
 									{quizPoints(q)} of {MCQ_LETTERS.length}
 								</span>

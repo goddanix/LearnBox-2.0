@@ -154,13 +154,24 @@ export function shuffleStatements<T extends McqDraft>(question: T, rng: () => nu
 	};
 }
 
+/** A statement or title as compared: no case, no punctuation, no spacing differences. */
+export const statementKey = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** The statements of a question as compared; one that points at its title ("It lies …") counts only together with that title. */
+export function statementKeys(question: Pick<QuizQuestion, "question" | "options">): string[] {
+	return MCQ_LETTERS.map((letter) => {
+		const key = statementKey(question.options[letter]);
+		return /^(it|its|they|their|this|these)\b/.test(key) ? `${statementKey(question.question)}|${key}` : key;
+	});
+}
+
 const questionIdOf = (n: number): string => `q${String(n).padStart(2, "0")}`;
 
 /**
  * The questions of one batch from Claude's JSON answer: each checked like the PDF generator's (four options, one to three correct,
  * an explanation — a broken one is dropped, and so is one not worded QUIZ_STEM), its statements shuffled, tied to the batch's cards
  * it names (all of them when it names none valid), at most the number asked for, and none that repeats a question text already in
- * the run. Numbered from `after` (the questions already in the run).
+ * the run, or that uses a statement of `taken` (asked in an earlier quiz). Numbered from `after` (the questions already in the run).
  */
 export function questionsFromAnswer(
 	raw: unknown,
@@ -168,6 +179,7 @@ export function questionsFromAnswer(
 	topicOf: (cardId: string) => string | undefined,
 	existing: readonly Pick<QuizQuestion, "question">[],
 	rng: () => number = Math.random,
+	taken: ReadonlySet<string> = new Set(),
 ): Array<Omit<QuizQuestion, "id">> {
 	const list = typeof raw === "object" && raw !== null && Array.isArray((raw as { questions?: unknown }).questions) ? ((raw as { questions: unknown[] }).questions) : [];
 	const seen = new Set(existing.map((q) => q.question.trim().toLowerCase()));
@@ -177,6 +189,7 @@ export function questionsFromAnswer(
 		if (out.length >= batch.questions) break;
 		const draft = validateMcqQuestion(item);
 		if (!draft || !QUIZ_STEM.test(draft.question)) continue;
+		if (statementKeys(draft).some((k) => taken.has(k))) continue;
 		const key = draft.question.trim().toLowerCase();
 		if (seen.has(key)) continue;
 		seen.add(key);

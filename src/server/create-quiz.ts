@@ -5,15 +5,19 @@
  * and the answers are kept, and wrong questions can be added to the course as MC cards. The audio summary is the model for the
  * background run (a live table, honest reading of a run that lost its process); here: the runs, Claude, the files, the glue.
  *
+ * The course's earlier runs shape a new one (core/quiz-history.ts): no new question about facts answered right, and up to half of the
+ * quiz are questions answered wrong, asked again (as they were, or rewritten by Claude).
+ *
  * Nothing in this module touches the schedule of the learner's cards: it reads the ledgers, and writes only quiz files and,
  * on request, NEW MC cards.
  */
 
 import type { AskClaude } from "../agent/claude-ask.ts";
-import { quizBatchPrompt, quizSystemPrompt } from "../agent/create/quiz-prompts.ts";
+import { quizBatchPrompt, quizRewritePrompt, quizRewriteSystemPrompt, quizSystemPrompt } from "../agent/create/quiz-prompts.ts";
 import { CreateInputError } from "../core/contracts.ts";
 import {
 	QUIZ_SCHEMA,
+	type QuizQuestion,
 	type QuizRun,
 	type QuizRunSummary,
 	type QuizScope,
@@ -39,11 +43,13 @@ import {
 	quizCardId,
 	quizProgress,
 	scopeLabel,
+	statementKeys,
 	summarizeRun,
 	type QuizBatch,
 	type QuizPoolCard,
 } from "../core/quiz.ts";
 import { MCQ_LETTERS, type McqLetter } from "../core/contracts/create.ts";
+import { changedQuestions, knownFor, quizHistory, repeatLimit, repeatQuestion, repeatsFor, repeatTag, untakenCards, type QuizHistory, type QuizRepeat } from "../core/quiz-history.ts";
 import { clockAt, groupReviews } from "../core/study-queue.ts";
 import { lapsesOf, linkCard } from "../core/study-link.ts";
 import { isDeactivated } from "../core/subdecks.ts";
@@ -151,6 +157,9 @@ function poolOf(
 	return out;
 }
 
+/** What the course's runs so far mean for the next one. */
+const historyOf = (courseId: string, deps: Pick<QuizDeps, "quizzes">): QuizHistory => quizHistory(deps.quizzes.list().filter((r) => r.courseId === courseId));
+
 /** What the start panel offers for a course: the weak spots and subdecks to choose from, and the runs so far. */
 export function quizStartInfo(courseId: string, deps: QuizDeps = defaultQuizDeps()): QuizStartInfo {
 	const course = requireCourse(courseId, deps);
@@ -160,12 +169,16 @@ export function quizStartInfo(courseId: string, deps: QuizDeps = defaultQuizDeps
 	const all = poolOf(course, cards, reviews, today, null);
 	const subdecks = new Map<string, number>();
 	for (const c of all) if (c.topic) subdecks.set(c.topic, (subdecks.get(c.topic) ?? 0) + 1);
+	const { open } = historyOf(courseId, deps);
+	const waiting: Record<string, number> = {};
+	for (const { latest } of open) if (latest.topic) waiting[latest.topic] = (waiting[latest.topic] ?? 0) + 1;
 	return {
 		course: { id: course.id, name: course.name, daysLeft: daysLeftOf(course, today) },
 		weak: all.filter((c) => c.lapses >= 1).length,
 		total: all.length,
 		subdecks: [...subdecks].map(([name, total]) => ({ name, total })).sort((a, b) => a.name.localeCompare(b.name)),
 		leaveOut: deps.quizzes.list().find((r) => r.courseId === courseId)?.leaveOut ?? "",
+		repeats: { course: repeatsFor(open, { kind: "course" }, course.inactiveTopics).length, subdecks: waiting },
 		runs: quizRuns(courseId, deps),
 	};
 }
@@ -210,17 +223,33 @@ export function startQuiz(input: StartQuizInput, deps: QuizDeps = defaultQuizDep
 	const leaveOut = cleanLeaveOut(input.leaveOut);
 	const today = clockAt(deps.now()).today;
 	const reviews = groupReviews(deps.study.readReviews());
-	const pool = poolOf(course, deps.study.readCards(), reviews, today, scope).filter((c) => {
+	const cards = deps.study.readCards();
+	const readable = poolOf(course, cards, reviews, today, scope).filter((c) => {
 		const f = linkCard(c.card, c.lapses);
 		return f.front.length > 0 || f.back.length > 0;
 	});
-	const plan = planQuiz(pool, length, deps.rng);
-	if (plan.length === 0) {
+	const history = historyOf(course.id, deps);
+	const repeats = repeatsFor(history.open, scope, course.inactiveTopics).slice(0, repeatLimit(length));
+	// new questions are written only from cards whose facts were not asked yet
+	const untaken = new Set(untakenCards(cards, history.takenCards).map((c) => c.id));
+	const pool = readable.filter((c) => untaken.has(c.id));
+	const plan = planQuiz(pool, length - repeats.length, deps.rng);
+	if (plan.length === 0 && repeats.length === 0) {
 		throw new CreateInputError(
-			scope.kind === "weak" ? "No weak spots yet — practice the whole course or a subdeck instead" : scope.kind === "subdeck" ? `There are no cards in the subdeck "${scope.subdeck}"` : "This course has no cards to write questions from",
+			readable.length > 0
+				? "Nothing left to ask here — every fact of this selection has been answered right in a quiz"
+				: scope.kind === "weak"
+					? "No weak spots yet — practice the whole course or a subdeck instead"
+					: scope.kind === "subdeck"
+						? `There are no cards in the subdeck "${scope.subdeck}"`
+						: "This course has no cards to write questions from",
 			400,
 		);
 	}
+	// a question to be asked as it was is in at once; one to be rewritten comes with the writing, before the new ones
+	const asBefore = repeats.filter((r) => !r.changed).map((r) => repeatQuestion(r, deps.rng));
+	const rewrite = repeats.filter((r) => r.changed);
+	const jobs: QuizJob[] = [...(rewrite.length > 0 ? [{ rewrite }] : []), ...plan.map((batch) => ({ batch }))];
 	const at = deps.now();
 	const run: QuizRun = {
 		v: QUIZ_SCHEMA,
@@ -229,45 +258,54 @@ export function startQuiz(input: StartQuizInput, deps: QuizDeps = defaultQuizDep
 		scope,
 		...(leaveOut ? { leaveOut } : {}),
 		length,
-		planned: plan.reduce((n, b) => n + b.questions, 0),
-		state: "writing",
-		batches: { total: plan.length, done: 0 },
-		questions: [],
+		planned: repeats.length + plan.reduce((n, b) => n + b.questions, 0),
+		state: jobs.length > 0 ? "writing" : "ready",
+		batches: { total: jobs.length, done: 0 },
+		questions: numbered(asBefore, 0),
 		createdAt: at.toISOString(),
 	};
 	deps.quizzes.write(run);
+	if (jobs.length === 0) return { run, settled: Promise.resolve() };
 	const faces = new Map<string, StudyLinkCard>(pool.map((c) => [c.id, linkCard(c.card, c.lapses)]));
 	const topics = new Map<string, string | undefined>(pool.map((c) => [c.id, c.topic]));
 	const controller = new AbortController();
 	writing.set(run.id, controller);
-	const settled = writeQuiz(run.id, course, plan, faces, topics, controller.signal, deps).finally(() => writing.delete(run.id));
+	const settled = writeQuiz(run.id, course, jobs, faces, topics, history.known, controller.signal, deps).finally(() => writing.delete(run.id));
 	return { run, settled };
 }
+
+/** One call to Claude: a batch of new questions, or the rewriting of waiting ones. */
+type QuizJob = { batch: QuizBatch; rewrite?: undefined } | { rewrite: QuizRepeat[]; batch?: undefined };
 
 /** Write every batch (a few at a time) and keep the questions in batch order as they arrive. Never throws: what went wrong is in the run. */
 async function writeQuiz(
 	runId: string,
 	course: StudyCourse,
-	plan: readonly QuizBatch[],
+	jobs: readonly QuizJob[],
 	faces: ReadonlyMap<string, StudyLinkCard>,
 	topics: ReadonlyMap<string, string | undefined>,
+	known: readonly QuizQuestion[],
 	signal: AbortSignal,
 	deps: QuizDeps,
 ): Promise<void> {
 	const run0 = requireRun(runId, deps);
 	const exam = course.deadline ? { deadline: course.deadline, daysLeft: daysUntil(course.deadline, clockAt(deps.now()).today) } : null;
-	const answers: Array<{ raw: unknown } | { error: string } | undefined> = plan.map(() => undefined);
+	const answers: Array<{ raw: unknown } | { error: string } | undefined> = jobs.map(() => undefined);
+	const taken = new Set(known.flatMap((q) => statementKeys(q)));
 	let next = 0;
 	let lastError = "";
 
-	/** Move every finished batch that comes next into the run's file, in order. */
+	/** Move every finished job that comes next into the run's file, in order. */
 	const flush = () => {
-		while (next < plan.length && answers[next] !== undefined) {
-			const batch = plan[next]!;
+		while (next < jobs.length && answers[next] !== undefined) {
+			const job = jobs[next]!;
 			const result = answers[next]!;
 			deps.quizzes.update(runId, (r) => {
-				if ("raw" in result) {
-					const fresh = questionsFromAnswer(result.raw, batch, (id) => topics.get(id), r.questions, deps.rng);
+				if (job.rewrite) {
+					// a rewrite that failed leaves the questions as they were
+					r.questions.push(...numbered(changedQuestions("raw" in result ? result.raw : null, job.rewrite, deps.rng), r.questions.length));
+				} else if ("raw" in result) {
+					const fresh = questionsFromAnswer(result.raw, job.batch, (id) => topics.get(id), r.questions, deps.rng, taken);
 					r.questions.push(...numbered(fresh, r.questions.length));
 				}
 				r.batches.done += 1;
@@ -276,28 +314,43 @@ async function writeQuiz(
 		}
 	};
 
+	/** The call for one job. */
+	const requestOf = (job: QuizJob): { prompt: string; system: string } => {
+		if (job.rewrite) {
+			return {
+				prompt: quizRewritePrompt({
+					courseName: course.name,
+					questions: job.rewrite.map((r, i) => ({ ...r.latest, tag: repeatTag(i) })),
+					correctCounts: drawCorrectCounts(job.rewrite.length, deps.rng),
+				}),
+				system: quizRewriteSystemPrompt(),
+			};
+		}
+		const { batch } = job;
+		const cards = batch.cardIds.flatMap((id) => (faces.has(id) ? [faces.get(id)!] : []));
+		const avoid = deps.quizzes.read(runId)?.questions.map((q) => q.question) ?? [];
+		const batchTopics = new Set(batch.cardIds.flatMap((id) => (topics.get(id) ? [topics.get(id)!] : [])));
+		return {
+			prompt: quizBatchPrompt({
+				courseName: course.name,
+				exam,
+				scope: scopeLabel(run0.scope),
+				cards,
+				questions: batch.questions,
+				avoid,
+				correctCounts: drawCorrectCounts(batch.questions, deps.rng),
+				leaveOut: run0.leaveOut,
+				known: knownFor(known, batch.cardIds, batchTopics),
+			}),
+			system: quizSystemPrompt(batch.questions),
+		};
+	};
+
 	try {
-		await pool(plan, deps.concurrency, async (batch, index) => {
+		await pool(jobs, deps.concurrency, async (job, index) => {
 			if (signal.aborted) return;
 			try {
-				const cards = batch.cardIds.flatMap((id) => (faces.has(id) ? [faces.get(id)!] : []));
-				const avoid = deps.quizzes.read(runId)?.questions.map((q) => q.question) ?? [];
-				const raw = await askJson(deps, {
-					prompt: quizBatchPrompt({
-						courseName: course.name,
-						exam,
-						scope: scopeLabel(run0.scope),
-						cards,
-						questions: batch.questions,
-						avoid,
-						correctCounts: drawCorrectCounts(batch.questions, deps.rng),
-						leaveOut: run0.leaveOut,
-					}),
-					system: quizSystemPrompt(batch.questions),
-					cwd: deps.create.workDir(`quiz_${runId}`),
-					model: QUIZ_MODEL,
-					signal,
-				});
+				const raw = await askJson(deps, { ...requestOf(job), cwd: deps.create.workDir(`quiz_${runId}`), model: QUIZ_MODEL, signal });
 				answers[index] = { raw };
 			} catch (err) {
 				if (err instanceof RunBlocked) throw err;
@@ -309,7 +362,7 @@ async function writeQuiz(
 	} catch (err) {
 		lastError = errorText(err);
 		// the sign-in is gone or the limit is reached: the batches not written count as written, nothing
-		for (let i = 0; i < plan.length; i++) if (answers[i] === undefined) answers[i] = { error: lastError };
+		for (let i = 0; i < jobs.length; i++) if (answers[i] === undefined) answers[i] = { error: lastError };
 	}
 	flush();
 

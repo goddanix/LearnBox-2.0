@@ -5,6 +5,9 @@
  * when it is checked), so it can be left and reopened; at the end it shows a score, and wrong questions can be added to the course
  * as MC cards. Nothing here touches the schedule of the learner's existing cards.
  *
+ * What was answered in earlier runs shapes the next one (core/quiz-history.ts): facts answered right stay out, questions answered
+ * wrong come back.
+ *
  * The questions are written from batches of the course's cards (core/quiz.ts plans them), written in the background like the
  * audio script; the screen polls and lets the learner start as soon as the first batch is in.
  */
@@ -22,6 +25,11 @@ export const DEFAULT_QUIZ_LENGTH: QuizLength = 20;
 /** Cards one batch of questions is written from, and the questions it asks for. */
 export const QUIZ_BATCH_CARDS = 8;
 export const QUIZ_BATCH_QUESTIONS = 4;
+
+/** A question naming more source cards than this names none of its own (it got the batch): its cards stay in the pool. */
+export const QUIZ_MAX_SOURCE_CARDS = 4;
+/** Earlier questions shown to Claude with one batch, so that it does not ask their facts again. */
+export const QUIZ_KNOWN_LIMIT = 80;
 
 /** The longest "Leave out" text of the start panel. */
 export const QUIZ_LEAVE_OUT_CHARS = 300;
@@ -50,6 +58,8 @@ export interface QuizQuestion {
 	topic?: string;
 	/** The flashcards the question was written from. */
 	cardIds: string[];
+	/** Set on a question asked again because it was answered wrong: its first asking ("<run id>/<question id>"), and whether Claude rewrote it. */
+	repeat?: { of: string; changed?: true };
 	answer?: QuizAnswer;
 	/** Set once the question became an MC card of the course. */
 	adopted?: { cardId: string; at: string };
@@ -129,5 +139,7 @@ export interface QuizStartInfo {
 	subdecks: Array<{ name: string; total: number }>;
 	/** What the course's newest run was told to leave out ("" when nothing): the start panel offers it again. */
 	leaveOut: string;
+	/** Questions answered wrong that wait to be asked again: for a quiz of the whole course (or the weak spots), and per subdeck. */
+	repeats: { course: number; subdecks: Record<string, number> };
 	runs: QuizRunSummary[];
 }

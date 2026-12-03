@@ -479,3 +479,94 @@ describe("a run that lost its process", () => {
 		assert.throws(() => getQuiz("junk", deps), (e) => e instanceof CreateInputError && e.status === 404);
 	});
 });
+
+describe("what earlier runs mean for the next one", () => {
+	/** A first run of ten questions, each from its own card: the first `right` answered right, the next `wrong` wrong, the rest not at all. */
+	async function history(right: number, wrong: number, options: Options = {}) {
+		const made = setup(options);
+		let minute = 0;
+		const deps: QuizDeps = { ...made.deps, now: () => new Date(NOW.getTime() + minute++ * 60_000) };
+		const first = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, deps);
+		await first.settled;
+		const questions = made.quizzes.read(first.run.id)!.questions;
+		questions.slice(0, right).forEach((q) => answerQuiz(first.run.id, { questionId: q.id, picked: q.correct }, deps));
+		questions.slice(right, right + wrong).forEach((q) => answerQuiz(first.run.id, { questionId: q.id, picked: ["B"] }, deps));
+		made.requests.length = 0;
+		return { ...made, deps, first: first.run.id, questions };
+	}
+	const isRewrite = (r: AskClaudeRequest) => r.system.includes("VERÄNDERTE Fassung");
+	/** Answers new batches with fresh questions of other statements, and rewrites with new ones. */
+	const answer = (request: AskClaudeRequest, call: number) =>
+		isRewrite(request)
+			? { questions: [...request.prompt.matchAll(/^\[(r\d+)\]/gm)].map((m) => ({ of: m[1], question: "x", options: { A: `new ${m[1]}a`, B: `new ${m[1]}b`, C: `new ${m[1]}c`, D: `new ${m[1]}d` }, correct: ["A"], explanation: "A correct.\nB incorrect.\nC incorrect.\nD incorrect." })) }
+			: {
+					questions: idsIn(request.prompt)
+						.slice(0, 4)
+						.map((id, i) => ({ ...goodQuestion(`${id} (${call}.${i})`, [id]), ...(call > 3 ? { options: { A: `${id} ${call} a`, B: `${id} ${call} b`, C: `${id} ${call} c`, D: `${id} ${call} d` } } : {}) })),
+				};
+
+	it("writes no new question from the cards of right or waiting ones, and shows Claude what is known", async () => {
+		const { deps, requests, questions } = await history(3, 2, { answer });
+		await startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, deps).settled;
+		const taken = new Set(questions.slice(0, 5).flatMap((q) => q.cardIds));
+		assert.ok(requests.length > 0);
+		assert.ok(requests.every((r) => idsIn(r.prompt).every((id) => !taken.has(id))), "the answered cards are not given again");
+		assert.ok(requests.every((r) => r.prompt.includes("# Schon abgefragte Fakten") && questions.slice(0, 5).every((q) => r.prompt.includes(q.question))));
+		assert.ok(requests.every((r) => !r.prompt.includes(`- ${questions[7]!.question}`)), "an unanswered question is not known");
+	});
+
+	it("puts the wrong ones first, at once and at most half of the quiz", async () => {
+		const { deps, quizzes, questions, first } = await history(1, 7, { answer });
+		const perSubdeck: Record<string, number> = {};
+		for (const q of questions.slice(1, 8)) perSubdeck[q.topic!] = (perSubdeck[q.topic!] ?? 0) + 1;
+		assert.deepEqual(quizStartInfo("anat", deps).repeats, { course: 7, subdecks: perSubdeck });
+		const { run, settled } = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, deps);
+		assert.equal(run.questions.length, 5, "the repeats are there before anything is written");
+		assert.deepEqual(run.questions.map((q) => q.repeat), questions.slice(1, 6).map((q) => ({ of: `${first}/${q.id}` })), "the longest-waiting first");
+		assert.equal(run.planned, 10);
+		await settled;
+		const done = quizzes.read(run.id)!;
+		assert.equal(done.questions.length, 10);
+		assert.deepEqual(done.questions.map((q) => q.id), Array.from({ length: 10 }, (_, i) => `q${String(i + 1).padStart(2, "0")}`));
+		assert.equal(done.questions.filter((q) => q.repeat).length, 5);
+	});
+
+	it("rewrites a question answered wrong a second time, and asks it as it was when the rewrite fails", async () => {
+		let fail = false;
+		const made = await history(0, 1, { answer: (request, call) => (fail && isRewrite(request) ? new ClaudeAskError("busy", "other") : answer(request, call)) });
+		const second = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, made.deps);
+		await second.settled;
+		answerQuiz(second.run.id, { questionId: "q01", picked: ["B"] }, made.deps);
+		made.requests.length = 0;
+
+		const third = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, made.deps);
+		assert.deepEqual(third.run.questions, [], "the rewrite comes with the writing");
+		await third.settled;
+		const rewritten = made.quizzes.read(third.run.id)!.questions[0]!;
+		assert.deepEqual(rewritten.repeat, { of: `${made.first}/q01`, changed: true });
+		assert.equal(rewritten.question, made.questions[0]!.question);
+		assert.match(Object.values(rewritten.options).join(), /new r1/);
+		const request = made.requests.find(isRewrite)!;
+		assert.ok(request.prompt.includes(`[r1] ${made.questions[0]!.question}`) && request.system.includes("Write ALL cards in English"));
+
+		fail = true;
+		const fourth = startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, made.deps);
+		await fourth.settled;
+		const kept = made.quizzes.read(fourth.run.id)!.questions[0]!;
+		assert.deepEqual(kept.repeat, { of: `${made.first}/q01` });
+		assert.deepEqual(Object.values(kept.options).sort(), Object.values(made.questions[0]!.options).sort());
+	});
+
+	it("starts a quiz of repeats alone, ready at once, and says so when everything is known", async () => {
+		const cards = Array.from({ length: 4 }, (_, i) => card(`c${i}`, "Bones"));
+		const made = await history(0, 4, { cards });
+		const again = startQuiz({ courseId: "anat", scope: { kind: "weak" }, length: 10 }, made.deps);
+		assert.equal(again.run.state, "ready");
+		assert.equal(again.run.questions.length, 4);
+		assert.deepEqual(again.run.batches, { total: 0, done: 0 });
+		assert.equal(made.requests.length, 0, "nothing to ask Claude");
+		for (const q of again.run.questions) answerQuiz(again.run.id, { questionId: q.id, picked: q.correct }, made.deps);
+		assert.throws(() => startQuiz({ courseId: "anat", scope: { kind: "course" }, length: 10 }, made.deps), /Nothing left to ask here/);
+		assert.deepEqual(quizStartInfo("anat", made.deps).repeats, { course: 0, subdecks: {} });
+	});
+});

@@ -86,6 +86,7 @@ export * from "./card-new.ts"; // cards screen: a question/answer card typed in 
 export * from "./library-course.ts"; // which course a library PDF belongs to
 export * from "./next-steps.ts"; // study: what the screen offers after a study session
 export * from "./quiz.ts"; // study: the practice quiz (scope, batches, judging, score)
+export * from "./quiz-history.ts"; // study: what earlier practice quizzes mean for a new one (facts left out, wrong questions repeated)
 export * from "./subdecks.ts"; // study: which subdecks of a course are on, the subdeck list, name rules
 export * from "./course-color.ts"; // study: the eight course colours
 export * from "./today.ts"; // study: the Today plan and the course page's data shape
