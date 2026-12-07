@@ -412,7 +412,7 @@ export function ArchiveView() {
 									)}
 									{gone.length > 0 && (
 										<Section label="Deleted">
-											<DeletedGroups items={gone} onChanged={load} />
+											<DeletedGroups items={gone} onChanged={load} searchText={searchText} />
 										</Section>
 									)}
 								</section>

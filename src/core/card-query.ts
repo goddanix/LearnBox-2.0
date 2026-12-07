@@ -8,6 +8,10 @@
  *   Progress: is:new|learn|review|due|suspended|buried   (relearning counts as learn AND review, like Anki)
  *   Archive:  is:archived — the cards in the archive (2026-12). They are in no other search: a part of the line without it never
  *             matches an archived card, so `is:archived OR heart` is the archive plus the hearts that are not archived.
+ *   Deleted:  is:deleted — the cards still waiting in Deleted (2026-12), like the archive: in no other search, `is:deleted OR heart` is
+ *             the deleted cards plus the live hearts. deletion:<id> — the cards of ONE deletion action (the id of a group in Deleted); a
+ *             non-negated `deletion:` also asks for the deleted cards, an unknown id matches nothing. A deleted card that was archived
+ *             before counts as deleted only.
  *   Source:   origin:pdf|anki|graph|manual · pdf:<part of the PDF's name> · page:N or page:A-B · tier:1|2|3|none · core
  *   Time:     added:N · edited:N (the last N study days; 1 = today)      Numbers: prop:reps|lapses|ivl <op> N  (= != < <= > >=)
  *
@@ -20,7 +24,7 @@ import { addDays, localDay } from "./study-queue.ts";
 
 export type CompareOp = "=" | "!=" | "<" | "<=" | ">" | ">=";
 export type CardProp = "reps" | "lapses" | "ivl";
-export const IS_VALUES = ["new", "learn", "review", "due", "suspended", "buried", "archived"] as const;
+export const IS_VALUES = ["new", "learn", "review", "due", "suspended", "buried", "archived", "deleted"] as const;
 export type IsValue = (typeof IS_VALUES)[number];
 export type OriginValue = "pdf" | "anki" | "graph" | "manual";
 const ORIGINS: readonly OriginValue[] = ["pdf", "anki", "graph", "manual"];
@@ -33,6 +37,7 @@ export type QueryTerm =
 	| { kind: "exam"; pattern: string }
 	| { kind: "card-kind"; value: StudyCardKind }
 	| { kind: "is"; value: IsValue }
+	| { kind: "deletion"; id: string }
 	| { kind: "origin"; value: OriginValue }
 	| { kind: "pdf"; pattern: string }
 	| { kind: "page"; from: number; to: number }
@@ -61,7 +66,7 @@ interface Token {
 	phrase: boolean;
 }
 
-const OPERATORS = new Set(["deck", "tag", "exam", "kind", "is", "origin", "pdf", "page", "tier", "added", "edited", "prop"]);
+const OPERATORS = new Set(["deck", "tag", "exam", "kind", "is", "deletion", "origin", "pdf", "page", "tier", "added", "edited", "prop"]);
 
 function tokenize(input: string): Token[] | { error: string } {
 	const out: Token[] = [];
@@ -148,6 +153,8 @@ function operatorTerm(key: string, value: string): QueryTerm | { error: string }
 			return { kind: "exam", pattern: v };
 		case "pdf":
 			return { kind: "pdf", pattern: v };
+		case "deletion":
+			return { kind: "deletion", id: v };
 		case "kind": {
 			const found = KINDS.find((k) => k === lower);
 			return found ? { kind: "card-kind", value: found } : { error: `kind: must be ${KINDS.join(", ")}` };
@@ -232,6 +239,8 @@ export interface CardFacts {
 	buried: boolean;
 	/** Learning / review and due now (or by the end of the study day), not paused or buried. */
 	due: boolean;
+	/** Set for a card that waits in Deleted: the id of the deletion action that put it there (server/cards.ts). */
+	deletionId?: string;
 	/** The name of the PDF the card came from ("" for any other origin). */
 	pdfName: string;
 	/** The exams of its course the card belongs to (own and inherited), nearest day first, and their names. */
@@ -314,8 +323,13 @@ function matchesTerm(term: QueryTerm, f: CardFacts, clock: QueryClock): boolean 
 				case "buried":
 					return f.buried;
 				case "archived":
-					return Boolean(card.archivedAt);
+					// a deleted card that was archived before counts as deleted only
+					return Boolean(card.archivedAt) && f.deletionId === undefined;
+				case "deleted":
+					return f.deletionId !== undefined;
 			}
+		case "deletion":
+			return f.deletionId !== undefined && f.deletionId === term.id;
 		case "origin": {
 			const kind = card.origin.kind;
 			return term.value === "anki" ? kind === "anki-import" : kind === term.value;
@@ -349,11 +363,23 @@ export function queryAsksForArchive(query: Extract<ParsedQuery, { ok: true }>): 
 	return query.clauses.some(asksForArchive);
 }
 
-/** Does the card match the parsed search? An empty search matches every card that is not archived; an archived one only `is:archived`. */
+/** Does a clause ask for the deleted cards (`is:deleted` or `deletion:<id>`, not negated)? Only such a clause can match a deleted card. */
+const asksForDeleted = (items: readonly QueryItem[]): boolean => items.some((i) => !i.negate && (i.term.kind === "deletion" || (i.term.kind === "is" && i.term.value === "deleted")));
+
+/** Does the search reach into Deleted at all? (The server then reads the cards waiting there too.) */
+export function queryAsksForDeleted(query: Extract<ParsedQuery, { ok: true }>): boolean {
+	return query.clauses.some(asksForDeleted);
+}
+
+/**
+ * Does the card match the parsed search? An empty search matches every card that is neither archived nor deleted; an archived one only
+ * `is:archived`, a deleted one only `is:deleted` / `deletion:<id>` (a deleted card that was archived before is a deleted one).
+ */
 export function matchesQuery(query: Extract<ParsedQuery, { ok: true }>, f: CardFacts, clock: QueryClock): boolean {
-	const archived = Boolean(f.card.archivedAt);
-	if (query.clauses.length === 0) return !archived;
-	return query.clauses.some((items) => (!archived || asksForArchive(items)) && items.every((item) => matchesTerm(item.term, f, clock) !== item.negate));
+	const deleted = f.deletionId !== undefined;
+	const archived = !deleted && Boolean(f.card.archivedAt);
+	if (query.clauses.length === 0) return !archived && !deleted;
+	return query.clauses.some((items) => (!archived || asksForArchive(items)) && (!deleted || asksForDeleted(items)) && items.every((item) => matchesTerm(item.term, f, clock) !== item.negate));
 }
 
 // ─── terms for the left pane ─────────────────────────────────────────────────
@@ -372,6 +398,16 @@ export function archiveCardsQuery(course: string, subdeck: string, text = ""): s
 	const deck = subdeck !== "" ? `deck:${quoteValue(`${course}::${subdeck}`)}` : `deck:${quoteValue(course)} -deck:${quoteValue(`${course}::*`)}`;
 	const t = text.trim();
 	return ["is:archived", deck, ...(t !== "" ? [phraseTerm(t)] : [])].join(" ");
+}
+
+/**
+ * The Cards search for one group of Deleted (the Deleted tab's "Open in Cards", 2026-12): `deletion:<id>`, the group's course as the deck term
+ * (none for a group without a course) and, while the Archive is searched and the group is shown partially, the same phrase the archived
+ * "Open in Cards" uses, so the Cards screen shows exactly the cards the Archive counted.
+ */
+export function deletedCardsQuery(deletionId: string, course: string | null, text = ""): string {
+	const t = text.trim();
+	return [`deletion:${quoteValue(deletionId)}`, ...(course ? [deckTerm(course)] : []), ...(t !== "" ? [phraseTerm(t)] : [])].join(" ");
 }
 
 /** A value as the search line needs it: in quotes when it has a space or a quote, or starts with a hyphen. */

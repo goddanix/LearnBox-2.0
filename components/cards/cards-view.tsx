@@ -21,6 +21,8 @@ import { GapEditor } from "@/components/create/gap-editor";
 import { CardsBulkBar } from "./cards-bulk-bar";
 import { CardsFilterPane } from "./cards-filter-pane";
 import { CardsTable, type RowClick } from "./cards-table";
+import { ConfirmDialog } from "@/components/create/confirm-dialog";
+import { DELETED_CARD_NOTE, purgeCardsText, purgedNotice, restoredDeletedNotice } from "./deleted-text";
 import { DeleteCardsDialog } from "./delete-cards-dialog";
 import { DuplicatesDialog } from "./duplicates-dialog";
 import { NewCardDialog } from "./new-card-dialog";
@@ -51,6 +53,7 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 	const [notice, setNotice] = useState<{ text: string; undo: { action: "restore" | "unarchive" | "unreset"; ids: string[] } | null; error?: boolean } | null>(null);
 	const { choose: chooseProgress, dialog: progressDialog } = useRestoreProgress();
 	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [confirmPurge, setConfirmPurge] = useState(false);
 	const [showDuplicates, setShowDuplicates] = useState(false);
 	const [showNew, setShowNew] = useState(false);
 	const [now, setNow] = useState(() => new Date());
@@ -197,6 +200,23 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 		}
 	};
 
+	/** The selected cards that wait in Deleted (2026-12): they are view-only, and the bar then offers only these two actions for them. */
+	const deletedIds = useMemo(() => rows.filter((r) => r.deleted && selected.has(r.id)).map((r) => r.id), [rows, selected]);
+	const runDeleted = async (what: "restore" | "purge") => {
+		if (deletedIds.length === 0 || bulkBusy) return;
+		setBulkBusy(true);
+		try {
+			const out = await api<{ cards: number }>(what === "restore" ? "/api/deleted/restore" : "/api/deleted/purge", postJson({ cards: deletedIds }));
+			setNotice({ text: what === "restore" ? restoredDeletedNotice(out.cards) : purgedNotice(out.cards), undo: null });
+			window.dispatchEvent(new Event(STUDY_CHANGED));
+		} catch (e) {
+			setNotice({ text: e instanceof Error ? e.message : String(e), undo: null, error: true });
+		} finally {
+			setBulkBusy(false);
+			setConfirmPurge(false);
+		}
+	};
+
 	// a message with no Undo goes by itself; one with an Undo stays until it is dismissed or the next action
 	useEffect(() => {
 		if (!notice || notice.undo) return;
@@ -239,9 +259,9 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 			e.preventDefault();
 			setSelection(selectAll(order));
 		} else if ((e.key === "Delete" || e.key === "Backspace") && selection.ids.length > 0) {
-			// asks first: the dialog says how many and that it can be undone
+			// asks first: the dialog says how many and that it can be undone (cards in Deleted are not deleted again from the keyboard)
 			e.preventDefault();
-			setConfirmDelete(true);
+			if (deletedIds.length === 0) setConfirmDelete(true);
 		} else if (e.key === "Escape" && selection.ids.length > 0) {
 			// one Esc, one layer: it clears the selection and goes no further
 			e.preventDefault();
@@ -335,6 +355,9 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 						busy={bulkBusy}
 						onRun={(body) => void runBulk(body)}
 						onDelete={() => setConfirmDelete(true)}
+						deletedCount={deletedIds.length}
+						onRestoreDeleted={() => void runDeleted("restore")}
+						onPurgeDeleted={() => setConfirmPurge(true)}
 					/>
 					{notice && (
 						<p role="status" data-testid="cards-notice" className={cn("flex items-center gap-2 border-b px-3 py-1 text-xs", notice.error ? "text-red-400" : "text-muted-foreground")}>
@@ -375,6 +398,11 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 			{progressDialog}
 			{confirmDelete && selection.ids.length > 0 && (
 				<DeleteCardsDialog count={selection.ids.length} busy={bulkBusy} onClose={() => setConfirmDelete(false)} onConfirm={() => void runBulk({ action: "delete" })} />
+			)}
+			{confirmPurge && deletedIds.length > 0 && (
+				<ConfirmDialog testid="cards-purge-confirm" title="Delete for good?" confirmLabel="Delete for good" busyLabel="Deleting…" destructive busy={bulkBusy} onClose={() => setConfirmPurge(false)} onConfirm={() => void runDeleted("purge")}>
+					<p data-testid="cards-purge-text">{purgeCardsText(deletedIds.length)}</p>
+				</ConfirmDialog>
 			)}
 			{showDuplicates && (
 				<DuplicatesDialog courses={facets?.courses ?? []} defaultCourseId={rows.find((r) => r.id === selection.ids[0])?.courseId ?? null} onClose={() => setShowDuplicates(false)} />
@@ -451,6 +479,18 @@ function DetailPane({
 		);
 	}
 	if (!detail) return <p className="p-2 text-sm text-muted-foreground">Loading…</p>;
+	if (detail.deleted) {
+		// a card in Deleted is only looked at: no editor, no gap editor; restoring it is done from the bar or the Archive
+		return (
+			<>
+				<p role="note" data-testid="card-deleted-note" className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-400">
+					{DELETED_CARD_NOTE}
+				</p>
+				<CardPreview card={detail} />
+				<CardFacts card={detail} />
+			</>
+		);
+	}
 	return (
 		<>
 			<CardPreview card={detail} />
@@ -543,6 +583,8 @@ const HELP: ReadonlyArray<readonly [string, string]> = [
 	["kind:cloze", "basic, cloze, occlusion, mcq"],
 	["is:due", "new, learn, review, due, suspended, buried"],
 	["is:archived", "cards in the archive (only this shows them)"],
+	["is:deleted", "cards waiting in Deleted (only this shows them)"],
+	["deletion:del_abc_1234", "the cards of one deletion in Deleted"],
 	["origin:pdf", "pdf, anki, graph, manual"],
 	['pdf:"Lecture 1"', "cards of a PDF, by name"],
 	["page:4  page:3-7", "the PDF page of the card"],

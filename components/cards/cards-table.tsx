@@ -122,6 +122,7 @@ export function CardsTable({
 								data-testid="cards-row"
 								data-id={r.id}
 								data-paused={r.paused || undefined}
+								data-deleted={r.deleted || undefined}
 								onMouseDown={(e) => {
 									// a click selects; a Shift-click must not start a text selection
 									if (e.shiftKey) e.preventDefault();
@@ -159,6 +160,11 @@ function Cell({ row, column, now }: { row: CardRow; column: (typeof CARD_COLUMNS
 	}
 	return (
 		<div role="gridcell" title={text} data-col={column.key} style={{ width: column.width }} className={cn("shrink-0 truncate px-2", column.numeric && "text-right tabular-nums", tone)}>
+			{column.key === "question" && row.deleted && (
+				<span data-testid="cards-row-deleted" className="mr-1.5 rounded bg-red-500/15 px-1 py-px text-[10px] uppercase tracking-wider text-red-400">
+					Deleted
+				</span>
+			)}
 			{text}
 		</div>
 	);

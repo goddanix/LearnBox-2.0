@@ -45,6 +45,8 @@ export interface CardRow {
 	core: boolean;
 	createdAt: string;
 	editedAt?: string;
+	/** The card waits in Deleted (found by `is:deleted` / `deletion:<id>`): view-only here. */
+	deleted?: true;
 }
 
 /** The columns of the table (each sortable). */
@@ -157,6 +159,8 @@ export interface CardDetail {
 	state: CardDetailState;
 	createdAt: string;
 	editedAt?: string;
+	/** The card waits in Deleted: shown read-only, restored or deleted for good from there. */
+	deleted?: true;
 }
 
 /** POST /api/cards/bulk — what happened to the cards of a request. */

@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { ArchiveRestoreIcon, ChevronDownIcon, ChevronRightIcon, Trash2Icon } from "lucide-react";
 import { ConfirmDialog } from "@/components/create/confirm-dialog";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import { STUDY_CHANGED } from "@/components/settings/study-section";
 import { postJson, studyApi } from "@/components/study/api";
 import { Button } from "@/components/ui/button";
-import type { DeletedGroup } from "@/src/core";
+import { deletedCardsQuery, type DeletedGroup } from "@/src/core";
 
 const noun = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
@@ -47,7 +48,7 @@ type Purge = { cards: DeletedCard[]; pdf?: { id: string; title: string }; quiz?:
  * deleted for good through the usual delete dialog (it asks what happens to its knowledge in the graph); a PDF's cards stay; so do the cards adopted from a practice quiz.
  * `onChanged` reads the lists again; the other screens hear of every change through the study-changed event.
  */
-export function DeletedGroups({ items, onChanged }: { items: readonly DeletedItem[]; onChanged: () => Promise<void> | void }) {
+export function DeletedGroups({ items, onChanged, searchText = "" }: { items: readonly DeletedItem[]; onChanged: () => Promise<void> | void; searchText?: string }) {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [shown, setShown] = useState<Set<string>>(new Set());
@@ -146,6 +147,13 @@ export function DeletedGroups({ items, onChanged }: { items: readonly DeletedIte
 								</span>
 							))}
 						</div>
+						{open && cards.length > 0 && (
+							<div className="mt-2 flex justify-end">
+								<Link href={`/cards?q=${encodeURIComponent(deletedCardsQuery(g.deletionId, g.courseId === null ? null : g.course, partial ? searchText : ""))}`} className="text-xs text-sky-400 hover:underline" data-testid="deleted-open-cards">
+									Open in Cards
+								</Link>
+							</div>
+						)}
 						{open && cards.length > 0 && (
 							<ul className="mt-2 divide-y rounded-md border" data-testid="deleted-cards">
 								{cards.map((c) => (
