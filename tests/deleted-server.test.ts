@@ -447,3 +447,60 @@ describe("GET /api/deleted and the restore / purge routes", () => {
 		assert.equal((await post(purge, { cards: 5 })).status, 400);
 	});
 });
+
+describe("deleted from the Archive", () => {
+	let bulk: typeof import("../app/api/cards/bulk/route.ts");
+	let chatsList: typeof import("../app/api/chats/route.ts");
+	let deletedChat: typeof import("../app/api/chats/[id]/deleted/route.ts");
+	let deletedPdf: typeof import("../app/api/library/[id]/deleted/route.ts");
+	let archivePdfs: typeof import("../app/api/archive/pdfs/route.ts");
+	let deletedRoute: typeof import("../app/api/deleted/route.ts");
+	let restoreRoute: typeof import("../app/api/deleted/restore/route.ts");
+	before(async () => {
+		bulk = await import("../app/api/cards/bulk/route.ts");
+		chatsList = await import("../app/api/chats/route.ts");
+		deletedChat = await import("../app/api/chats/[id]/deleted/route.ts");
+		deletedPdf = await import("../app/api/library/[id]/deleted/route.ts");
+		archivePdfs = await import("../app/api/archive/pdfs/route.ts");
+		deletedRoute = await import("../app/api/deleted/route.ts");
+		restoreRoute = await import("../app/api/deleted/restore/route.ts");
+	});
+
+	it("the cause `archive` is accepted by the bulk delete and labelled; the cards come back from Deleted into the archive", async () => {
+		stores.stores.studyStore.upsertCards([card("c1", { archivedAt: NOW }), card("c2", { archivedAt: NOW }), card("c3")]);
+		const res = await bulk.POST(json("/api/cards/bulk", "POST", { action: "delete", ids: ["c1", "c2"], cause: "archive" }));
+		assert.equal(res.status, 200);
+		assert.deepEqual(log().map((e) => [e.cause, e.cards.map((c) => c.id)]), [["archive", ["c1", "c2"]]]);
+		const groups = ((await (await deletedRoute.GET()).json()) as DeletedList).groups;
+		assert.deepEqual(groups.map((g) => [g.cause, g.causeLabel]), [["archive", "Deleted in the Archive"]]);
+		assert.equal(server.archivedCards().cards.length, 0);
+
+		const back = await restoreRoute.POST(json("/api/deleted/restore", "POST", { cards: ["c1", "c2"] }));
+		assert.equal(back.status, 200);
+		assert.deepEqual(server.archivedCards().cards.map((c) => c.id).sort(), ["c1", "c2"], "back in the archive");
+		assert.ok(stores.stores.studyStore.readCards().find((c) => c.id === "c1")!.archivedAt);
+		assert.deepEqual(log(), []);
+	});
+
+	it("an archived lesson and PDF that are deleted leave the archive lists, and keep their archive state through restore", async () => {
+		const id = lesson("Bones", "anat");
+		stores.stores.chatStore.setChatArchived(id, true);
+		const pdf = addPdf("heart");
+		stores.stores.libraryStore.update(pdf.id, { courseId: "anat", archivedAt: NOW });
+		const archivedLessons = async () => ((await (await chatsList.GET(new Request("http://test/api/chats?archived=only"))).json()) as { chats: ChatListItem[] }).chats.map((c) => c.id);
+		const archivedPdfs = async () => ((await (await archivePdfs.GET()).json()) as { sources: LectureSource[] }).sources.map((s) => s.id);
+		assert.deepEqual([await archivedLessons(), await archivedPdfs()], [[id], [pdf.id]]);
+
+		assert.equal((await deletedChat.PUT(json(`/api/chats/${id}/deleted`, "PUT", { deleted: true }), params(id))).status, 200);
+		assert.equal((await deletedPdf.PUT(json(`/api/library/${pdf.id}/deleted`, "PUT", { deleted: true }), params(pdf.id))).status, 200);
+		assert.deepEqual([await archivedLessons(), await archivedPdfs()], [[], []], "only in Deleted");
+		const group = ((await (await deletedRoute.GET()).json()) as DeletedList).groups;
+		assert.deepEqual(group.flatMap((g) => [...g.lessons.map((l) => l.id), ...g.pdfs.map((p) => p.id)]).sort(), [id, pdf.id].sort());
+
+		const back = await restoreRoute.POST(json("/api/deleted/restore", "POST", { lessons: [id], pdfs: [pdf.id] }));
+		assert.equal(back.status, 200);
+		assert.deepEqual([await archivedLessons(), await archivedPdfs()], [[id], [pdf.id]], "back in the archive");
+		assert.ok(stores.stores.chatStore.getChat(id)!.archivedAt);
+		assert.equal(stores.stores.chatStore.getChat(id)!.deletedAt, undefined);
+	});
+});

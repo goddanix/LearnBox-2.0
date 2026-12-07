@@ -5,7 +5,7 @@
  */
 
 /** What made a deletion: each has its own label in the Deleted list. */
-export const DELETION_CAUSES = ["cards-screen", "duplicates", "create-delete", "duplicate-gaps", "lesson", "pdf", "quiz"] as const;
+export const DELETION_CAUSES = ["cards-screen", "duplicates", "create-delete", "duplicate-gaps", "lesson", "pdf", "quiz", "archive"] as const;
 export type DeletionCause = (typeof DELETION_CAUSES)[number];
 
 export const DELETION_CAUSE_LABELS: Record<DeletionCause, string> = {
@@ -16,10 +16,11 @@ export const DELETION_CAUSE_LABELS: Record<DeletionCause, string> = {
 	lesson: "Lesson deleted",
 	pdf: "PDF deleted",
 	quiz: "Practice quiz deleted",
+	archive: "Deleted in the Archive",
 };
 
-/** The causes the Cards screen's bulk delete may name (the others are made by the server itself). */
-export const BULK_DELETION_CAUSES = ["cards-screen", "duplicates"] as const satisfies readonly DeletionCause[];
+/** The causes the Cards screen's bulk delete may name (the others are made by the server itself); `archive` is the Archive screen's. */
+export const BULK_DELETION_CAUSES = ["cards-screen", "duplicates", "archive"] as const satisfies readonly DeletionCause[];
 
 /** One deleted thing, with the course it belonged to when it went. */
 export interface DeletedRef {

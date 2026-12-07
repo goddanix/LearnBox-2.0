@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArchiveRestoreIcon, SearchIcon } from "lucide-react";
+import { ArchiveRestoreIcon, SearchIcon, Trash2Icon } from "lucide-react";
 import { DeletedGroups, type DeletedItem, matchOf } from "@/components/archive/deleted-tab";
 import { StartedAsNewNotice, useRestoreProgress } from "@/components/archive/restore-progress";
 import { SidebarToggle } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section";
 import { postJson, studyApi } from "@/components/study/api";
+import { ConfirmDialog } from "@/components/create/confirm-dialog";
 import { COURSE_STYLE, examLabel } from "@/components/today/course-style";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -88,6 +89,8 @@ export function ArchiveView() {
 	/** Cards that were just brought back as new (their ids): the line with the Undo. */
 	const [startedAsNew, setStartedAsNew] = useState<string[] | null>(null);
 	const { choose, dialog: progressDialog } = useRestoreProgress();
+	/** The delete the learner asked for and has not confirmed yet: what the dialog names, and what a confirm does. */
+	const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string; run: () => Promise<unknown> } | null>(null);
 	const [line, setLine] = useState("");
 	/** The cards that hold the searched text, for that text (the server answers a little after the typing). */
 	const [matches, setMatches] = useState<{ text: string; ids: Set<string> } | null>(null);
@@ -261,6 +264,22 @@ export function ArchiveView() {
 			withProgress({ cardIds: ids }, { kind: "cards" }, (progress) => studyApi<CardBulkResult>("/api/cards/bulk", postJson({ action: "unarchive", ids, progress })), (out) => (out.reset && out.changed > 0 ? ids : [])),
 		);
 
+	// Delete (2026-12): from the archive to Deleted, never for good; always asks first. Cards go through the Cards screen's bulk delete, with their own cause.
+	const askDelete = (id: string, name: string, run: () => Promise<unknown>, title = `Delete ${name}?`) => setPendingDelete({ id, title, run });
+	const putDeleted = (url: string) => studyApi<unknown>(url, { ...postJson({ deleted: true }), method: "PUT" });
+	const deleteLesson = (chat: ChatListItem) => askDelete(chat.id, chat.title, () => putDeleted(`/api/chats/${encodeURIComponent(chat.id)}/deleted`));
+	const deleteQuiz = (quiz: ArchivedQuizRow) => askDelete(quiz.id, quizTitle(quiz.scope, quiz.createdAt), () => putDeleted(`/api/study/quiz/${encodeURIComponent(quiz.id)}/deleted`));
+	const deletePdf = (pdf: LectureSource) => askDelete(pdf.id, pdf.title, () => putDeleted(`/api/library/${encodeURIComponent(pdf.id)}/deleted`));
+	const deleteCards = (key: string, subdeck: string, ids: string[], all: boolean) => {
+		const name = subdeck === "" ? "No subdeck" : subdeck;
+		askDelete(key, name, () => studyApi<CardBulkResult>("/api/cards/bulk", postJson({ action: "delete", ids, cause: "archive" })), all ? undefined : `Delete ${noun(ids.length, "card", "cards")} of ${name}?`);
+	};
+	const confirmDelete = () => {
+		const pending = pendingDelete;
+		setPendingDelete(null);
+		if (pending) void restore(pending.id, pending.run);
+	};
+
 	const summary = useMemo(() => {
 		if (text === "" || shown === null) return null;
 		const sum = (f: (s: Shown) => number) => shown.reduce((n, s) => n + f(s), 0);
@@ -354,6 +373,7 @@ export function ArchiveView() {
 														</Link>
 													</Button>
 													<RestoreButton busy={busyId !== null} onClick={() => void restoreLesson(chat)} testid="archive-lesson-restore" />
+													<DeleteButton busy={busyId !== null} onClick={() => deleteLesson(chat)} testid="archive-lesson-delete" />
 												</Row>
 											))}
 										</Section>
@@ -368,6 +388,7 @@ export function ArchiveView() {
 														</Link>
 													</Button>
 													<RestoreButton busy={busyId !== null} onClick={() => void restoreQuiz(quiz)} testid="archive-quiz-restore" />
+													<DeleteButton busy={busyId !== null} onClick={() => deleteQuiz(quiz)} testid="archive-quiz-delete" />
 												</Row>
 											))}
 										</Section>
@@ -377,6 +398,7 @@ export function ArchiveView() {
 											{block.pdfs.map((pdf) => (
 												<Row key={pdf.id} testid="archive-pdf" title={pdf.title} titleTestid="archive-pdf-title" detail={`Archived ${day(pdf.archivedAt)}`}>
 													<RestoreButton busy={busyId !== null} onClick={() => void restorePdf(pdf)} testid="archive-pdf-restore" />
+													<DeleteButton busy={busyId !== null} onClick={() => deletePdf(pdf)} testid="archive-pdf-delete" />
 												</Row>
 											))}
 										</Section>
@@ -405,6 +427,12 @@ export function ArchiveView() {
 															testid="archive-subdeck-restore"
 															label={whole ? "Restore" : `Restore ${s.matched.length}`}
 														/>
+														<DeleteButton
+															busy={busyId !== null}
+															onClick={() => deleteCards(`${block.key}/${s.subdeck}`, s.subdeck, s.matched.map((c) => c.id), whole)}
+															testid="archive-subdeck-delete"
+															label={whole ? "Delete" : `Delete ${s.matched.length}`}
+														/>
 													</Row>
 												);
 											})}
@@ -422,6 +450,11 @@ export function ArchiveView() {
 				</div>
 			</div>
 			{progressDialog}
+			{pendingDelete && (
+				<ConfirmDialog testid="archive-delete-confirm" title={pendingDelete.title} confirmLabel="Delete" busyLabel="Deleting…" destructive busy={false} onClose={() => setPendingDelete(null)} onConfirm={confirmDelete}>
+					<p>It moves to Deleted; you can restore it or delete it for good there.</p>
+				</ConfirmDialog>
+			)}
 		</div>
 	);
 }
@@ -502,6 +535,14 @@ function RestoreButton({ busy, onClick, testid, label = "Restore" }: { busy: boo
 	return (
 		<Button variant="outline" size="sm" disabled={busy} onClick={onClick} data-testid={testid}>
 			<ArchiveRestoreIcon className="size-4" /> {label}
+		</Button>
+	);
+}
+
+function DeleteButton({ busy, onClick, testid, label = "Delete" }: { busy: boolean; onClick: () => void; testid: string; label?: string }) {
+	return (
+		<Button variant="outline" size="sm" disabled={busy} onClick={onClick} data-testid={testid}>
+			<Trash2Icon className="size-4" /> {label}
 		</Button>
 	);
 }

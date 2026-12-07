@@ -78,7 +78,7 @@ describe("the fold", () => {
 	it("every cause has its label", () => {
 		assert.deepEqual(
 			DELETION_CAUSES.map((c) => DELETION_CAUSE_LABELS[c]),
-			["Deleted on the Cards screen", "Duplicates removed", "Deleted with their drafts (Library)", "Duplicate gaps removed", "Lesson deleted", "PDF deleted", "Practice quiz deleted"],
+			["Deleted on the Cards screen", "Duplicates removed", "Deleted with their drafts (Library)", "Duplicate gaps removed", "Lesson deleted", "PDF deleted", "Practice quiz deleted", "Deleted in the Archive"],
 		);
 	});
 });
