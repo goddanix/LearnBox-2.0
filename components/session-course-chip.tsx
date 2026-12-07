@@ -18,6 +18,8 @@ interface CourseOption {
 	id: string;
 	name: string;
 	exams: StudyExamChoice[];
+	/** In the archive: not offered as a new choice, but still named when it is the lesson's own. */
+	archived: boolean;
 }
 
 export function SessionCourseChip({ chatId, courseId, exams = [] }: { chatId: string; courseId: string | null; exams?: readonly string[] }) {
@@ -29,10 +31,10 @@ export function SessionCourseChip({ chatId, courseId, exams = [] }: { chatId: st
 
 	useEffect(() => {
 		let live = true;
-		void fetch("/api/study/courses")
-			.then((r) => r.json() as Promise<{ courses?: Array<{ id: string; name: string; exams?: StudyExamChoice[] }> }>)
+		void fetch("/api/study/courses?archived=include")
+			.then((r) => r.json() as Promise<{ courses?: Array<{ id: string; name: string; exams?: StudyExamChoice[]; archivedAt?: string }> }>)
 			.then((j) => {
-				if (live) setCourses((j.courses ?? []).map((c) => ({ id: c.id, name: c.name, exams: c.exams ?? [] })));
+				if (live) setCourses((j.courses ?? []).map((c) => ({ id: c.id, name: c.name, exams: c.exams ?? [], archived: Boolean(c.archivedAt) })));
 			})
 			.catch(() => {
 				/* no list: the chip stays out unless a course is set */
@@ -42,7 +44,7 @@ export function SessionCourseChip({ chatId, courseId, exams = [] }: { chatId: st
 		};
 	}, []);
 
-	if (courses.length === 0 && !courseId) return null;
+	if (courses.every((c) => c.archived) && !courseId) return null;
 
 	const change = (next: string) => {
 		const before = value;
@@ -103,7 +105,7 @@ export function SessionCourseChip({ chatId, courseId, exams = [] }: { chatId: st
 				className="max-w-[12rem] cursor-pointer truncate bg-transparent text-xs outline-none"
 			>
 				<option value="">No course</option>
-				{courses.map((c) => (
+				{courses.filter((c) => !c.archived || c.id === value).map((c) => (
 					<option key={c.id} value={c.id}>
 						{c.name}
 					</option>

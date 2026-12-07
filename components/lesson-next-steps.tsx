@@ -25,7 +25,7 @@ export function LessonNextSteps({ chatId, courseId }: { chatId: string; courseId
 			.catch(() => {
 				/* no statements: the button stays out */
 			});
-		void fetch("/api/study/courses")
+		void fetch("/api/study/courses?archived=include")
 			.then((r) => (r.ok ? (r.json() as Promise<{ courses?: { id: string; name: string }[] }>) : null))
 			.then((out) => {
 				if (live) setCourseName(out?.courses?.find((c) => c.id === courseId)?.name ?? null);

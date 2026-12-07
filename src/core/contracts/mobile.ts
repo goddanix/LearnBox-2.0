@@ -153,6 +153,9 @@ export interface PhoneDeck {
 	media: PhoneMediaEntry[];
 	/** Every course on the Mac, chosen or not (absent in decks cut before Slice 10g). */
 	catalog?: PhoneCatalogEntry[];
+	/** The courses the phone asked for that are in the Mac's archive (2026-12): no cards come for them, and the phone keeps them in its
+	 *  choice (with their subdecks) so they return at the first update after Restore. Absent = none. */
+	archived?: string[];
 }
 
 // ─── the cards file (Slice 10g) ──────────────────────────────────────────────

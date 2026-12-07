@@ -22,6 +22,8 @@ export interface PhoneMeta {
 	macReviews: number;
 	/** The courses the learner chose to hold here (Slice 10g). Absent on a phone that took everything before the choice existed. */
 	courses?: string[];
+	/** Of `courses`, those that are in the Mac's archive right now (2026-12): held in the choice, with no cards on the phone. They come back by themselves at the first update after the Mac restores them. */
+	archived?: string[];
 	/** The subdecks held, for the courses held in part (Slice 10h). A course that is not in here is held whole — new subdecks of it included. */
 	topics?: PhoneTopicChoice;
 	/** Every course on the Mac as of the last update: the list the choice is made from (absent before Slice 10g). */

@@ -72,6 +72,9 @@ export interface StudyCourse {
 	subdecks?: string[];
 	/** The course's colour on the Mac's screens (core/course-color.ts); absent = the palette colour of its place in the list. Not sent to a phone. */
 	color?: string;
+	/** When the course was put into the archive (ISO); absent = not archived. An archived course leaves the sidebar, Today, studying, the
+	 *  Cards screen, the lists of lessons and PDFs and the phone's deck; its cards, lessons and PDFs are not touched (server/course-archive.ts). */
+	archivedAt?: string;
 	createdAt: string;
 }
 
@@ -216,6 +219,8 @@ export interface StudyCourseSummary {
 	unseen?: number;
 	/** The course's colour (core/course-color.ts; the Mac engine always sends it). */
 	color?: string;
+	/** Set only when archived courses were asked for (the course page, name lookups): when the course went into the archive. */
+	archivedAt?: string;
 }
 
 /** The card on screen: both sides pre-rendered (script-free HTML, media inlined as data: URIs). */

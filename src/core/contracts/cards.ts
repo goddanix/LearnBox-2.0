@@ -340,3 +340,26 @@ export interface ArchivedExamRow extends ExamArchiveCounts {
 export interface ArchivedExams {
 	exams: ArchivedExamRow[];
 }
+
+/** What a course holds that is not archived (what archiving it puts away with it); `running` = a card run or a practice quiz of it is still going, which stops archiving. */
+export interface CourseArchiveCounts {
+	cards: number;
+	lessons: number;
+	pdfs: number;
+	running: boolean;
+}
+
+/** One course in the archive, as the Archive screen's Courses tab lists it. */
+export interface ArchivedCourseRow {
+	id: string;
+	name: string;
+	color: string;
+	archivedAt: string;
+	cards: number;
+	lessons: number;
+	pdfs: number;
+}
+
+export interface ArchivedCourses {
+	courses: ArchivedCourseRow[];
+}

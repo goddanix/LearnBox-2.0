@@ -58,24 +58,34 @@ export async function pullDeck(
 	const prior = await db.load();
 	const held = prior ? heldCourseIds(prior) : null;
 	const heldTopics = prior ? heldTopicChoice(prior) : {};
-	const chosen = courseIds ?? held ?? undefined;
-	const wantTopics = onlyCourses(topics ?? (courseIds ? {} : heldTopics), chosen);
+	// A course in the Mac's archive is not in the library list the learner picks from: a new choice must not lose it (nor its subdecks).
+	const keptArchived = (prior?.meta.archived ?? []).filter((id) => !courseIds || !courseIds.includes(id));
+	const chosen = courseIds ? [...courseIds, ...keptArchived] : (held ?? undefined);
+	const baseTopics = topics ?? (courseIds ? {} : heldTopics);
+	const wantTopics = onlyCourses({ ...Object.fromEntries(keptArchived.filter((id) => heldTopics[id] && !(id in baseTopics)).map((id) => [id, heldTopics[id]!])), ...baseTopics }, chosen);
 	// A course or subdeck the phone did not hold before has answers on the Mac this phone never saw: start the ledger from the top.
 	// (Lines it already has are recognised and not added twice.)
 	const grew = !!chosen && !!held && chosen.some((id) => !held.includes(id) || widened(topicsHeld(heldTopics, id), topicsHeld(wantTopics, id)));
+	const fetchDeck = async (reviewsFrom: number): Promise<PhoneDeck> => {
+		const query = `reviewsFrom=${reviewsFrom}${chosen ? `&courses=${chosen.map(encodeURIComponent).join(",")}` : ""}${Object.keys(wantTopics).length > 0 ? `&topics=${encodeURIComponent(JSON.stringify(wantTopics))}` : ""}`;
+		const got = readPhoneDeck(await phoneJson<unknown>(`/api/phone/deck?${query}`));
+		if (!got) throw new PhoneApiError("The Mac sent something unexpected.", "server");
+		return got;
+	};
 	const from = prior && !grew ? prior.meta.macReviews : 0;
-	const query = `reviewsFrom=${from}${chosen ? `&courses=${chosen.map(encodeURIComponent).join(",")}` : ""}${Object.keys(wantTopics).length > 0 ? `&topics=${encodeURIComponent(JSON.stringify(wantTopics))}` : ""}`;
-	const raw = await phoneJson<unknown>(`/api/phone/deck?${query}`);
-	const deck: PhoneDeck | null = readPhoneDeck(raw);
-	if (!deck) throw new PhoneApiError("The Mac sent something unexpected.", "server");
+	let deck = await fetchDeck(from);
+	// A course restored from the Mac's archive comes back: its Mac answers were dropped from the phone while it was away, so read the ledger from the top.
+	const restored = (prior?.meta.archived ?? []).some((id) => deck.courses.some((c) => c.id === id));
+	if (restored && from > 0) deck = await fetchDeck(0);
 
 	const onDeck = new Set(deck.cards.map((c) => c.id));
 	const fresh = newReviews(
 		(prior?.reviews ?? []).map((r) => r.review),
 		deck.reviews.filter((r) => onDeck.has(r.cardId)),
 	);
-	// what the Mac really gave: a course it no longer has drops out of the choice
-	const gave = deck.courses.map((c) => c.id);
+	// what the Mac really gave: a course it no longer has drops out of the choice — one it only archived stays in it, with no cards
+	const archivedNow = deck.archived ?? [];
+	const gave = [...deck.courses.map((c) => c.id), ...archivedNow];
 	const heldNow = onlyCourses(wantTopics, gave);
 	const meta: PhoneMeta = {
 		v: 1,
@@ -83,6 +93,7 @@ export async function pullDeck(
 		syncedAt: now().toISOString(),
 		macReviews: deck.reviewsTotal,
 		courses: gave,
+		...(archivedNow.length > 0 ? { archived: archivedNow } : {}),
 		...(Object.keys(heldNow).length > 0 ? { topics: heldNow } : {}),
 		...(deck.catalog ? { catalog: deck.catalog } : {}),
 	};

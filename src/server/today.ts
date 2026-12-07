@@ -50,7 +50,15 @@ function weakByCourse(now: Date, deps: StudyDeps) {
 
 /** What there is to do today, course by course. */
 export function todayPlan(now: Date = new Date(), deps: TodayDeps = defaultTodayDeps()): TodayPlan {
-	return buildTodayPlan({ courses: studyCourses(now, deps.study), weak: weakByCourse(now, deps.study), chats: deps.chats(), jobs: deps.jobs(), lectures: deps.lectures() });
+	// the lessons and PDFs of an archived course are out of the plan with the course (the course page still lists them)
+	const gone = new Set(deps.study.store.readCourses().filter((c) => c.archivedAt).map((c) => c.id));
+	return buildTodayPlan({
+		courses: studyCourses(now, deps.study),
+		weak: weakByCourse(now, deps.study),
+		chats: deps.chats().filter((c) => !c.courseId || !gone.has(c.courseId)),
+		jobs: deps.jobs(),
+		lectures: deps.lectures().filter((l) => !l.courseId || !gone.has(l.courseId)),
+	});
 }
 
 /** Everything the page of one course shows; an unknown course is a 404. */
@@ -58,7 +66,8 @@ export function coursePage(courseId: string, now: Date = new Date(), deps: Today
 	const courses = deps.study.store.readCourses();
 	const index = courses.findIndex((c) => c.id === courseId);
 	const course = courses[index];
-	const summary = studyCourses(now, deps.study).find((c) => c.id === courseId);
+	// an archived course keeps its page (to restore it from)
+	const summary = studyCourses(now, deps.study, { includeArchived: true }).find((c) => c.id === courseId);
 	if (!course || !summary) throw new StudyInputError("Unknown course", 404);
 	const weak = weakByCourse(now, deps.study);
 	const chats = deps.chats();
@@ -73,6 +82,7 @@ export function coursePage(courseId: string, now: Date = new Date(), deps: Today
 			...(course.mixNew !== undefined ? { mixNew: course.mixNew } : {}),
 			...(course.mixLearning !== undefined ? { mixLearning: course.mixLearning } : {}),
 			color: courseColor(course, index),
+			...(course.archivedAt ? { archivedAt: course.archivedAt } : {}),
 		},
 		exams: courseExamRows(course, deps.study.store.readCards(), { pdfs: lectures, lessons: chats.filter((c) => c.kind === "teach") }, today),
 		waiting: summary.waiting ?? 0,

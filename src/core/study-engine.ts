@@ -36,7 +36,7 @@ import { renderFace, type MediaResolver } from "./study-render.ts";
 export class StudyInputError extends Error {
 	constructor(
 		message: string,
-		readonly status: 400 | 404,
+		readonly status: 400 | 404 | 409,
 	) {
 		super(message);
 		this.name = "StudyInputError";
@@ -50,10 +50,13 @@ export interface StudyEngineDeps {
 }
 
 /** Courses with their queue counts, for the "which course?" screen. */
-export function studyCourses(now: Date, deps: StudyEngineDeps): StudyCourseSummary[] {
+export function studyCourses(now: Date, deps: StudyEngineDeps, opts: { includeArchived?: boolean } = {}): StudyCourseSummary[] {
 	const clock = clockAt(now);
 	const overviews = courseOverviews(deps.store.readCourses(), deps.store.readCards(), deps.store.readReviews(), clock);
-	return overviews.map((o, index) => {
+	// A course in the archive (Learnbox 2.0, 2026-12) leaves the list, but every colour is worked out from the place in the FULL list first,
+	// so archiving one course never recolours the others.
+	const placed = overviews.map((o, index) => ({ o, index }));
+	return placed.filter(({ o }) => opts.includeArchived || !o.course.archivedAt).map(({ o, index }) => {
 		const over = overExams(o.course, clock.today);
 		return {
 			id: o.course.id,
@@ -70,6 +73,7 @@ export function studyCourses(now: Date, deps: StudyEngineDeps): StudyCourseSumma
 			subdecks: o.subdecks,
 			unseen: o.unseen,
 			color: courseColor(o.course, index),
+			...(o.course.archivedAt ? { archivedAt: o.course.archivedAt } : {}),
 		};
 	});
 }

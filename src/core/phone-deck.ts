@@ -121,8 +121,9 @@ function mediaBytes(cards: readonly StudyCard[], mediaSize: (name: string) => nu
 /** Every course with what taking it would put on a phone. */
 export function buildPhoneCatalog(store: StudyStore, mediaSize: (name: string) => number | null): PhoneCatalogEntry[] {
 	// a card in the archive is not on the phone
+	// nor is a course in the archive (2026-12) or its cards
 	const cards = store.readCards().filter((c) => !isArchived(c));
-	return store.readCourses().map((c) => {
+	return store.readCourses().filter((c) => !c.archivedAt).map((c) => {
 		const own = cards.filter((card) => card.courseId === c.id);
 		const byTopic = new Map<string, StudyCard[]>();
 		for (const card of own) byTopic.set(topicNameOf(card), [...(byTopic.get(topicNameOf(card)) ?? []), card]);
@@ -150,7 +151,11 @@ export function buildPhoneDeck(
 	topicChoice?: Readonly<PhoneTopicChoice>,
 ): PhoneDeck {
 	const chosen = courseIds ? new Set(courseIds) : null;
-	const cards = store.readCards().filter((c) => !isArchived(c) && (!chosen || chosen.has(c.courseId)) && inChoice(c, topicChoice));
+	// a course in the archive (2026-12) sends nothing; the phone is told which of its chosen courses these are, so it can keep them
+	const allCourses = store.readCourses();
+	const gone = new Set(allCourses.filter((c) => c.archivedAt).map((c) => c.id));
+	const archived = chosen ? [...chosen].filter((id) => gone.has(id)) : [];
+	const cards = store.readCards().filter((c) => !isArchived(c) && !gone.has(c.courseId) && (!chosen || chosen.has(c.courseId)) && inChoice(c, topicChoice));
 	const ids = new Set(cards.map((c) => c.id));
 	const all = store.readReviews();
 	const from = Number.isInteger(reviewsFrom) && reviewsFrom >= 0 && reviewsFrom <= all.length ? reviewsFrom : 0;
@@ -165,13 +170,14 @@ export function buildPhoneDeck(
 		v: PHONE_DECK_SCHEMA,
 		at: now.toISOString(),
 		// the Mac's subdeck switches stay on the Mac: the phone keeps its own choice (Slice 10h)
-		courses: store.readCourses().filter((c) => !chosen || chosen.has(c.id)).map(forPhone),
+		courses: allCourses.filter((c) => !c.archivedAt && (!chosen || chosen.has(c.id))).map(forPhone),
 		cards,
 		reviewsFrom: from,
 		reviews: chosen || topicChoice ? all.slice(from).filter((r) => ids.has(r.cardId)) : all.slice(from),
 		reviewsTotal: all.length,
 		media,
 		catalog: buildPhoneCatalog(store, mediaSize),
+		...(archived.length > 0 ? { archived } : {}),
 	};
 }
 
@@ -229,5 +235,6 @@ export function readPhoneDeck(raw: unknown): PhoneDeck | null {
 	if (!reviews.every((r) => isRecord(r) && typeof r.cardId === "string" && typeof r.at === "string" && [1, 2, 3, 4].includes(r.grade as number))) return null;
 	if (!media.every((m) => isRecord(m) && typeof m.name === "string" && typeof m.size === "number")) return null;
 	if (raw.catalog !== undefined && readPhoneCatalogEntries(raw.catalog) === null) return null;
+	if (raw.archived !== undefined && !(Array.isArray(raw.archived) && raw.archived.every((id) => typeof id === "string"))) return null;
 	return raw as unknown as PhoneDeck;
 }

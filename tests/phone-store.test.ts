@@ -940,3 +940,67 @@ describe("weak spots on the phone (Slice 10f)", () => {
 		assert.deepEqual(await engine.api.weakSpots("nope"), []);
 	});
 });
+
+describe("a course in the Mac's archive (2026-12)", () => {
+	const archivedMac = (courses: StudyCourse[], cards: StudyCard[], reviews: StudyReview[] = []) => {
+		const store = createMemoryStudyStore({ courses, cards, reviews });
+		const asked: string[] = [];
+		globalThis.fetch = (async (input: unknown) => {
+			const url = String(input);
+			asked.push(url);
+			if (url.startsWith("/api/phone/deck?reviewsFrom=")) return Response.json(deckFor(store, url));
+			return new Response("{}", { status: 404 });
+		}) as typeof fetch;
+		return { store, asked };
+	};
+	const archivedAt = "2026-12-07T08:00:00.000Z";
+
+	it("keeps the course in the phone's choice (and its subdecks) while it is archived, and gets it back after Restore", async () => {
+		const db = createMemoryPhoneDb();
+		const k1 = course("k1");
+		const k2 = course("k2");
+		const cards = [card("1"), card("2", { courseId: "k2", topic: "Heart" }), card("3", { courseId: "k2", topic: "Lungs" })];
+		const reviews = [review("2", "2026-11-01T09:00:00.000Z")];
+		archivedMac([k1, k2], cards, reviews);
+		await pullDeck(db, undefined, () => NOW, ["k1", "k2"], { k2: ["Heart"] });
+		assert.deepEqual((await db.load())!.cards.map((c) => c.id).sort(), ["1", "2"]);
+
+		// the Mac archives k2: its cards leave the phone, the choice stays
+		const mac = archivedMac([k1, { ...k2, archivedAt }], cards, reviews);
+		const result = await pullDeck(db, undefined, () => NOW);
+		assert.deepEqual(result.cards, 1);
+		let snap = (await db.load())!;
+		assert.deepEqual(snap.cards.map((c) => c.id), ["1"]);
+		assert.deepEqual(snap.meta.courses, ["k1", "k2"]);
+		assert.deepEqual(snap.meta.archived, ["k2"]);
+		assert.deepEqual(snap.meta.topics, { k2: ["Heart"] });
+		assert.ok(mac.asked.some((u) => u.includes("courses=k1,k2")), "the phone still asks for it");
+
+		// choosing something else in "On this phone" (the list has no archived course) must not drop it
+		await pullDeck(db, undefined, () => NOW, ["k1"]);
+		snap = (await db.load())!;
+		assert.deepEqual(snap.meta.courses, ["k1", "k2"]);
+		assert.deepEqual(snap.meta.topics, { k2: ["Heart"] });
+
+		// Restore on the Mac: the same course and the same subdeck choice come back by themselves, with the Mac's answers
+		const back = archivedMac([k1, k2], cards, reviews);
+		await pullDeck(db, undefined, () => NOW);
+		snap = (await db.load())!;
+		assert.deepEqual(snap.cards.map((c) => c.id).sort(), ["1", "2"], "Heart only, as chosen");
+		assert.equal(snap.meta.archived, undefined);
+		assert.deepEqual(snap.meta.topics, { k2: ["Heart"] });
+		assert.equal(snap.reviews.filter((r) => r.review.cardId === "2").length, 1, "the Mac's answer for the card is back");
+		assert.ok(back.asked.some((u) => u.startsWith("/api/phone/deck?reviewsFrom=0")), "read from the top, as the answers of the archived course had been let go");
+	});
+
+	it("a phone answer given for a card of an archived course stays until the Mac has it", async () => {
+		const db = createMemoryPhoneDb();
+		const k2 = course("k2");
+		archivedMac([k2], [card("2", { courseId: "k2" })]);
+		await pullDeck(db, undefined, () => NOW);
+		await db.addReviews([review("2", "2026-12-06T09:00:00.000Z")]);
+		archivedMac([{ ...k2, archivedAt }], [card("2", { courseId: "k2" })]);
+		await pullDeck(db, undefined, () => NOW);
+		assert.equal((await db.unsentReviews()).length, 1);
+	});
+});

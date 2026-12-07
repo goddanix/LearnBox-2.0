@@ -2,9 +2,10 @@ import { StudyInputError, createStudyCourse, studyCourses } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/study/courses — every course with today's queue counts. */
-export async function GET() {
-	return Response.json({ courses: studyCourses() });
+/** GET /api/study/courses — every course with today's queue counts. Courses in the archive are left out; `?archived=include` keeps them (name lookups, the archive screen). */
+export async function GET(req?: Request) {
+	const includeArchived = new URL(req?.url ?? "http://x").searchParams.get("archived") === "include";
+	return Response.json({ courses: studyCourses(new Date(), undefined, { includeArchived }) });
 }
 
 /** POST /api/study/courses { name } — add a course (Fach); returns it. Its exams are added on its page. */

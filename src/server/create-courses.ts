@@ -92,11 +92,12 @@ function viewOf(course: StudyCourse, jobs: readonly CardsJob[], deps: CreateDeps
 }
 
 /** The list of subjects: each with its subdecks (card counts and switches), which a single subject's view leaves out. */
-export function listCourseViews(deps: CreateDeps = defaultCreateDeps()): CreateCourse[] {
+export function listCourseViews(deps: CreateDeps = defaultCreateDeps(), opts: { includeArchived?: boolean } = {}): CreateCourse[] {
 	const jobs = deps.create.list().filter((j): j is CardsJob => j.kind === "cards");
 	const cards = deps.study.readCards();
 	const reviews = groupReviews(deps.study.readReviews());
-	return deps.study.readCourses().map((c) => ({
+	// an archived course (2026-12) is no choice in any picker; the course page asks for it with `includeArchived`
+	return deps.study.readCourses().filter((c) => opts.includeArchived || !c.archivedAt).map((c) => ({
 		...viewOf(
 			c,
 			jobs.filter((j) => j.courseId === c.id),

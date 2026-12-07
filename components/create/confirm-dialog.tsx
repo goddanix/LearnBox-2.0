@@ -7,7 +7,7 @@ import { useBackdropDismiss } from "@/components/backdrop-dismiss";
 /**
  * The confirmation before something big happens on the Create page (jobs deleted with their cards, a whole document made again): a title,
  * what it will do, Cancel and the action. Portaled like the other delete dialogs; Cancel has the focus, so a stray Enter does nothing.
- * Esc closes it and goes no further. `destructive` paints the action red.
+ * Esc closes it and goes no further. `destructive` paints the action red. `infoOnly` shows just an OK button (a notice, not a question).
  */
 export function ConfirmDialog({
 	testid,
@@ -16,6 +16,7 @@ export function ConfirmDialog({
 	confirmLabel,
 	busyLabel,
 	destructive = false,
+	infoOnly = false,
 	busy,
 	onClose,
 	onConfirm,
@@ -26,6 +27,7 @@ export function ConfirmDialog({
 	confirmLabel: string;
 	busyLabel: string;
 	destructive?: boolean;
+	infoOnly?: boolean;
 	busy: boolean;
 	onClose: () => void;
 	onConfirm: () => void;
@@ -55,6 +57,18 @@ export function ConfirmDialog({
 				</h2>
 				<div className="mt-2 flex flex-col gap-2 text-sm text-muted-foreground">{children}</div>
 				<div className="mt-4 flex justify-end gap-2">
+					{infoOnly ? (
+						<button
+							type="button"
+							autoFocus
+							onClick={onClose}
+							data-testid={`${testid}-ok`}
+							className="rounded-sm border bg-accent px-3 py-1.5 text-xs transition-colors hover:bg-accent/70"
+						>
+							OK
+						</button>
+					) : (
+						<>
 					<button
 						type="button"
 						autoFocus
@@ -78,6 +92,8 @@ export function ConfirmDialog({
 					>
 						{busy ? busyLabel : confirmLabel}
 					</button>
+						</>
+					)}
 				</div>
 			</div>
 		</div>,

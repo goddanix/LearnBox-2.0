@@ -9,7 +9,7 @@
  *           the others still land. Uploading identical bytes twice returns
  *           the existing lecture with duplicate:true.
  */
-import { addLecture, listLecturesWithCourses } from "@/src/server";
+import { addLecture, archivedCourseIds, listLecturesWithCourses } from "@/src/server";
 import { LibraryError, type LectureSource, type LibraryErrorCode } from "@/src/core";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +25,9 @@ interface UploadResult {
 }
 
 export async function GET() {
-	return Response.json({ sources: listLecturesWithCourses().filter((s) => !s.archivedAt) });
+	// the PDFs of a course in the archive (2026-12) go with it
+	const gone = archivedCourseIds();
+	return Response.json({ sources: listLecturesWithCourses().filter((s) => !s.archivedAt && !(s.courseId && gone.has(s.courseId))) });
 }
 
 export async function POST(request: Request) {

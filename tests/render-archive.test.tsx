@@ -13,7 +13,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { ArchiveView } from "../components/archive/archive-view.tsx";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { studyCourses } from "../src/core/study-engine.ts";
-import type { ArchivedExamRow, ChatListItem, LectureSource } from "../src/core/index.ts";
+import type { ArchivedCourseRow, ArchivedExamRow, ChatListItem, LectureSource } from "../src/core/index.ts";
 import { archivedCards } from "../src/server/archive.ts";
 import { bulkCards, type BrowseDeps } from "../src/server/cards.ts";
 import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS } from "./helpers/card-fixtures.ts";
@@ -25,6 +25,7 @@ let deps: BrowseDeps;
 let lessons: ChatListItem[];
 let examRows: ArchivedExamRow[];
 let pdfRows: LectureSource[];
+let courseRows: ArchivedCourseRow[];
 let calls: string[];
 let studyEvents = 0;
 let failNext: string | null = null;
@@ -75,6 +76,11 @@ beforeEach(() => {
 		{ id: "e1", courseId: "anatomy", course: "Anatomy", name: "Anatomy exam", date: "2026-12-11", archivedAt: "2026-12-12T10:00:00.000Z", cards: 1, lessons: 2, pdfs: 3 },
 		{ id: "e2", courseId: "physio", course: "Physiology", name: "Quiz", date: "2026-11-20", archivedAt: "2026-11-21T10:00:00.000Z", cards: 0, lessons: 0, pdfs: 0 },
 	];
+	courseRows = [
+		// as the route answers: the one put away last first
+		{ id: "new", name: "Genetics", color: "violet", archivedAt: "2026-12-05T10:00:00.000Z", cards: 12, lessons: 3, pdfs: 2 },
+		{ id: "old", name: "Chemistry", color: "aqua", archivedAt: "2026-11-20T10:00:00.000Z", cards: 1, lessons: 0, pdfs: 0 },
+	];
 	pdfRows = [pdf("p1", "Heart notes", { courseId: "anatomy" }), pdf("p2", "Loose PDF", { archivedAt: "2026-11-12T10:00:00.000Z" })];
 	window.addEventListener("lh:study-changed", onStudyChanged);
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -94,6 +100,12 @@ beforeEach(() => {
 			if (body.archived) at.archivedAt = NOW.toISOString();
 			else at.archivedAt = undefined;
 			return json({ archived: body.archived });
+		}
+		if (url.pathname === "/api/archive/courses") return json({ courses: courseRows });
+		const putCourse = /^\/api\/study\/courses\/([^/]+)\/archive$/.exec(url.pathname);
+		if (putCourse && init?.method === "PUT") {
+			courseRows = courseRows.filter((c) => c.id !== putCourse[1]);
+			return json({ ok: true });
 		}
 		if (url.pathname === "/api/archive/exams") return json({ exams: examRows });
 		if (url.pathname === "/api/archive/pdfs") return json({ sources: pdfRows });
@@ -306,5 +318,47 @@ describe("the Archive screen: when something goes wrong", () => {
 		failNext = "/api/archive/cards";
 		await mount();
 		assert.match($("archive-error")!.textContent!, /Something broke/);
+	});
+});
+
+describe("the Archive screen: courses (2026-12)", () => {
+	it("has Courses as the first tab, and still opens on lessons", async () => {
+		await mount();
+		assert.equal($("archive-tab-lessons")!.getAttribute("aria-selected"), "true");
+		const tabs = [...document.querySelectorAll('[role="tab"]')].map((t) => t.getAttribute("data-testid"));
+		assert.equal(tabs[0], "archive-tab-courses");
+		assert.match($("archive-tab-courses")!.textContent!, /2/, "the count");
+	});
+
+	it("lists the archived courses newest first with the day and what each holds, Open and Restore course", async () => {
+		await mount();
+		await click($("archive-tab-courses"));
+		assert.deepEqual($$("archive-course-name").map((n) => n.textContent), ["Genetics", "Chemistry"]);
+		assert.match($$("archive-course-detail")[0]!.textContent!, /^Archived .+ · 12 cards · 3 lessons · 2 PDFs$/);
+		assert.match($$("archive-course-detail")[1]!.textContent!, / · 1 card · 0 lessons · 0 PDFs$/, "the singular");
+		assert.equal($$("archive-course-open")[0]!.getAttribute("href"), "/course/new");
+		assert.equal($$("archive-course").length, 2);
+	});
+
+	it("Restore course puts it back: the server is asked, the row leaves, the other screens hear of it", async () => {
+		await mount();
+		await click($("archive-tab-courses"));
+		await click($$("archive-course-restore")[0]);
+		assert.ok(calls.includes("PUT /api/study/courses/new/archive"));
+		assert.deepEqual($$("archive-course-name").map((n) => n.textContent), ["Chemistry"]);
+		assert.equal(studyEvents, 1);
+	});
+
+	it("says what to do when no course is archived", async () => {
+		courseRows = [];
+		await mount();
+		await click($("archive-tab-courses"));
+		assert.equal($("archive-empty-courses")!.textContent, "No courses in the archive. Archive a course from its page or by right-clicking it in the sidebar.");
+		assert.equal($("archive-courses"), null);
+	});
+
+	it("asks for the course names including the archived ones (lessons and PDFs of an archived course still name it)", async () => {
+		await mount();
+		assert.ok(calls.includes("GET /api/study/courses?archived=include"));
 	});
 });

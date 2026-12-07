@@ -49,7 +49,7 @@ export interface WidgetSource {
 export function widgetSnapshot(source: WidgetSource, now: Date): WidgetSnapshot {
 	const clock = clockAt(now);
 	const courses = courseOverviews(source.readCourses(), source.readCards(), source.readReviews(), clock)
-		.filter((o) => o.total > 0)
+		.filter((o) => o.total > 0 && !o.course.archivedAt)
 		.map(
 			(o): WidgetCourse => ({
 				id: o.course.id,

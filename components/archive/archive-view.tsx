@@ -9,10 +9,11 @@ import { postJson, studyApi } from "@/components/study/api";
 import { examLabel } from "@/components/today/course-style";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { ArchivedCardRow, ArchivedCards, ArchivedExamRow, ArchivedExams, ChatListItem, LectureSource, StudyCourseSummary } from "@/src/core";
+import type { ArchivedCardRow, ArchivedCards, ArchivedCourseRow, ArchivedCourses, ArchivedExamRow, ArchivedExams, ChatListItem, LectureSource, StudyCourseSummary } from "@/src/core";
 
-type Tab = "exams" | "lessons" | "pdfs" | "cards";
+type Tab = "courses" | "exams" | "lessons" | "pdfs" | "cards";
 const TABS: ReadonlyArray<readonly [Tab, string]> = [
+	["courses", "Courses"],
 	["exams", "Exams"],
 	["lessons", "Lessons"],
 	["pdfs", "PDFs"],
@@ -23,7 +24,7 @@ const noun = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : m
 const day = (iso: string | undefined) => (iso ? new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" }) : "");
 
 /**
- * The Archive screen: what the learner put away, in tabs — exams, lessons, PDFs and cards — each newest first with the course, the day it
+ * The Archive screen: what the learner put away, in tabs — courses (2026-12), exams, lessons, PDFs and cards — each newest first with the course, the day it
  * went in and "Restore". An exam comes back with exactly what went with it (2026-12). A lesson can also be opened. Nothing is deleted from
  * here (that is the sidebar's and the Cards screen's job).
  */
@@ -32,6 +33,7 @@ export function ArchiveView() {
 	const [lessons, setLessons] = useState<ChatListItem[] | null>(null);
 	const [cards, setCards] = useState<ArchivedCardRow[] | null>(null);
 	const [exams, setExams] = useState<ArchivedExamRow[] | null>(null);
+	const [archivedCourses, setArchivedCourses] = useState<ArchivedCourseRow[] | null>(null);
 	const [pdfs, setPdfs] = useState<LectureSource[] | null>(null);
 	const [courses, setCourses] = useState<StudyCourseSummary[]>([]);
 	const [error, setError] = useState<string | null>(null);
@@ -39,17 +41,19 @@ export function ArchiveView() {
 
 	const load = useCallback(async () => {
 		try {
-			const [chatList, cardList, courseList, examList, pdfList] = await Promise.all([
+			const [chatList, cardList, courseList, examList, pdfList, archivedCourseList] = await Promise.all([
 				studyApi<{ chats?: ChatListItem[] }>("/api/chats?archived=only"),
 				studyApi<ArchivedCards>("/api/archive/cards"),
-				studyApi<{ courses?: StudyCourseSummary[] }>("/api/study/courses"),
+				studyApi<{ courses?: StudyCourseSummary[] }>("/api/study/courses?archived=include"),
 				studyApi<ArchivedExams>("/api/archive/exams"),
 				studyApi<{ sources: LectureSource[] }>("/api/archive/pdfs"),
+				studyApi<ArchivedCourses>("/api/archive/courses"),
 			]);
 			setLessons([...(chatList.chats ?? [])].sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? "")));
 			setCards(cardList.cards);
 			setExams(examList.exams);
 			setPdfs(pdfList.sources);
+			setArchivedCourses(archivedCourseList.courses);
 			setCourses(courseList.courses ?? []);
 			setError(null);
 		} catch (e) {
@@ -82,8 +86,10 @@ export function ArchiveView() {
 		restore(exam.id, () =>
 			studyApi(`/api/study/courses/${encodeURIComponent(exam.courseId)}/exams/${encodeURIComponent(exam.id)}/archive`, { ...postJson({ archived: false }), method: "PUT" }),
 		);
+	const restoreCourse = (course: ArchivedCourseRow) =>
+		restore(course.id, () => studyApi(`/api/study/courses/${encodeURIComponent(course.id)}/archive`, { ...postJson({ archived: false }), method: "PUT" }));
 	const restorePdf = (pdf: LectureSource) => restore(pdf.id, () => studyApi(`/api/library/${encodeURIComponent(pdf.id)}/archive`, { ...postJson({ archived: false }), method: "PUT" }));
-	const counts: Record<Tab, number | undefined> = { exams: exams?.length, lessons: lessons?.length, pdfs: pdfs?.length, cards: cards?.length };
+	const counts: Record<Tab, number | undefined> = { courses: archivedCourses?.length, exams: exams?.length, lessons: lessons?.length, pdfs: pdfs?.length, cards: cards?.length };
 
 	return (
 		<div className="flex h-dvh flex-col" data-testid="archive-view">
@@ -119,7 +125,38 @@ export function ArchiveView() {
 				</p>
 			)}
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				{tab === "exams" ? (
+				{tab === "courses" ? (
+					archivedCourses === null ? (
+						<p className="p-6 text-sm text-muted-foreground">Loading…</p>
+					) : archivedCourses.length === 0 ? (
+						<p className="p-6 text-sm text-muted-foreground" data-testid="archive-empty-courses">
+							No courses in the archive. Archive a course from its page or by right-clicking it in the sidebar.
+						</p>
+					) : (
+						<ul className="divide-y" data-testid="archive-courses">
+							{archivedCourses.map((course) => (
+								<li key={course.id} data-testid="archive-course" className="flex items-center gap-3 px-4 py-2.5">
+									<div className="min-w-0 flex-1">
+										<div className="truncate text-sm" data-testid="archive-course-name">
+											{course.name}
+										</div>
+										<div className="truncate text-xs text-muted-foreground" data-testid="archive-course-detail">
+											{`Archived ${day(course.archivedAt)} · ${noun(course.cards, "card", "cards")} · ${noun(course.lessons, "lesson", "lessons")} · ${noun(course.pdfs, "PDF", "PDFs")}`}
+										</div>
+									</div>
+									<Button asChild variant="ghost" size="sm">
+										<Link href={`/course/${encodeURIComponent(course.id)}`} data-testid="archive-course-open">
+											Open
+										</Link>
+									</Button>
+									<Button variant="outline" size="sm" disabled={busyId !== null} onClick={() => void restoreCourse(course)} data-testid="archive-course-restore">
+										<ArchiveRestoreIcon className="size-4" /> Restore course
+									</Button>
+								</li>
+							))}
+						</ul>
+					)
+				) : tab === "exams" ? (
 					exams === null ? (
 						<p className="p-6 text-sm text-muted-foreground">Loading…</p>
 					) : exams.length === 0 ? (

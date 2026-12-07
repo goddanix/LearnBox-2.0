@@ -259,7 +259,8 @@ export function cardFacets(facts: readonly CardFacts[], courses: readonly StudyC
 	return {
 		total: facts.length,
 		courses: [
-			...courses.map((c, i) => ({ c, i })),
+			// an archived course (2026-12) is no entry, but the others keep the colour of their place in the FULL list
+			...courses.map((c, i) => ({ c, i })).filter(({ c }) => !c.archivedAt),
 			// cards of a course that no longer exists still show up, so no card is out of reach
 			...[...perCourse.keys()].filter((id) => !known.has(id)).map((id, i) => ({ c: { id, name: id } as StudyCourse, i: courses.length + i })),
 		].map(({ c, i }) => {

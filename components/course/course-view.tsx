@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { BookOpenIcon, CheckIcon, DumbbellIcon, FileUpIcon, GraduationCapIcon, LayersIcon, PencilIcon, SparklesIcon } from "lucide-react";
+import { ArchiveIcon, BookOpenIcon, CheckIcon, DumbbellIcon, FileUpIcon, GraduationCapIcon, LayersIcon, PencilIcon, SparklesIcon } from "lucide-react";
 import { CourseAudio } from "@/components/create/course-audio";
 import { CourseExams } from "@/components/course/course-exams";
 import { CourseNotes } from "@/components/create/course-notes";
@@ -18,6 +18,7 @@ import { COURSE_STYLE, TASK_TONE, daysLabel, examLabel } from "@/components/toda
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/create/confirm-dialog";
+import { ArchiveCourseDialog } from "@/components/course/archive-course-dialog";
 import { COURSE_COLORS, DEFAULT_MIX_LEARNING, DEFAULT_MIX_NEW, MIX_MAX, pageRanges } from "@/src/core";
 import type { CourseColor, CourseExam, CourseLecture, CourseLesson, CoursePageData, CreateCourse, CreateJobSummary, LectureCoverageView, LectureSource } from "@/src/core";
 
@@ -43,12 +44,14 @@ export function CourseView({ courseId }: { courseId: string }) {
 		}
 		// The notes and the audio summary read the course in the Create shape; without it they are just left out.
 		try {
-			const out = await api<{ courses: CreateCourse[] }>("/api/create/courses");
+			const out = await api<{ courses: CreateCourse[] }>("/api/create/courses?archived=include");
 			setCreateCourse(out.courses.find((c) => c.id === courseId) ?? null);
 		} catch {
 			setCreateCourse(null);
 		}
 	}, [courseId]);
+
+	const archived = Boolean(page?.course.archivedAt);
 
 	useEffect(() => {
 		void load();
@@ -72,14 +75,15 @@ export function CourseView({ courseId }: { courseId: string }) {
 					{!page && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
 					{page && (
 						<>
+							{archived && <ArchivedBar courseId={page.course.id} onRestored={() => void load()} />}
 							<Head page={page} onChanged={() => void load()} />
 							<Actions page={page} onChanged={() => void load()} />
 							<CourseExams page={page} onChanged={() => void load()} />
 							<section className="overflow-hidden rounded-xl border bg-card" aria-label="Subdecks" data-testid="course-subdecks">
-								<SubdeckList courseId={page.course.id} subdecks={page.subdecks} onChanged={() => void load()} defaultOpen withLessons />
+								<SubdeckList courseId={page.course.id} subdecks={page.subdecks} onChanged={() => void load()} defaultOpen withLessons noLessonLinks={archived} />
 							</section>
 							{createCourse && <SubdeckTools course={createCourse} onChanged={() => void load()} />}
-							<Material courseId={page.course.id} jobs={page.jobs} lectures={page.lectures} exams={page.exams} onChanged={() => void load()} />
+							<Material courseId={page.course.id} jobs={page.jobs} lectures={page.lectures} exams={page.exams} archived={archived} onChanged={() => void load()} />
 							<Lessons lessons={page.lessons} onChanged={() => void load()} />
 							{page.quizzes.length > 0 && <Runs runs={page.quizzes} title="Practice quizzes" />}
 							<section className="overflow-hidden rounded-xl border bg-card" aria-label="Weak spots" data-testid="course-weak">
@@ -131,6 +135,7 @@ function Head({ page, onChanged }: { page: CoursePageData; onChanged: () => void
 	const style = COURSE_STYLE[course.color];
 	const { save, error } = useSetting(course.id, onChanged);
 	const [renaming, setRenaming] = useState(false);
+	const [archiving, setArchiving] = useState(false);
 	const [name, setName] = useState(course.name);
 	const pct = today.total > 0 ? Math.round((today.learned / today.total) * 100) : 0;
 
@@ -175,6 +180,17 @@ function Head({ page, onChanged }: { page: CoursePageData; onChanged: () => void
 							>
 								<PencilIcon className="size-4" />
 							</button>
+							{!course.archivedAt && (
+								<button
+									type="button"
+									data-testid="course-archive"
+									title="Put the course into the archive; nothing is deleted"
+									onClick={() => setArchiving(true)}
+									className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+								>
+									<ArchiveIcon className="size-3.5" aria-hidden="true" /> Archive course
+								</button>
+							)}
 						</>
 					)}
 				</div>
@@ -250,7 +266,41 @@ function Head({ page, onChanged }: { page: CoursePageData; onChanged: () => void
 					{today.learned} of {today.total} learned
 				</span>
 			</div>
+			{archiving && <ArchiveCourseDialog course={course} onClose={() => setArchiving(false)} onArchived={onChanged} />}
 		</section>
+	);
+}
+
+/** The top of an archived course's page (2026-12): it says where the course is, and Restore course brings it back. */
+function ArchivedBar({ courseId, onRestored }: { courseId: string; onRestored: () => void }) {
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	async function restore() {
+		setBusy(true);
+		setError(null);
+		try {
+			await api(`/api/study/courses/${encodeURIComponent(courseId)}/archive`, { ...postJson({ archived: false }), method: "PUT" });
+			window.dispatchEvent(new Event(STUDY_CHANGED));
+			onRestored();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(false);
+		}
+	}
+	return (
+		<div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-400/40 bg-amber-400/5 px-4 py-2.5 text-sm" data-testid="course-archived-bar">
+			<ArchiveIcon aria-hidden="true" className="size-4 text-amber-300" />
+			<span className="flex-1">This course is in the archive.</span>
+			{error && (
+				<span className="text-xs text-red-400" role="alert" data-testid="course-restore-error">
+					{error}
+				</span>
+			)}
+			<button type="button" disabled={busy} onClick={() => void restore()} data-testid="course-restore" className="rounded-md border bg-card px-3 py-1 text-xs transition-colors hover:bg-accent disabled:opacity-50">
+				{busy ? "Restoring…" : "Restore course"}
+			</button>
+		</div>
 	);
 }
 
@@ -353,6 +403,23 @@ function Actions({ page, onChanged }: { page: CoursePageData; onChanged: () => v
 	}
 	const cards = page.today.tasks.find((t) => t.kind === "cards");
 	const left = cards && cards.kind === "cards" ? cards.due + cards.fresh : 0;
+	if (page.course.archivedAt) {
+		/* An archived course is only to look at (2026-12): its buttons stay in place, switched off, until it is restored. */
+		const off = (testid: string, tone: string, glyph: ReactNode, label: string) => (
+			<button type="button" disabled data-testid={testid} title="Restore the course first" className={cn(BUTTON, "cursor-not-allowed opacity-50 hover:bg-card")}>
+				<span className={cn("flex size-6 items-center justify-center rounded-md", tone)}>{glyph}</span>
+				{label}
+			</button>
+		);
+		return (
+			<nav className="flex flex-wrap gap-2" aria-label="Learn" data-testid="course-actions">
+				{off("course-study", TASK_TONE.cards, <LayersIcon className="size-3.5" />, "Study cards")}
+				{off("course-new-lesson", TASK_TONE.lesson, <GraduationCapIcon className="size-3.5" />, "New lesson")}
+				{off("course-practice", TASK_TONE.exam, <DumbbellIcon className="size-3.5" />, "Practice quiz")}
+				{off("course-add-pdf", TASK_TONE.material, <FileUpIcon className="size-3.5" />, "Add PDF")}
+			</nav>
+		);
+	}
 	return (
 		<nav className="flex flex-wrap gap-2" aria-label="Learn" data-testid="course-actions">
 			<Link href={`/study?course=${id}`} data-testid="course-study" className={BUTTON}>
@@ -402,7 +469,7 @@ function Actions({ page, onChanged }: { page: CoursePageData; onChanged: () => v
 
 // ─── material and lessons ──────────────────────────────────────────────────
 
-function Material({ courseId, jobs, lectures, exams, onChanged }: { courseId: string; jobs: CreateJobSummary[]; lectures: CourseLecture[]; exams: CourseExam[]; onChanged: () => void }) {
+function Material({ courseId, jobs, lectures, exams, archived, onChanged }: { courseId: string; jobs: CreateJobSummary[]; lectures: CourseLecture[]; exams: CourseExam[]; archived: boolean; onChanged: () => void }) {
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	/** A PDF into the archive (2026-12): it leaves the lists; the cards made from it are learned on. */
@@ -447,13 +514,19 @@ function Material({ courseId, jobs, lectures, exams, onChanged }: { courseId: st
 						</span>
 						<ExamPicks choices={exams} value={l.exams} disabled={busy === l.id} onChange={(ids) => void saveExams(l.id, ids)} testid="course-lecture-exams" />
 					</span>
-					<Link
-						href={`/create?lecture=${encodeURIComponent(l.id)}&course=${encodeURIComponent(courseId)}`}
-						data-testid="course-lecture-cards"
-						className={cn("shrink-0 rounded-md border px-2.5 py-1 text-xs transition-colors hover:bg-accent", l.needsCards ? "border-emerald-400/50 text-emerald-300" : "text-muted-foreground")}
-					>
-						{l.needsCards ? "Make cards" : "Make more cards"}
-					</Link>
+					{archived ? (
+						<span aria-disabled="true" data-testid="course-lecture-cards" title="Restore the course to make cards" className="shrink-0 rounded-md border px-2.5 py-1 text-xs text-muted-foreground opacity-50">
+							{l.needsCards ? "Make cards" : "Make more cards"}
+						</span>
+					) : (
+						<Link
+							href={`/create?lecture=${encodeURIComponent(l.id)}&course=${encodeURIComponent(courseId)}`}
+							data-testid="course-lecture-cards"
+							className={cn("shrink-0 rounded-md border px-2.5 py-1 text-xs transition-colors hover:bg-accent", l.needsCards ? "border-emerald-400/50 text-emerald-300" : "text-muted-foreground")}
+						>
+							{l.needsCards ? "Make cards" : "Make more cards"}
+						</Link>
+					)}
 					<button
 						type="button"
 						disabled={busy === l.id}

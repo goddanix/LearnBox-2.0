@@ -95,7 +95,7 @@ export interface CourseExam {
 /** Everything the course page shows (GET /api/study/courses/[id]). */
 export interface CoursePageData {
 	/** The course's own settings, editable on the page. `newPerDay` absent = automatic; `mixNew` / `mixLearning` absent = the default order. */
-	course: { id: string; name: string; newPerDay?: number; mixNew?: number; mixLearning?: number; color: CourseColor };
+	course: { id: string; name: string; newPerDay?: number; mixNew?: number; mixLearning?: number; color: CourseColor; archivedAt?: string };
 	/** The course's exams that are not archived, nearest first (past ones too, until they are archived). */
 	exams: CourseExam[];
 	/** Unseen cards without an exam ahead that wait while an exam is ahead, and the last such exam (after it they start). */

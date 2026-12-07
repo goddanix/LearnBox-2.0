@@ -296,8 +296,8 @@ export function deleteSubdeck(courseId: string, name: string, deps: StudyDeps = 
 const engine = (deps: StudyDeps): StudyEngineDeps => ({ store: deps.store, resolve: mediaResolver(deps.mediaDir) });
 
 /** Courses with their queue counts, for the "which course?" screen. */
-export function studyCourses(now: Date = new Date(), deps: StudyDeps = defaultDeps()): StudyCourseSummary[] {
-	return engineCourses(now, engine(deps));
+export function studyCourses(now: Date = new Date(), deps: StudyDeps = defaultDeps(), opts: { includeArchived?: boolean } = {}): StudyCourseSummary[] {
+	return engineCourses(now, engine(deps), opts);
 }
 
 /**

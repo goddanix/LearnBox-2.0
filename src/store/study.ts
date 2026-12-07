@@ -98,6 +98,7 @@ const isCourse = (v: unknown): v is StudyCourse =>
 	(v.inactiveTopics === undefined || (Array.isArray(v.inactiveTopics) && v.inactiveTopics.every(isString))) &&
 	(v.subdecks === undefined || (Array.isArray(v.subdecks) && v.subdecks.every(isString))) &&
 	(v.color === undefined || isString(v.color)) &&
+	(v.archivedAt === undefined || isString(v.archivedAt)) &&
 	(v.vaultKey === undefined || isString(v.vaultKey)) &&
 	(v.exams === undefined || (Array.isArray(v.exams) && v.exams.every(isExam)));
 

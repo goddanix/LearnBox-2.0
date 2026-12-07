@@ -1,6 +1,6 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
 import { newAssessmentOffMessage, newGraphContextMessage, newLectureContextMessage, newStudyContextMessage, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, createChat, ensureSubdeck, isTurnRunning, listChats, readSettingsRecord, resolveLectureSelection, resolveSubdeck, StudyInputError, studyContextFor, stores, titleFromPrompt } from "@/src/server";
+import { archivedCourseIds, compactionInFlight, createChat, ensureSubdeck, isTurnRunning, listChats, readSettingsRecord, resolveLectureSelection, resolveSubdeck, StudyInputError, studyContextFor, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem, StudyContextData } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -13,7 +13,9 @@ import type { ChatListItem, StudyContextData } from "@/src/core";
 export async function GET(req: Request) {
 	// Lessons in the archive (2026-11) are left out — the list every screen reads — unless `?archived=only` asks for exactly those (the Archive screen).
 	const onlyArchived = new URL(req.url).searchParams.get("archived") === "only";
-	const chats: ChatListItem[] = listChats().filter((c) => Boolean(c.archivedAt) === onlyArchived).map((c) => ({
+	// The lessons of a course in the archive (2026-12) go with it: they are out of the default list, not stamped themselves.
+	const gone = archivedCourseIds();
+	const chats: ChatListItem[] = listChats().filter((c) => Boolean(c.archivedAt) === onlyArchived && (onlyArchived || !c.courseId || !gone.has(c.courseId))).map((c) => ({
 		...c,
 		busy: isTurnRunning(c.id),
 		compacting: compactionInFlight(c.id),

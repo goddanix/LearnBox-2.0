@@ -33,11 +33,13 @@ export const defaultBrowseDeps = (): BrowseDeps => ({
 	jobNames: () => new Map(createStore.list().map((j) => [j.id, j.name])),
 });
 
-function facts(now: Date, deps: BrowseDeps) {
+function facts(now: Date, deps: BrowseDeps, opts: { withArchivedCourses?: boolean } = {}) {
+	const courses = deps.store.readCourses();
+	const gone = new Set(opts.withArchivedCourses ? [] : courses.filter((c) => c.archivedAt).map((c) => c.id));
 	return buildFacts({
-		courses: deps.store.readCourses(),
-		// archived cards are not in the Cards list (they have their own screen)
-		cards: deps.store.readCards().filter((c) => !isArchived(c)),
+		courses,
+		// archived cards are not in the Cards list (they have their own screen), nor are the cards of an archived course (2026-12)
+		cards: deps.store.readCards().filter((c) => !isArchived(c) && !gone.has(c.courseId)),
 		reviews: deps.store.readReviews(),
 		jobNames: deps.jobNames(),
 		now,
@@ -70,7 +72,8 @@ export function cardCounters(now: Date = new Date(), deps: BrowseDeps = defaultB
 
 /** One card whole: raw fields, both faces rendered (media inlined), schedule. Unknown id = 404. */
 export function readCard(id: string, now: Date = new Date(), deps: BrowseDeps = defaultBrowseDeps()): CardDetail {
-	const all = facts(now, deps);
+	// a lookup by id (the editor, a link from a lesson) still finds a card of an archived course
+	const all = facts(now, deps, { withArchivedCourses: true });
 	const found = all.find((f) => f.card.id === id);
 	if (!found) throw new StudyInputError("Unknown card", 404);
 	const history = groupReviews(deps.store.readReviews()).get(id) ?? [];

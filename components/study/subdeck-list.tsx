@@ -24,6 +24,7 @@ export function SubdeckList({
 	onChanged,
 	defaultOpen = false,
 	withLessons = false,
+	noLessonLinks = false,
 }: {
 	courseId: string;
 	subdecks: readonly StudySubdeck[];
@@ -31,6 +32,8 @@ export function SubdeckList({
 	defaultOpen?: boolean;
 	/** The course page (2026-11): a "Lesson" button, rename (and delete, while empty) on every subdeck, and a "New subdeck" field under the list. */
 	withLessons?: boolean;
+	/** The course is in the archive (2026-12): no "Lesson" link, nothing new to start there. */
+	noLessonLinks?: boolean;
 }) {
 	const [open, setOpen] = useState(defaultOpen);
 	const [busy, setBusy] = useState(false);
@@ -156,7 +159,7 @@ export function SubdeckList({
 									{s.total} {s.total === 1 ? "card" : "cards"}
 									{s.unseen > 0 && ` · ${s.unseen} new`}
 								</span>
-								{withLessons && (
+								{withLessons && !noLessonLinks && (
 									<Link
 										href={`/chat/new?course=${encodeURIComponent(courseId)}&subdeck=${encodeURIComponent(s.name)}`}
 										data-testid="subdeck-lesson"

@@ -17,6 +17,7 @@ import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
+import { useCourseContextMenu } from "@/components/course/course-context-menu";
 import { NewCourseForm } from "@/components/study/new-course-form";
 import { COURSE_STYLE } from "@/components/today/course-style";
 import { cn } from "@/lib/utils";
@@ -440,6 +441,7 @@ export function SidebarNav({
 	adding,
 	onToggleAdd,
 	onCreated,
+	onCourseContext,
 }: {
 	courses: readonly SidebarCourse[];
 	pathname: string | null;
@@ -447,6 +449,8 @@ export function SidebarNav({
 	adding: boolean;
 	onToggleAdd: () => void;
 	onCreated: (course: { id: string }) => void;
+	/** Right-click on a course row (the sidebar opens the course menu). */
+	onCourseContext?: (e: React.MouseEvent<HTMLElement>, course: SidebarCourse) => void;
 }) {
 	return (
 		<nav className="mx-3 mb-2 flex flex-col gap-0.5" aria-label="Main" data-testid="sidebar-nav">
@@ -477,6 +481,7 @@ export function SidebarNav({
 					href={`/course/${encodeURIComponent(c.id)}`}
 					data-testid="nav-course"
 					data-color={c.color}
+					onContextMenu={onCourseContext ? (e) => onCourseContext(e, c) : undefined}
 					aria-current={pathname === `/course/${c.id}` ? "page" : undefined}
 					className={cn(
 						"flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-accent hover:text-foreground",
@@ -702,6 +707,9 @@ function SessionsSidebar() {
 		setCtxChatId(chat.id);
 	};
 
+	// A course row's own menu (2026-12): right-click → Archive course… (components/course/course-context-menu.tsx).
+	const courseMenu = useCourseContextMenu<SidebarCourse>();
+
 	// The menu contract (agent-section's): any pointerdown outside the menu
 	// or its row closes it; Esc is CLAIMED so it never also aborts a turn
 	// or folds the sidebar. Right-clicking another row re-anchors: its
@@ -859,6 +867,7 @@ function SessionsSidebar() {
 					pathname={pathname}
 					adding={addingCourse}
 					onToggleAdd={() => setAddingCourse((v) => !v)}
+					onCourseContext={courseMenu.open}
 					onCreated={(c) => {
 						setAddingCourse(false);
 						loadCourses();
@@ -1109,6 +1118,8 @@ function SessionsSidebar() {
 						<CoverageMenuBlock chatId={ctxChatId} />
 					</MenuShell>
 				)}
+
+				{courseMenu.element}
 
 				{/* The two-option delete dialog (wave 6) — portaled to body
 				    by the component itself, lives here for state locality. */}

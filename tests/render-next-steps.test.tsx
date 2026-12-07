@@ -173,7 +173,7 @@ function fakeLesson(opts: { statements: number; courses?: Array<{ id: string; na
 			if (opts.failSource) return json({ error: "no" }, 404);
 			return json({ chatId: "chat 1", title: "T", statements: Array.from({ length: opts.statements }, (_, i) => ({ id: `s${i}`, text: `s${i}` })) });
 		}
-		if (url === "/api/study/courses") return json({ courses: opts.courses ?? [{ id: "anat", name: "Anatomy" }] });
+		if (url === "/api/study/courses?archived=include") return json({ courses: opts.courses ?? [{ id: "anat", name: "Anatomy" }] });
 		return json({ error: `unexpected ${url}` }, 404);
 	}) as typeof fetch;
 }

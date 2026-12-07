@@ -33,13 +33,15 @@ export function LectureCourse({ lecture, courses, onChanged }: { lecture: Lectur
 	const select = "max-w-[11rem] cursor-pointer truncate rounded-md border bg-transparent px-1.5 py-0.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground disabled:opacity-50";
 	return (
 		<span className="flex flex-wrap items-center gap-1.5" data-testid="lecture-course-controls">
-			<select aria-label="Course" data-testid="lecture-course" value={course?.id ?? ""} disabled={busy} onChange={(e) => void save({ courseId: e.target.value === "" ? null : e.target.value })} className={select}>
+			<select aria-label="Course" data-testid="lecture-course" value={course?.id ?? (lecture.courseId || "")} disabled={busy} onChange={(e) => void save({ courseId: e.target.value === "" ? null : e.target.value })} className={select}>
 				<option value="">No course</option>
 				{courses.map((c) => (
 					<option key={c.id} value={c.id}>
 						{c.name}
 					</option>
 				))}
+				{/* a PDF whose course is not in the pickers' list (it is in the archive) still shows it */}
+				{lecture.courseId && !course && <option value={lecture.courseId}>{lecture.courseId}</option>}
 			</select>
 			{course && subdecks.length > 0 && (
 				<select aria-label="Subdeck" data-testid="lecture-subdeck" value={lecture.subdeck ?? ""} disabled={busy} onChange={(e) => void save({ subdeck: e.target.value === "" ? null : e.target.value })} className={select}>
