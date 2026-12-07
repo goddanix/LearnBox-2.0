@@ -79,6 +79,28 @@ if (exists(leakedData)) {
 	process.exit(1);
 }
 
+// 2a) The same instrumentation trace lists the repo ROOT since the exam
+// migration (2026-12-07: instrumentation.ts → src/server/exam-migration.ts,
+// whose backup goes beside the data folder, path.dirname(dataDir)) — and
+// with it the dev secrets that outputFileTracingExcludes keeps out of every
+// route's trace. Same rule as data/: a secret that ONLY the instrumentation
+// trace lists is dropped from the standalone; one a route's own trace lists
+// is a real leak and stays, so 2b below refuses it.
+const SECRET_NAME = /^(auth\.json|\.env|\.env\.local|(chatgpt|github-copilot|xai)-credentials\.json.*)$/;
+const isInstrumentation = (trace) => path.basename(trace) === "instrumentation.js.nft.json";
+const secretsListed = (trace) =>
+	JSON.parse(fs.readFileSync(trace, "utf8"))
+		.files.map((file) => path.resolve(path.dirname(trace), file))
+		.filter((file) => path.dirname(file) === ROOT && SECRET_NAME.test(path.basename(file)))
+		.map((file) => path.basename(file));
+const routeSecrets = new Set(traces.filter((trace) => !isInstrumentation(trace)).flatMap(secretsListed));
+for (const name of new Set(traces.filter(isInstrumentation).flatMap(secretsListed))) {
+	const copy = path.join(STANDALONE, name);
+	if (routeSecrets.has(name) || !exists(copy)) continue;
+	fs.rmSync(copy, { force: true });
+	console.log(`[build-server] removed ${name} copied by the instrumentation trace`);
+}
+
 // 2b) Safety: the repo's dev SECRETS must never ride along either — the
 // same trace sweep that catches data/ shipped the repo-root auth.json
 // (the DEV BYOK key store, 0600) byte-identical into the DMG (caught in

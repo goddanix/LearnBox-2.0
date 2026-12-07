@@ -106,6 +106,39 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
+	it("drops the dev secrets only the instrumentation trace lists (the exam migration traces the repo root), and refuses one a route's trace lists", () => {
+		const secrets = ["chatgpt-credentials.json", "auth.json", ".env.local"];
+		const listing = (up: number, names: string[]) => JSON.stringify({ version: 1, files: names.map((name) => `${"../".repeat(up)}${name}`) });
+		// only instrumentation.ts lists them: Next copied them, nothing ships them on purpose
+		withPayload(({ root, write, run }) => {
+			for (const name of secrets) write(path.join(STANDALONE, name), "fixture-not-real");
+			write(path.join(".next", "server", "instrumentation.js.nft.json"), listing(2, [...secrets, "package.json"]));
+			const result = run();
+			assert.equal(result.status, 0, String(result.stderr));
+			for (const name of secrets) {
+				assert.equal(fs.existsSync(path.join(root, STANDALONE, name)), false, `${name} is removed`);
+				assert.match(String(result.stdout), new RegExp(`removed ${name.replace(/\./g, "\\.")} copied by the instrumentation trace`));
+			}
+		});
+		// a route's own trace lists the secret too: a real leak, the build stops
+		withPayload(({ root, write, run }) => {
+			write(path.join(STANDALONE, "chatgpt-credentials.json"), "fixture-not-real");
+			write(path.join(".next", "server", "instrumentation.js.nft.json"), listing(2, ["chatgpt-credentials.json"]));
+			write(path.join(".next", "server", "app", "api", "x", "route.js.nft.json"), listing(5, ["chatgpt-credentials.json"]));
+			const result = run();
+			assert.equal(result.status, 1);
+			assert.match(String(result.stderr), /REFUSING: standalone contains chatgpt-credentials\.json/);
+			assert.ok(fs.existsSync(path.join(root, STANDALONE, "chatgpt-credentials.json")));
+		});
+		// a secret in the standalone that no trace explains is refused as before
+		withPayload(({ write, run }) => {
+			write(path.join(STANDALONE, "chatgpt-credentials.json"), "fixture-not-real");
+			const result = run();
+			assert.equal(result.status, 1);
+			assert.match(String(result.stderr), /REFUSING: standalone contains chatgpt-credentials\.json/);
+		});
+	});
+
 	it("still refuses a missing runtime prompt asset", () => {
 		withPayload(({ root, run }) => {
 			fs.rmSync(path.join(root, STANDALONE, PROMPT));
