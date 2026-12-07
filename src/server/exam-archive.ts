@@ -9,6 +9,7 @@ import type { ArchivedExamRow, ArchivedExams, ExamArchiveCounts, ExamRestoreResu
 import type { LectureSource } from "../core/contracts/library.ts";
 import type { StudyCourse, StudyExam } from "../core/contracts/study.ts";
 import { cameWithExam, examArchiveTargets } from "../core/exam-archive.ts";
+import { liveExams, restoredExamName } from "../core/exams.ts";
 import type { ChatStore, LibraryStore, StudyStore } from "../core/ports.ts";
 import { stores } from "./stores.ts";
 import { StudyInputError } from "./study.ts";
@@ -68,12 +69,14 @@ export function archiveExam(courseId: string, examId: string, now: Date = new Da
 export function restoreExam(courseId: string, examId: string, now: Date = new Date(), deps: ExamArchiveDeps = defaultExamArchiveDeps(), progress: RestoreProgress = "keep"): ExamRestoreResult {
 	const { course, exam } = courseAndExam(courseId, examId, deps);
 	if (!exam.archivedAt) throw new StudyInputError(`${exam.name} is not in the archive`, 400);
+	// a new exam may have taken this one's name while it was away: then its day is added ("Anatomy exam (Dec 11)")
+	const name = restoredExamName(exam.name, exam.date, liveExams(course).filter((e) => e.id !== examId).map((e) => e.name));
 	deps.study.upsertCourse({
 		...course,
 		exams: (course.exams ?? []).map((e) => {
 			if (e.id !== examId) return e;
 			const { archivedAt: _at, ...rest } = e;
-			return rest;
+			return { ...rest, name };
 		}),
 	});
 	const cards = deps.study.readCards().filter((c) => c.courseId === courseId && cameWithExam(c, examId));

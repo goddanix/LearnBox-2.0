@@ -25,6 +25,38 @@ export function cleanExamName(raw: unknown): string | null {
 	return name.length > 0 && name.length <= EXAM_NAME_MAX ? name : null;
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+/** An exam day for a name: "Dec 11" for 2026-12-11 (and "Dec 11, 2026" with the year). A date that is none comes back as it is. */
+export function examDayShort(date: string, withYear = false): string {
+	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+	const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
+	if (!m || !month) return date;
+	return `${month} ${Number(m[3])}${withYear ? `, ${m[1]}` : ""}`;
+}
+
+const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * The name an exam has when it comes back from the archive (2026-12). A new exam may take the name of an archived one, so when another exam
+ * of the course that is not archived has the name already, the exam's day is appended: "Anatomy exam (Dec 11)"; if that is taken too, the year
+ * as well, and as the last resort a number. The result always fits EXAM_NAME_MAX (the old name is cut for it). `others` are the names of the
+ * course's other exams that are not archived. A name nobody has comes back unchanged.
+ */
+export function restoredExamName(name: string, date: string, others: readonly string[]): string {
+	const taken = (candidate: string) => others.some((o) => sameName(o, candidate));
+	if (!taken(name)) return name;
+	const fit = (suffix: string): string => `${name.slice(0, Math.max(1, EXAM_NAME_MAX - suffix.length)).trimEnd()}${suffix}`;
+	for (const day of [examDayShort(date), examDayShort(date, true)]) {
+		const candidate = fit(` (${day})`);
+		if (!taken(candidate)) return candidate;
+	}
+	for (let n = 2; ; n++) {
+		const candidate = fit(` (${examDayShort(date, true)}) ${n}`);
+		if (!taken(candidate)) return candidate;
+	}
+}
+
 /** Every exam a card belongs to — its own and those of its PDF or lesson — once each, own ones first. */
 export function cardExamIds(card: Pick<StudyCard, "exams" | "inheritedExams">): string[] {
 	return [...new Set([...(card.exams ?? []), ...(card.inheritedExams ?? [])])];

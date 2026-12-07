@@ -7,10 +7,12 @@ import {
 	cleanExamName,
 	courseExamRows,
 	courseWithExam,
+	examDayShort,
 	examFromCourseDate,
 	examIdsOfCourse,
 	governingExam,
 	nextExamOf,
+	restoredExamName,
 	upcomingExams,
 } from "../src/core/exams.ts";
 
@@ -128,5 +130,41 @@ describe("exams", () => {
 		const { deadline: _d, ...plain } = old;
 		assert.equal(examFromCourseDate(plain, "exam_2", now), null);
 		assert.deepEqual(courseWithExam(old, null), plain);
+	});
+});
+
+describe("the name of an exam that comes back from the archive", () => {
+	it("writes the exam day short, with or without the year; a date that is none stays as it is", () => {
+		assert.equal(examDayShort("2026-12-11"), "Dec 11");
+		assert.equal(examDayShort("2026-01-05"), "Jan 5");
+		assert.equal(examDayShort("2026-12-11", true), "Dec 11, 2026");
+		assert.equal(examDayShort("soon"), "soon");
+		assert.equal(examDayShort("2026-13-01"), "2026-13-01");
+	});
+
+	it("keeps the name when nobody else has it (also with other letters or spaces in the others' names)", () => {
+		assert.equal(restoredExamName("Anatomy exam", "2026-12-11", []), "Anatomy exam");
+		assert.equal(restoredExamName("Anatomy exam", "2026-12-11", ["Midterm", "Anatomy exam retake"]), "Anatomy exam");
+	});
+
+	it("adds the day when another exam has the name (any letter case, any outer spaces)", () => {
+		assert.equal(restoredExamName("Anatomy exam", "2026-12-11", ["anatomy EXAM "]), "Anatomy exam (Dec 11)");
+	});
+
+	it("adds the year when the day is taken too, and a number as the last resort", () => {
+		assert.equal(restoredExamName("Anatomy exam", "2026-12-11", ["Anatomy exam", "Anatomy exam (Dec 11)"]), "Anatomy exam (Dec 11, 2026)");
+		assert.equal(restoredExamName("Anatomy exam", "2026-12-11", ["Anatomy exam", "Anatomy exam (Dec 11)", "Anatomy exam (Dec 11, 2026)"]), "Anatomy exam (Dec 11, 2026) 2");
+		assert.equal(
+			restoredExamName("Anatomy exam", "2026-12-11", ["Anatomy exam", "Anatomy exam (Dec 11)", "Anatomy exam (Dec 11, 2026)", "Anatomy exam (Dec 11, 2026) 2"]),
+			"Anatomy exam (Dec 11, 2026) 3",
+		);
+	});
+
+	it("always fits the name limit: a long name is cut, never the day", () => {
+		const long = "x".repeat(80);
+		const out = restoredExamName(long, "2026-12-11", [long]);
+		assert.ok(out.length <= 80, `${out.length} characters`);
+		assert.ok(out.endsWith(" (Dec 11)"));
+		assert.ok(cleanExamName(out) !== null);
 	});
 });

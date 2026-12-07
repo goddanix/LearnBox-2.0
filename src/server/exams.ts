@@ -41,7 +41,8 @@ function parseBuffer(raw: unknown): number {
 function parseName(raw: unknown, course: StudyCourse, exceptId?: string): string {
 	const name = cleanExamName(raw);
 	if (!name) throw new StudyInputError("An exam needs a name of 1-80 characters", 400);
-	const twin = (course.exams ?? []).find((e) => e.id !== exceptId && e.name.toLowerCase() === name.toLowerCase());
+	// an exam in the archive does not hold its name: a new exam may be called the same (restoring it then adds its day to the name)
+	const twin = (course.exams ?? []).find((e) => e.id !== exceptId && !e.archivedAt && e.name.toLowerCase() === name.toLowerCase());
 	if (twin) throw new StudyInputError(`An exam called "${twin.name}" already exists in this course`, 400);
 	return name;
 }
