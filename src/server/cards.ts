@@ -252,7 +252,7 @@ function bulkEditOf(input: Record<string, unknown>, action: BulkEdit["action"], 
  * phone, but kept), delete, and restore (the Undo of delete). Everything is checked first,
  * the changed cards are written in ONE write, and a card that is already as asked is left alone. An id no card has is counted as
  * missing, not an error (the screen may be a little behind). Deleting tombstones the cards: their reviews stay, and `restore` brings
- * them back as they were. A delete with a `cause` (cards-screen / duplicates) is also logged in Deleted (src/server/deleted.ts); a restore clears them from it. The phone drops deleted cards at its next update; what it answered for them in the meantime is skipped and
+ * them back as they were. A delete with a `cause` (cards-screen / duplicates / archive) is also logged in Deleted (src/server/deleted.ts); a restore clears them from it. The phone drops deleted cards at its next update; what it answered for them in the meantime is skipped and
  * counted there (core/phone-sync.ts).
  */
 export function bulkCards(input: Record<string, unknown>, now: Date = new Date(), deps: BrowseDeps = defaultBrowseDeps()): CardBulkResult {
@@ -268,7 +268,7 @@ export function bulkCards(input: Record<string, unknown>, now: Date = new Date()
 	}
 	const cause = input.cause;
 	if (cause !== undefined && (action !== "delete" || !(BULK_DELETION_CAUSES as readonly unknown[]).includes(cause))) {
-		throw new StudyInputError(action === "delete" ? "cause must be cards-screen or duplicates" : "cause is only for delete", 400);
+		throw new StudyInputError(action === "delete" ? "cause must be cards-screen, duplicates or archive" : "cause is only for delete", 400);
 	}
 
 	if (action === "restore") {
