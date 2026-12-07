@@ -161,9 +161,11 @@ export interface CardDetail {
 
 /** POST /api/cards/bulk — what happened to the cards of a request. */
 export interface CardBulkResult {
-	action: "move" | "tags-add" | "tags-remove" | "exams-add" | "exams-remove" | "suspend" | "unsuspend" | "bury" | "unbury" | "importance" | "archive" | "unarchive" | "delete" | "restore";
+	action: "move" | "tags-add" | "tags-remove" | "exams-add" | "exams-remove" | "suspend" | "unsuspend" | "bury" | "unbury" | "importance" | "archive" | "unarchive" | "unreset" | "delete" | "restore";
 	/** Cards that were changed (deleted, brought back). */
 	changed: number;
+	/** Set for an `unarchive` that started the cards as new (`progress: "reset"`): their earlier progress waits for the Undo (`unreset`). */
+	reset?: true;
 	/** Cards that were already as asked (already paused, already in that subdeck, still live for a restore). */
 	unchanged: number;
 	/** Ids of the request that no card has: a screen that was a little behind. */
@@ -324,6 +326,21 @@ export interface ExamArchiveCounts {
 	cards: number;
 	lessons: number;
 	pdfs: number;
+}
+
+/** What bringing cards back from the archive can do with their progress (2026-12): `keep` as it was (the default), or `reset` = start as new. */
+export type RestoreProgress = "keep" | "reset";
+
+/** An exam brought back: how many of each came back, and, when the cards started as new, their ids (the Undo gives them their progress back). */
+export interface ExamRestoreResult extends ExamArchiveCounts {
+	reset?: string[];
+}
+
+/** POST /api/archive/restore-preview — what bringing these back would do with progress: the cards, how many of them have been studied, how many are due today with it. */
+export interface RestorePreview {
+	cards: number;
+	withProgress: number;
+	dueToday: number;
 }
 
 /** One archived exam on the Archive screen (2026-12), with what is still in the archive because of it. */

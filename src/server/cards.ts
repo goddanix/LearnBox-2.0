@@ -82,7 +82,7 @@ export function readCard(id: string, now: Date = new Date(), deps: BrowseDeps = 
 	const all = facts(now, deps, { withArchivedCourses: true, withArchivedCards: true });
 	const found = all.find((f) => f.card.id === id);
 	if (!found) throw new StudyInputError("Unknown card", 404);
-	const history = groupReviews(deps.store.readReviews()).get(id) ?? [];
+	const history = groupReviews(deps.store.readReviews(), all.map((f) => f.card)).get(id) ?? [];
 	const course = deps.store.readCourses().find((c) => c.id === found.card.courseId);
 	return cardDetail(found, all.map((f) => f.card), history, mediaResolver(deps.mediaDir), course);
 }
@@ -210,6 +210,8 @@ function idList(raw: unknown): string[] {
 /** The part of a bulk request that says what to do (checked: a refused request has changed nothing). */
 function bulkEditOf(input: Record<string, unknown>, action: BulkEdit["action"], deps: BrowseDeps): BulkEdit {
 	switch (action) {
+		case "unarchive":
+			return { action, reset: input.progress === "reset" };
 		case "move": {
 			const courseId = input.course;
 			if (typeof courseId !== "string" || !deps.store.readCourses().some((c) => c.id === courseId)) throw new StudyInputError("Unknown course", 404);
@@ -260,6 +262,10 @@ export function bulkCards(input: Record<string, unknown>, now: Date = new Date()
 	const live = new Map(deps.store.readCards().map((c) => [c.id, c]));
 	const known = ids.filter((id) => live.has(id));
 	// `cause` says a person deleted these cards (cards screen, duplicates dialog): they wait in Deleted. Without one it is machine use and nothing is logged.
+	const progress = input.progress;
+	if (progress !== undefined && (action !== "unarchive" || (progress !== "keep" && progress !== "reset"))) {
+		throw new StudyInputError(action === "unarchive" ? "progress must be keep or reset" : "progress is only for unarchive", 400);
+	}
 	const cause = input.cause;
 	if (cause !== undefined && (action !== "delete" || !(BULK_DELETION_CAUSES as readonly unknown[]).includes(cause))) {
 		throw new StudyInputError(action === "delete" ? "cause must be cards-screen or duplicates" : "cause is only for delete", 400);
@@ -283,7 +289,8 @@ export function bulkCards(input: Record<string, unknown>, now: Date = new Date()
 		return next ? [next] : [];
 	});
 	deps.store.upsertCards(changed);
-	return { action, changed: changed.length, unchanged: known.length - changed.length, missing: ids.length - known.length };
+	const started = edit.action === "unarchive" && edit.reset && changed.length > 0;
+	return { action, changed: changed.length, unchanged: known.length - changed.length, missing: ids.length - known.length, ...(started ? { reset: true as const } : {}) };
 }
 
 /** The most groups one answer carries (the most certain first): a screen cannot review more, and a payload should stay small. */

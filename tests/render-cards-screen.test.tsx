@@ -15,6 +15,7 @@ import { cardChanges } from "../components/cards/card-editor-panel.tsx";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { StudyInputError } from "../src/core/study-engine.ts";
 import { bulkNotice } from "../components/cards/bulk-text.ts";
+import { restorePreview } from "../src/server/archive.ts";
 import { bulkCards, cardCounters, createCard, editCard, findDuplicates, readCard, searchCards, type BrowseDeps } from "../src/server/cards.ts";
 import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS, card } from "./helpers/card-fixtures.ts";
 
@@ -57,6 +58,7 @@ beforeEach(() => {
 				clock += 60_000;
 				return json(bulkCards(body, new Date(clock), deps));
 			}
+			if (url.pathname === "/api/archive/restore-preview" && init?.method === "POST") return json(restorePreview(JSON.parse(String(init.body)) as Record<string, unknown>, NOW, deps));
 			if (url.pathname === "/api/cards/new" && init?.method === "POST") {
 				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
 				posts.push(body);
@@ -598,10 +600,61 @@ describe("actions on many cards", () => {
 		assert.match($("cards-bulk-unarchive")!.textContent!, /Restore.*from the archive/);
 		await click($("cards-bulk-unarchive"));
 		await settle(60);
-		assert.deepEqual(posts.at(-1), { action: "unarchive", ids: ["c1", "c5"] });
+		assert.ok($("restore-progress-dialog"), "c1 was studied: the screen asks first (2026-12)");
+		assert.equal(posts.length, 0, "...and has sent nothing yet (the archive of c1 and c5 was set up outside the screen)");
+		assert.match($("restore-progress-title")!.textContent!, /^Bring back 2 cards\?$/);
+		await click($("restore-progress-keep"));
+		await settle(60);
+		assert.deepEqual(posts.at(-1), { action: "unarchive", ids: ["c1", "c5"], progress: "keep" });
 		assert.equal(live("c1")!.archivedAt, undefined);
 		assert.match($("cards-notice")!.textContent!, /Brought back 2 cards from the archive/);
 		assert.deepEqual(rowIds(), [], "they leave the is:archived list");
+	});
+
+	it("Status → Restore: Start as new restarts the cards, says so, and its Undo gives the progress back; Cancel changes nothing (2026-12)", async () => {
+		bulkCards({ action: "archive", ids: ["c1", "c2"] }, NOW, deps);
+		await mount("is:archived");
+		await selectRows("c1", "c2");
+		await click($("cards-bulk-status"));
+		await click($("cards-bulk-unarchive"));
+		await settle(60);
+		await click($("restore-progress-cancel"));
+		await settle(60);
+		assert.equal($("restore-progress-dialog"), null);
+		assert.equal(posts.length, 0, "Cancel sends nothing");
+		assert.ok(live("c1")!.archivedAt, "still in the archive");
+		assert.equal(($("cards-bulk-status") as HTMLButtonElement).disabled, false, "the bar is free again");
+		await click($("cards-bulk-status"));
+		await click($("cards-bulk-unarchive"));
+		await settle(60);
+		await click($("restore-progress-new"));
+		await settle(80);
+		assert.deepEqual(posts.at(-1), { action: "unarchive", ids: ["c1", "c2"], progress: "reset" });
+		assert.ok(live("c1")!.resetAt && live("c2")!.resetAt, "both begin again");
+		assert.equal(live("c1")!.archivedAt, undefined);
+		assert.match($("cards-notice")!.textContent!, /Brought back 2 cards as new\./);
+		const reviews = deps.store.readReviews().length;
+		await click($("cards-undo"));
+		await settle(80);
+		assert.deepEqual(posts.at(-1), { action: "unreset", ids: ["c1", "c2"] });
+		assert.equal(live("c1")!.resetAt, undefined);
+		assert.equal(live("c2")!.resetAt, undefined);
+		assert.match($("cards-notice")!.textContent!, /Gave 2 cards their progress back\./);
+		assert.equal(deps.store.readReviews().length, reviews, "the ledger is never touched");
+		assert.equal($("cards-undo"), null, "one Undo, once");
+	});
+
+	it("Status → Restore on cards that were never studied asks nothing: it keeps (nothing to lose)", async () => {
+		bulkCards({ action: "archive", ids: ["c5"] }, NOW, deps);
+		await mount("is:archived");
+		await selectRows("c5");
+		await click($("cards-bulk-status"));
+		await click($("cards-bulk-unarchive"));
+		await settle(80);
+		assert.equal($("restore-progress-dialog"), null);
+		assert.deepEqual(posts.at(-1), { action: "unarchive", ids: ["c5"], progress: "keep" });
+		assert.equal(live("c5")!.archivedAt, undefined);
+		assert.equal($("cards-undo"), null, "kept: no Undo of 'as new'");
 	});
 
 	it("sets the importance of the selection to one of the four", async () => {
@@ -728,7 +781,9 @@ describe("actions on many cards", () => {
 		const reviews = deps.store.readReviews().length;
 		await click($("cards-undo"));
 		await settle(80);
-		assert.deepEqual(posts.at(-1), { action: "unarchive", ids: ["c1", "c2", "c5"] });
+		assert.deepEqual(posts.at(-1), { action: "unarchive", ids: ["c1", "c2", "c5"], progress: "keep" }, "the Undo of an archive keeps the progress and asks nothing");
+		assert.equal(dialog(), null);
+		assert.equal($("restore-progress-dialog"), null);
 		assert.equal(rowIds().length, CARDS.length);
 		assert.match($("cards-notice")!.textContent!, /Brought back 3 cards from the archive\./);
 		assert.equal($("cards-undo"), null, "one Undo, once");

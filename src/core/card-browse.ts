@@ -62,7 +62,7 @@ export function examsOfCard(card: StudyCard, course: StudyCourse | undefined): S
 export function buildFacts(src: BrowseSource): CardFacts[] {
 	const clock = clockAt(src.now);
 	const courses = new Map(src.courses.map((c) => [c.id, c]));
-	const reviews = groupReviews(src.reviews);
+	const reviews = groupReviews(src.reviews, src.cards);
 	const nowMs = src.now.getTime();
 	const dayEnd = endOfStudyDay(src.now).getTime();
 	return src.cards.map((card): CardFacts => {

@@ -13,6 +13,7 @@
  */
 
 import { cardArchived, cardRestored, isArchived } from "./card-archive.ts";
+import { cardProgressBack, cardStartedAsNew } from "./card-progress.ts";
 import type { StudyCard } from "./contracts/study.ts";
 import { cardAfterAction, StudyInputError } from "./study-engine.ts";
 import { addDays, clockAt } from "./study-queue.ts";
@@ -123,8 +124,11 @@ export function withOwnExams(card: StudyCard, exams: readonly string[]): StudyCa
 
 // ─── bulk ────────────────────────────────────────────────────────────────────
 
-/** What the Cards screen can do to many cards at once (`restore` is the Undo of `delete`, `unarchive` the Undo of `archive`). */
-export const BULK_ACTIONS = ["move", "tags-add", "tags-remove", "exams-add", "exams-remove", "suspend", "unsuspend", "bury", "unbury", "importance", "archive", "unarchive", "delete", "restore"] as const;
+/**
+ * What the Cards screen can do to many cards at once (`restore` is the Undo of `delete`, `unarchive` the Undo of `archive`; `unarchive` with
+ * `progress: "reset"` brings the cards back as new ones, `unreset` is the Undo of that: it gives them their earlier progress back).
+ */
+export const BULK_ACTIONS = ["move", "tags-add", "tags-remove", "exams-add", "exams-remove", "suspend", "unsuspend", "bury", "unbury", "importance", "archive", "unarchive", "unreset", "delete", "restore"] as const;
 export type BulkAction = (typeof BULK_ACTIONS)[number];
 
 export const isBulkAction = (value: unknown): value is BulkAction => typeof value === "string" && (BULK_ACTIONS as readonly string[]).includes(value);
@@ -138,7 +142,9 @@ export type BulkEdit =
 	| { action: "tags-add" | "tags-remove"; tags: string[] }
 	/** `exams` per course id: the exams asked for that are exams of that course (a card only ever gets exams of its own course). */
 	| { action: "exams-add" | "exams-remove"; exams: Readonly<Record<string, readonly string[]>> }
-	| { action: "suspend" | "unsuspend" | "bury" | "unbury" | "archive" | "unarchive" }
+	| { action: "suspend" | "unsuspend" | "bury" | "unbury" | "archive" | "unreset" }
+	/** `reset`: the cards come back as new ones ("Start as new", core/card-progress.ts), not with the progress they had. */
+	| { action: "unarchive"; reset: boolean }
 	| { action: "importance"; importance: Importance };
 
 /**
@@ -175,6 +181,9 @@ export function bulkEdit(card: StudyCard, edit: BulkEdit, now: Date): StudyCard 
 		case "archive":
 			return isArchived(card) ? null : cardArchived(card, now);
 		case "unarchive":
-			return isArchived(card) ? cardRestored(card, now) : null;
+			if (!isArchived(card)) return null;
+			return edit.reset ? cardStartedAsNew(cardRestored(card, now), now) : cardRestored(card, now);
+		case "unreset":
+			return card.resetAt ? cardProgressBack(card, now) : null;
 	}
 }

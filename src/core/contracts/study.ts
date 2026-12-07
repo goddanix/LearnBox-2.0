@@ -129,6 +129,9 @@ export interface StudyCard {
 	archivedAt?: string;
 	/** The exam whose archiving put the card away (2026-12): restoring that exam brings it back. Absent = put away by hand (or not archived). */
 	archivedByExam?: string;
+	/** "Start as new" (2026-12, core/card-progress.ts): when the learner had the card begin again. Reviews older than this do not count for its
+	 *  schedule (study-queue.ts `groupReviews`); they stay in the ledger and in the retention statistics. Absent = never begun again. */
+	resetAt?: string;
 	/** The exams (ids of the course's `exams`) the card itself was given (2026-12). Absent = none of its own. */
 	exams?: string[];
 	/** The exams of the PDF or lesson the card was made from (2026-12): a card always belongs to them as well. A copy the Mac keeps in step

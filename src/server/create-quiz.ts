@@ -162,7 +162,7 @@ export function quizStartInfo(courseId: string, deps: QuizDeps = defaultQuizDeps
 	const course = requireCourse(courseId, deps);
 	const today = clockAt(deps.now()).today;
 	const cards = deps.study.readCards();
-	const reviews = groupReviews(deps.study.readReviews());
+	const reviews = groupReviews(deps.study.readReviews(), cards);
 	const all = poolOf(course, cards, reviews, today, null);
 	const subdecks = new Map<string, number>();
 	for (const c of all) if (c.topic) subdecks.set(c.topic, (subdecks.get(c.topic) ?? 0) + 1);
@@ -219,8 +219,8 @@ export function startQuiz(input: StartQuizInput, deps: QuizDeps = defaultQuizDep
 	const length = cleanQuizLength(input.length);
 	const leaveOut = cleanLeaveOut(input.leaveOut);
 	const today = clockAt(deps.now()).today;
-	const reviews = groupReviews(deps.study.readReviews());
 	const cards = deps.study.readCards();
+	const reviews = groupReviews(deps.study.readReviews(), cards);
 	const readable = poolOf(course, cards, reviews, today, scope).filter((c) => {
 		const f = linkCard(c.card, c.lapses);
 		return f.front.length > 0 || f.back.length > 0;

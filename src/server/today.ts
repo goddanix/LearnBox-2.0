@@ -43,7 +43,7 @@ export const defaultTodayDeps = (): TodayDeps => ({
 /** Each course's weak spots, from one read of the ledgers. */
 function weakByCourse(now: Date, deps: StudyDeps) {
 	const cards = deps.store.readCards();
-	const reviews = groupReviews(deps.store.readReviews());
+	const reviews = groupReviews(deps.store.readReviews(), cards);
 	const today = clockAt(now).today;
 	return Object.fromEntries(deps.store.readCourses().map((c) => [c.id, weakSpots(c, cards, reviews, today)]));
 }

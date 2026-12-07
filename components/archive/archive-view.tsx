@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import Link from "next/link";
 import { ArchiveRestoreIcon, SearchIcon } from "lucide-react";
 import { DeletedGroups, type DeletedItem, matchOf } from "@/components/archive/deleted-tab";
+import { StartedAsNewNotice, useRestoreProgress } from "@/components/archive/restore-progress";
 import { SidebarToggle } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section";
 import { postJson, studyApi } from "@/components/study/api";
@@ -12,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { archiveCardsQuery, COURSE_COLORS } from "@/src/core";
-import type { ArchivedCardRow, ArchivedCards, ArchivedCourseRow, ArchivedCourses, ArchivedExamRow, ArchivedExams, ChatListItem, CourseColor, DeletedGroup, DeletedList, LectureSource, StudyCourseSummary } from "@/src/core";
+import type { ArchivedCardRow, ArchivedCards, ArchivedCourseRow, ArchivedCourses, ArchivedExamRow, ArchivedExams, CardBulkResult, ChatListItem, CourseColor, DeletedGroup, DeletedList, LectureSource, RestoreProgress, StudyCourseSummary } from "@/src/core";
 
 const noun = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -82,6 +83,9 @@ export function ArchiveView() {
 	const [courses, setCourses] = useState<StudyCourseSummary[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [busyId, setBusyId] = useState<string | null>(null);
+	/** Cards that were just brought back as new (their ids): the line with the Undo. */
+	const [startedAsNew, setStartedAsNew] = useState<string[] | null>(null);
+	const { choose, dialog: progressDialog } = useRestoreProgress();
 	const [line, setLine] = useState("");
 	/** The cards that hold the searched text, for that text (the server answers a little after the typing). */
 	const [matches, setMatches] = useState<{ text: string; ids: Set<string> } | null>(null);
@@ -213,11 +217,12 @@ export function ArchiveView() {
 			.filter((s) => s.whole || s.block.exams.length + s.block.lessons.length + s.block.pdfs.length + s.subdecks.length + s.deleted.length > 0);
 	}, [blocks, text, searchText, matches]);
 
-	/** One thing brought back: the lists are read again and the other screens hear of it. */
+	/** One thing brought back: the lists are read again and the other screens hear of it. A run that answers `null` did nothing (the learner cancelled). */
 	const restore = async (id: string, run: () => Promise<unknown>) => {
 		setBusyId(id);
+		setStartedAsNew(null);
 		try {
-			await run();
+			if ((await run()) === null) return;
 			window.dispatchEvent(new Event(STUDY_CHANGED));
 			await load();
 		} catch (e) {
@@ -226,12 +231,28 @@ export function ArchiveView() {
 			setBusyId(null);
 		}
 	};
-	const put = (url: string) => studyApi(url, { ...postJson({ archived: false }), method: "PUT" });
+	const put = (url: string, progress?: RestoreProgress) => studyApi<{ reset?: string[] }>(url, { ...postJson({ archived: false, ...(progress ? { progress } : {}) }), method: "PUT" });
+	/** Cards come back with or without their progress (2026-12): asks first when any of them has been studied; `null` = cancelled. Notes the ids that started as new. */
+	const withProgress = async <T,>(target: Parameters<typeof choose>[0], subject: Parameters<typeof choose>[1], run: (progress: RestoreProgress) => Promise<T>, resetOf: (out: T, progress: RestoreProgress) => string[]): Promise<T | null> => {
+		const progress = await choose(target, subject);
+		if (progress === null) return null;
+		const out = await run(progress);
+		const reset = resetOf(out, progress);
+		if (reset.length > 0) setStartedAsNew(reset);
+		return out;
+	};
 	const restoreLesson = (chat: ChatListItem) => restore(chat.id, () => put(`/api/chats/${encodeURIComponent(chat.id)}/archive`));
-	const restoreExam = (exam: ArchivedExamRow) => restore(exam.id, () => put(`/api/study/courses/${encodeURIComponent(exam.courseId)}/exams/${encodeURIComponent(exam.id)}/archive`));
-	const restoreCourse = (course: ArchivedCourseRow) => restore(course.id, () => put(`/api/study/courses/${encodeURIComponent(course.id)}/archive`));
+	const restoreExam = (exam: ArchivedExamRow) =>
+		restore(exam.id, () =>
+			withProgress({ courseId: exam.courseId, examId: exam.id }, { kind: "exam", name: exam.name }, (progress) => put(`/api/study/courses/${encodeURIComponent(exam.courseId)}/exams/${encodeURIComponent(exam.id)}/archive`, progress), (out) => out.reset ?? []),
+		);
+	const restoreCourse = (course: ArchivedCourseRow) =>
+		restore(course.id, () => withProgress({ courseId: course.id }, { kind: "course", name: course.name }, (progress) => put(`/api/study/courses/${encodeURIComponent(course.id)}/archive`, progress), (out) => out.reset ?? []));
 	const restorePdf = (pdf: LectureSource) => restore(pdf.id, () => put(`/api/library/${encodeURIComponent(pdf.id)}/archive`));
-	const restoreCards = (key: string, ids: string[]) => restore(key, () => studyApi("/api/cards/bulk", postJson({ action: "unarchive", ids })));
+	const restoreCards = (key: string, ids: string[]) =>
+		restore(key, () =>
+			withProgress({ cardIds: ids }, { kind: "cards" }, (progress) => studyApi<CardBulkResult>("/api/cards/bulk", postJson({ action: "unarchive", ids, progress })), (out) => (out.reset && out.changed > 0 ? ids : [])),
+		);
 
 	const summary = useMemo(() => {
 		if (text === "" || shown === null) return null;
@@ -271,6 +292,7 @@ export function ArchiveView() {
 					/>
 				</div>
 			</header>
+			{startedAsNew && <StartedAsNewNotice ids={startedAsNew} testid="archive-notice" onUndone={() => void load()} onClose={() => setStartedAsNew(null)} />}
 			{error && (
 				<p role="alert" data-testid="archive-error" className="border-b border-destructive/40 bg-destructive/10 px-4 py-1.5 text-xs text-red-400">
 					{error}
@@ -377,6 +399,7 @@ export function ArchiveView() {
 					)}
 				</div>
 			</div>
+			{progressDialog}
 		</div>
 	);
 }

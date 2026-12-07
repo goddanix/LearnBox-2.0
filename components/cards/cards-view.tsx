@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ColumnsIcon, CopyIcon, HelpCircleIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { useRestoreProgress } from "@/components/archive/restore-progress";
 import { SidebarToggle } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
 import { studyApi as api, postJson } from "@/components/study/api";
@@ -47,7 +48,8 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const [bulkBusy, setBulkBusy] = useState(false);
 	/** The line under the count: what the last bulk action did, with an Undo after a delete. */
-	const [notice, setNotice] = useState<{ text: string; undo: { action: "restore" | "unarchive"; ids: string[] } | null; error?: boolean } | null>(null);
+	const [notice, setNotice] = useState<{ text: string; undo: { action: "restore" | "unarchive" | "unreset"; ids: string[] } | null; error?: boolean } | null>(null);
+	const { choose: chooseProgress, dialog: progressDialog } = useRestoreProgress();
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [showDuplicates, setShowDuplicates] = useState(false);
 	const [showNew, setShowNew] = useState(false);
@@ -164,11 +166,12 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 		}
 	};
 
-	/** What takes a bulk action back: a delete is restored, an archive is brought back; anything else has no Undo here. */
+	/** What takes a bulk action back: a delete is restored, an archive is brought back, cards that started as new get their progress back; anything else has no Undo here. */
 	const undoOf = (result: CardBulkResult, ids: string[]) => {
 		if (result.changed === 0) return null;
 		if (result.action === "delete") return { action: "restore" as const, ids };
 		if (result.action === "archive") return { action: "unarchive" as const, ids };
+		if (result.action === "unarchive" && result.reset) return { action: "unreset" as const, ids };
 		return null;
 	};
 
@@ -177,6 +180,12 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 		if (ids.length === 0 || bulkBusy) return;
 		setBulkBusy(true);
 		try {
+			// bringing cards back from the archive: keep their progress or start them as new (2026-12); asked only when one of them was studied
+			if (body.action === "unarchive" && body.progress === undefined) {
+				const progress = await chooseProgress({ cardIds: ids }, { kind: "cards" });
+				if (progress === null) return;
+				body = { ...body, progress };
+			}
 			const result = await api<CardBulkResult>("/api/cards/bulk", postJson({ ...body, ...(body.action === "delete" ? { cause: "cards-screen" } : {}), ids }));
 			setNotice({ text: bulkNotice(result), undo: undoOf(result, ids) });
 			window.dispatchEvent(new Event(STUDY_CHANGED));
@@ -331,7 +340,7 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 						<p role="status" data-testid="cards-notice" className={cn("flex items-center gap-2 border-b px-3 py-1 text-xs", notice.error ? "text-red-400" : "text-muted-foreground")}>
 							<span className="flex-1">{notice.text}</span>
 							{notice.undo && (
-								<Button variant="outline" size="sm" disabled={bulkBusy} data-testid="cards-undo" onClick={() => void runBulk({ action: notice.undo!.action }, notice.undo!.ids)}>
+								<Button variant="outline" size="sm" disabled={bulkBusy} data-testid="cards-undo" onClick={() => void runBulk({ action: notice.undo!.action, ...(notice.undo!.action === "unarchive" ? { progress: "keep" } : {}) }, notice.undo!.ids)}>
 									Undo
 								</Button>
 							)}
@@ -363,6 +372,7 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 						/>
 				</aside>
 			</div>
+			{progressDialog}
 			{confirmDelete && selection.ids.length > 0 && (
 				<DeleteCardsDialog count={selection.ids.length} busy={bulkBusy} onClose={() => setConfirmDelete(false)} onConfirm={() => void runBulk({ action: "delete" })} />
 			)}
