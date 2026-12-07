@@ -186,6 +186,13 @@ describe("the course list", () => {
 		assert.match($("phone-courses")!.textContent ?? "", /Danny's iPhone/);
 	});
 
+	it("names the course's next exam with its day", async () => {
+		setPhoneToken("KEY");
+		fakeMe();
+		await mount(fakeApi([course("a", "Anatomy", { daysLeft: 4, nextExam: { id: "e1", name: "Anatomy exam", date: "2026-12-11", daysLeft: 4, bufferDays: 3 } })], []));
+		assert.match($$("phone-course")[0]!.textContent ?? "", /10 cards · Anatomy exam · Fri 11 Dec · in 4 days/);
+	});
+
 	it("says so when there is nothing to study", async () => {
 		setPhoneToken("KEY");
 		fakeMe();

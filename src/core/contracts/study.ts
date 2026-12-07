@@ -181,9 +181,19 @@ export interface StudyNextExam {
 }
 
 /** One row of the "which course?" screen. */
+/** An exam to pick (a checkbox): id, name and day. */
+export interface StudyExamChoice {
+	id: string;
+	name: string;
+	/** "YYYY-MM-DD". */
+	date: string;
+}
+
 export interface StudyCourseSummary {
 	id: string;
 	name: string;
+	/** The course's exams that are not archived, nearest day first (what a lesson or a PDF can be for; the Mac engine always sends it). */
+	exams?: StudyExamChoice[];
 	/** The course's nearest exam that is not over (today's included) and not archived; absent = none. Today suggests a practice quiz in its buffer days. */
 	nextExam?: StudyNextExam;
 	/** Days to that exam, else null. */

@@ -98,6 +98,7 @@ describe("cells", () => {
 	const row: CardRow = {
 		id: "c1",
 		courseId: "anatomy",
+		exams: ["Anatomy exam"],
 		question: "What pumps blood?",
 		answer: "The heart",
 		course: "Anatomy",

@@ -12,7 +12,8 @@ import { isArchived } from "../core/card-archive.ts";
 import { parseCardQuery } from "../core/card-query.ts";
 import type { CardBulkResult, CardCreated, CardDetail, CardDuplicates, CardFacets, CardList, CardSortDir, CardSortKey } from "../core/contracts/cards.ts";
 import { CARD_SORT_KEYS } from "../core/contracts/cards.ts";
-import { BULK_MAX, bulkEdit, isBulkAction, isImportance, TAGS_MAX, tagList, withImportance, withPlace, withTags, type BulkEdit, type Importance } from "../core/card-change.ts";
+import { BULK_MAX, bulkEdit, isBulkAction, isImportance, TAGS_MAX, tagList, withImportance, withOwnExams, withPlace, withTags, type BulkEdit, type Importance } from "../core/card-change.ts";
+import type { StudyCourse } from "../core/contracts/study.ts";
 import { NEW_FIELD_MAX_CHARS, newNoteCards } from "../core/card-new.ts";
 import { applyStudyCardChange, StudyInputError } from "../core/study-engine.ts";
 import { DUPLICATE_DEFAULT_THRESHOLD, DUPLICATE_MIN_THRESHOLD, findStudyDuplicates } from "../core/study-dedupe.ts";
@@ -73,13 +74,16 @@ export function readCard(id: string, now: Date = new Date(), deps: BrowseDeps = 
 	const found = all.find((f) => f.card.id === id);
 	if (!found) throw new StudyInputError("Unknown card", 404);
 	const history = groupReviews(deps.store.readReviews()).get(id) ?? [];
-	return cardDetail(found, all.map((f) => f.card), history, mediaResolver(deps.mediaDir));
+	const course = deps.store.readCourses().find((c) => c.id === found.card.courseId);
+	return cardDetail(found, all.map((f) => f.card), history, mediaResolver(deps.mediaDir), course);
 }
 
 /**
  * Change one card from the Cards screen. Any of: `fields` (the named fields; the other cards of the same note or PDF draft get the same
  * text — the review screen's edit), `tags` (the whole list), `course` (a course id) and/or `subdeck` (a name, or null / "" for none),
- * `importance` (core | good | detail | none, see core/card-change.ts). Everything but the fields is checked BEFORE anything is written,
+ * `importance` (core | good | detail | none, see core/card-change.ts), `exams` (the whole list of the card's own exams, ids of exams of its
+ * course — after a move, of the new one; those from its PDF or lesson are not its own and stay). A move to another course takes the
+ * card out of its own exams unless `exams` names exams of the new course. Everything but the fields is checked BEFORE anything is written,
  * and the fields check themselves before they write, so a refused request changes nothing. Tags, place and importance change this card
  * only. A move to another course without a `subdeck` leaves the card without one (the old name means nothing there). The card is stamped
  * `editedAt` so the phone sync's "newer change wins" and `edited:N` see it. Returns the card as it is now.
@@ -91,7 +95,7 @@ export function editCard(input: Record<string, unknown>, now: Date = new Date(),
 	if (!card) throw new StudyInputError("Unknown card", 404);
 
 	const has = (key: string) => input[key] !== undefined;
-	if (!["fields", "tags", "course", "subdeck", "importance"].some(has)) throw new StudyInputError("Nothing to change", 400);
+	if (!["fields", "tags", "course", "subdeck", "importance", "exams"].some(has)) throw new StudyInputError("Nothing to change", 400);
 
 	// ── everything that is not a field, checked first
 	const tags = has("tags") ? tagList(input.tags) : undefined;
@@ -112,16 +116,22 @@ export function editCard(input: Record<string, unknown>, now: Date = new Date(),
 		else if (!has("subdeck") && courseId === card.courseId) subdeck = card.topic;
 		place = { courseId, subdeck };
 	}
+	let exams: string[] | undefined;
+	if (has("exams")) {
+		const course = deps.store.readCourses().find((c) => c.id === (place?.courseId ?? card.courseId))!;
+		exams = examIdList(input.exams, course);
+	}
 
 	// ── then the fields (this reads the cards afresh below, so the note's other cards and this one are in step)
 	const stamp = now.toISOString();
 	if (has("fields")) applyStudyCardChange({ cardId: id, action: "edit", fields: input.fields as Record<string, string> }, now, { store: deps.store, resolve: mediaResolver(deps.mediaDir) });
 
-	if (tags !== undefined || importance !== undefined || place !== undefined) {
+	if (tags !== undefined || importance !== undefined || place !== undefined || exams !== undefined) {
 		let next = deps.store.readCards().find((c) => c.id === id)!;
 		if (tags !== undefined) next = withTags(next, tags);
 		if (importance !== undefined) next = withImportance(next, importance);
 		if (place !== undefined) next = withPlace(next, place.courseId, place.subdeck);
+		if (exams !== undefined) next = withOwnExams(next, exams);
 		deps.store.upsertCard({ ...next, editedAt: stamp });
 	}
 	return readCard(id, now, deps);
@@ -171,6 +181,15 @@ export function createCard(input: Record<string, unknown>, now: Date = new Date(
 	return { ids: cards.map((c) => c.id), courseId, subdeck: subdeck ?? "" };
 }
 
+/** A list of exam ids that must all be exams of `course` (archived ones included: a card may stay in an exam that is over). */
+function examIdList(raw: unknown, course: StudyCourse): string[] {
+	if (!Array.isArray(raw) || !raw.every((id): id is string => typeof id === "string")) throw new StudyInputError("exams must be a list of exam ids", 400);
+	const known = new Set((course.exams ?? []).map((e) => e.id));
+	const unknown = raw.find((id) => !known.has(id));
+	if (unknown !== undefined) throw new StudyInputError(`Not an exam of ${course.name}: ${unknown}`, 400);
+	return [...new Set(raw)];
+}
+
 /** The ids of a bulk request: a list of strings, each once. */
 function idList(raw: unknown): string[] {
 	if (!Array.isArray(raw) || raw.length === 0) throw new StudyInputError("ids must be a list of card ids", 400);
@@ -194,6 +213,18 @@ function bulkEditOf(input: Record<string, unknown>, action: BulkEdit["action"], 
 			if (tags.length === 0) throw new StudyInputError("Name at least one tag", 400);
 			return { action, tags };
 		}
+		case "exams-add":
+		case "exams-remove": {
+			const raw = input.exams;
+			if (!Array.isArray(raw) || raw.length === 0 || !raw.every((id): id is string => typeof id === "string")) throw new StudyInputError("Name at least one exam", 400);
+			const exams: Record<string, string[]> = {};
+			for (const id of new Set(raw)) {
+				const course = deps.store.readCourses().find((c) => c.exams?.some((e) => e.id === id));
+				if (!course) throw new StudyInputError(`Unknown exam: ${id}`, 404);
+				(exams[course.id] ??= []).push(id);
+			}
+			return { action, exams };
+		}
 		case "importance":
 			if (!isImportance(input.importance)) throw new StudyInputError("importance must be core, good, detail or none", 400);
 			return { action, importance: input.importance };
@@ -204,6 +235,8 @@ function bulkEditOf(input: Record<string, unknown>, action: BulkEdit["action"], 
 
 /**
  * Do one thing to many cards from the Cards screen: `{ action, ids, ... }` — move (`course`, `subdeck`), tags-add / tags-remove (`tags`),
+ * exams-add / exams-remove (`exams`: exam ids; each card gets or loses only those of its own course, and only its own exams — those from
+ * its PDF or lesson stay),
  * suspend / unsuspend / bury / unbury, importance (`importance`), archive / unarchive (the Undo of archive: out of studying, the lists and the
  * phone, but kept), delete, and restore (the Undo of delete). Everything is checked first,
  * the changed cards are written in ONE write, and a card that is already as asked is left alone. An id no card has is counted as

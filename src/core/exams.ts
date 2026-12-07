@@ -7,7 +7,7 @@
  * belongs to, each review by the nearest one on or after its own day (`cardFsrsOptions`, core/fsrs.ts).
  */
 
-import type { StudyCard, StudyCourse, StudyExam, StudyNextExam } from "./contracts/study.ts";
+import type { StudyCard, StudyCourse, StudyExam, StudyExamChoice, StudyNextExam } from "./contracts/study.ts";
 import { daysUntil } from "./deadline.ts";
 import type { FsrsOptions } from "./fsrs.ts";
 
@@ -134,4 +134,11 @@ export function examFromCourseDate(course: Pick<StudyCourse, "name" | "deadline"
 export function courseWithExam(course: StudyCourse, exam: StudyExam | null): StudyCourse {
 	const { deadline: _date, ...rest } = course;
 	return exam ? { ...rest, exams: [...(course.exams ?? []), exam] } : rest;
+}
+
+/** The exams of a course one can pick (a card, a PDF, a lesson): those not archived, nearest day first (then by name). */
+export function examChoices(course: Pick<StudyCourse, "exams"> | undefined): StudyExamChoice[] {
+	return liveExams(course ?? {})
+		.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name))
+		.map((e) => ({ id: e.id, name: e.name, date: e.date }));
 }

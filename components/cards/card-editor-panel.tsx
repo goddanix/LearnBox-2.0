@@ -14,12 +14,20 @@ export interface CardChanges {
 	course?: string;
 	subdeck?: string;
 	importance?: Importance;
+	/** The card's own exams, the whole list (those from its PDF or lesson are not its own). */
+	exams?: string[];
 }
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
+/** The card's own exams (an exam it also has from its PDF or lesson counts as inherited: it cannot be taken out here). */
+export const ownExams = (card: CardDetail): string[] => card.exams.filter((e) => !e.inherited).map((e) => e.id);
+
 /** The changes between the saved card and what the learner has typed, or null when there are none. */
-export function cardChanges(card: CardDetail, draft: { fields: Record<string, string>; tags: readonly string[]; courseId: string; subdeck: string; importance: Importance | "mixed" }): CardChanges | null {
+export function cardChanges(
+	card: CardDetail,
+	draft: { fields: Record<string, string>; tags: readonly string[]; courseId: string; subdeck: string; importance: Importance | "mixed"; exams?: readonly string[] },
+): CardChanges | null {
 	const out: CardChanges = {};
 	const fields = changedFields(card.fields, draft.fields);
 	if (Object.keys(fields).length > 0) out.fields = fields;
@@ -33,6 +41,11 @@ export function cardChanges(card: CardDetail, draft: { fields: Record<string, st
 		out.subdeck = subdeck;
 	}
 	if (draft.importance !== "mixed" && draft.importance !== importanceOf(card)) out.importance = draft.importance;
+	if (draft.exams !== undefined) {
+		// in another course the card leaves its exams anyway: only exams of the new course need saying
+		const moved = draft.courseId !== card.courseId;
+		if (moved ? draft.exams.length > 0 : !sameList([...ownExams(card)].sort(), [...draft.exams].sort())) out.exams = [...draft.exams];
+	}
 	return Object.keys(out).length > 0 ? out : null;
 }
 
@@ -40,7 +53,7 @@ const selectClass = "h-8 w-full rounded-md border border-input bg-background px-
 
 /**
  * The right pane's editor for ONE card: its fields (HTML, as stored — an edit also changes the other cards of the same note), tags, course
- * and subdeck, importance. One draft, one Save: only what changed is sent. Escape (or Revert) takes the draft back to the saved card,
+ * and subdeck, importance, exams (its own ones; those from its PDF or lesson are shown grey and stay). One draft, one Save: only what changed is sent. Escape (or Revert) takes the draft back to the saved card,
  * ⌘/Ctrl+Enter saves. A draft is not kept when another card is selected — the parent mounts this once per card and version.
  */
 export function CardEditorPanel({
@@ -63,9 +76,10 @@ export function CardEditorPanel({
 	const [courseId, setCourseId] = useState(card.courseId);
 	const [subdeck, setSubdeck] = useState(card.subdeck);
 	const [importance, setImportance] = useState<Importance | "mixed">(importanceOf(card));
+	const [exams, setExams] = useState<string[]>(ownExams(card));
 	const subdeckList = useId();
 
-	const changes = cardChanges(card, { fields, tags, courseId, subdeck, importance });
+	const changes = cardChanges(card, { fields, tags, courseId, subdeck, importance, exams });
 	const save = () => {
 		if (changes && !busy) onSave(changes);
 	};
@@ -75,11 +89,17 @@ export function CardEditorPanel({
 		setCourseId(card.courseId);
 		setSubdeck(card.subdeck);
 		setImportance(importanceOf(card));
+		setExams(ownExams(card));
 	};
 
 	// the course list always has the card's own course, even before the counters have loaded
-	const choices = useMemo(() => (courses.some((c) => c.id === card.courseId) ? courses : [{ id: card.courseId, name: card.course, color: "", total: 0, subdecks: [], unfiled: 0 }, ...courses]), [courses, card.courseId, card.course]);
+	const choices = useMemo(() => (courses.some((c) => c.id === card.courseId) ? courses : [{ id: card.courseId, name: card.course, color: "", total: 0, subdecks: [], unfiled: 0, exams: card.examChoices }, ...courses]), [courses, card.courseId, card.course, card.examChoices]);
 	const subdecks = choices.find((c) => c.id === courseId)?.subdecks.map((s) => s.name) ?? [];
+	// the exams of the course the card is (to be) in; the inherited ones only while it stays in its course
+	const inherited = courseId === card.courseId ? card.exams.filter((e) => e.inherited) : [];
+	const examOptions = (courseId === card.courseId ? card.examChoices : (choices.find((c) => c.id === courseId)?.exams ?? [])).filter((e) => !inherited.some((i) => i.id === e.id));
+	// an own exam that is archived is no choice any more, but the card stays in it until unticked
+	const archivedOwn = courseId === card.courseId ? card.exams.filter((e) => !e.inherited && !examOptions.some((o) => o.id === e.id)) : [];
 
 	return (
 		<section
@@ -115,8 +135,9 @@ export function CardEditorPanel({
 						value={courseId}
 						onChange={(e) => {
 							setCourseId(e.target.value);
-							// the subdeck of the course the card was in means nothing in another one
+							// the subdeck and the exams of the course the card was in mean nothing in another one
 							setSubdeck(e.target.value === card.courseId ? card.subdeck : "");
+							setExams(e.target.value === card.courseId ? ownExams(card) : []);
 						}}
 						data-testid="card-course"
 						className={selectClass}
@@ -146,6 +167,31 @@ export function CardEditorPanel({
 						))}
 					</datalist>
 				</label>
+			</div>
+
+			<div className="flex flex-col gap-1" role="group" aria-label="Exams" data-testid="card-exams">
+				<span className="text-xs uppercase tracking-widest text-muted-foreground">Exams</span>
+				{inherited.length + examOptions.length + archivedOwn.length === 0 && <span className="text-xs text-muted-foreground">This course has no exams.</span>}
+				{inherited.map((e) => (
+					<label key={e.id} className="flex items-center gap-2 text-sm text-muted-foreground" title="From the PDF or lesson the card was made from: change it there" data-testid="card-exam-inherited">
+						<input type="checkbox" className="size-4" checked disabled />
+						<span className="truncate">{e.name}</span>
+						<span className="shrink-0 text-xs">from {e.from}</span>
+					</label>
+				))}
+				{[...archivedOwn, ...examOptions].map((e) => (
+					<label key={e.id} className="flex cursor-pointer items-center gap-2 text-sm">
+						<input
+							type="checkbox"
+							className="size-4"
+							checked={exams.includes(e.id)}
+							onChange={(ev) => setExams((list) => (ev.target.checked ? [...list, e.id] : list.filter((id) => id !== e.id)))}
+							data-testid="card-exam"
+							data-exam={e.id}
+						/>
+						<span className="truncate">{e.name}</span>
+					</label>
+				))}
 			</div>
 
 			<label className="flex flex-col gap-1">

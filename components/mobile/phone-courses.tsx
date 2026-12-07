@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { DownloadIcon, FolderIcon, GraduationCapIcon, RefreshCwIcon } from "lucide-react";
+import { daysLabel, examLabel } from "@/components/today/course-style";
 import { describeUnsent } from "@/src/core";
 import type { PhoneCatalogEntry, PhoneLesson, PhoneTopicChoice, StudyCourseSummary, StudyLinkCard, StudyQueueCounts } from "@/src/core";
 import { choiceOfAll, chosenCourses, chosenTopics, toggleCourse, toggleTopic } from "./phone-choice";
@@ -203,7 +204,9 @@ export function PhoneCourses({
 							<span className="truncate text-lg">{c.name}</span>
 							<span className="text-xs text-muted-foreground">
 								{c.total} card{c.total === 1 ? "" : "s"}
-								{c.daysLeft !== null && ` · exam in ${c.daysLeft} day${c.daysLeft === 1 ? "" : "s"}`}
+								{c.nextExam
+									? ` · ${c.nextExam.name} · ${examLabel(c.nextExam.date)} · ${daysLabel(c.nextExam.daysLeft)}`
+									: c.daysLeft !== null && ` · exam in ${c.daysLeft} day${c.daysLeft === 1 ? "" : "s"}`}
 							</span>
 						</span>
 						<PhoneCounts counts={c.counts} />

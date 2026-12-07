@@ -54,6 +54,16 @@ async function mount(node: React.ReactNode) {
 const $ = (testid: string) => document.querySelector(`[data-testid="${testid}"]`) as HTMLElement | null;
 
 /** linkedom's select.value is read-only: pick the option, then fire the change React listens for. */
+/** Tick or untick a checkbox: linkedom's click() does not flip it, and React reads `checked` on the click. */
+async function tick(el: Element | null | undefined) {
+	assert.ok(el, "the checkbox exists");
+	await act(async () => {
+		const box = el as HTMLInputElement;
+		box.checked = !box.checked;
+		box.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+	});
+	await new Promise((r) => setTimeout(r, 40));
+}
 async function choose(testid: string, value: string) {
 	const select = $(testid) as unknown as HTMLSelectElement;
 	const option = [...select.options].find((o) => o.getAttribute("value") === value);
@@ -169,6 +179,31 @@ describe("the course chip in the lesson header", () => {
 		await change("anat");
 		assert.equal(($("course-chip-select") as unknown as HTMLSelectElement).value, "bio");
 		assert.match($("course-chip")!.getAttribute("title")!, /Could not change the course/);
+	});
+
+	it("shows a checkbox per exam of the lesson's course, saves the ticked ones, and another course clears them", async () => {
+		const calls: { url: string; method: string; body: unknown }[] = [];
+		globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+			calls.push({ url: String(url), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
+			if (init?.method === "PUT") return new Response("{}", { status: 200 });
+			return Response.json({
+				courses: [
+					{ id: "anat", name: "Anatomy", exams: [{ id: "e1", name: "Anatomy exam", date: "2026-12-11" }, { id: "e2", name: "Anatomy final", date: "2027-02-01" }] },
+					{ id: "bio", name: "Biology", exams: [] },
+				],
+			});
+		}) as typeof fetch;
+		await mount(<SessionCourseChip chatId="c1" courseId="anat" exams={["e2"]} />);
+		const boxes = () => [...document.querySelectorAll('[data-testid="course-chip-exams-box"]')] as HTMLInputElement[];
+		assert.deepEqual(boxes().map((b) => [b.getAttribute("data-exam"), b.checked]), [["e1", false], ["e2", true]]);
+		assert.match($("course-chip-exams")!.textContent!, /Anatomy exam.*Anatomy final/);
+		await tick(boxes()[0]);
+		const put = calls.filter((c) => c.method === "PUT").at(-1)!;
+		assert.deepEqual([put.url, put.body], ["/api/chats/c1/exams", { exams: ["e2", "e1"] }]);
+		await change("bio");
+		assert.equal($("course-chip-exams"), null, "Biology has no exams: no checkboxes");
+		await change("anat");
+		assert.deepEqual(boxes().map((b) => b.checked), [false, false], "the old course's exams were cleared with the move");
 	});
 });
 

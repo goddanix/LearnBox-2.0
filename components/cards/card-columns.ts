@@ -14,6 +14,7 @@ export const CARD_COLUMNS: readonly CardColumn[] = [
 	{ key: "answer", label: "Answer", width: 240 },
 	{ key: "course", label: "Course", width: 130 },
 	{ key: "subdeck", label: "Subdeck", width: 130 },
+	{ key: "exams", label: "Exams", width: 150 },
 	{ key: "kind", label: "Kind", width: 84 },
 	{ key: "tags", label: "Tags", width: 180 },
 	{ key: "status", label: "Status", width: 96 },
@@ -25,8 +26,8 @@ export const CARD_COLUMNS: readonly CardColumn[] = [
 	{ key: "created", label: "Created", width: 110 },
 ];
 
-/** What the table shows until the learner chooses (all 13 can be switched on in the column menu). */
-export const DEFAULT_COLUMNS: readonly CardSortKey[] = ["question", "answer", "course", "subdeck", "status", "due", "tier"];
+/** What the table shows until the learner chooses (all 14 can be switched on in the column menu). */
+export const DEFAULT_COLUMNS: readonly CardSortKey[] = ["question", "answer", "course", "subdeck", "exams", "status", "due", "tier"];
 
 const COLUMNS_KEY = "lh:cards-columns";
 const SORT_KEY = "lh:cards-sort";
@@ -131,6 +132,8 @@ export function cellText(r: CardRow, key: CardSortKey, now: Date): string {
 			return r.course;
 		case "subdeck":
 			return r.subdeck;
+		case "exams":
+			return r.exams.join(", ");
 		case "kind":
 			return kindLabel(r.kind);
 		case "tags":

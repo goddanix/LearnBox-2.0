@@ -10,6 +10,7 @@
  * Obsidian notes per topic (slice 6), and the audio summaries (slice 7).
  */
 
+import { examChoices } from "../core/exams.ts";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -102,6 +103,7 @@ export function listCourseViews(deps: CreateDeps = defaultCreateDeps()): CreateC
 			deps,
 		),
 		subdecks: courseSubdecks(c, cards, reviews),
+		exams: examChoices(c),
 	}));
 }
 

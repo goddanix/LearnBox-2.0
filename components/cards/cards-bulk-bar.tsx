@@ -4,6 +4,7 @@ import { useCallback, useId, useRef, useState } from "react";
 import { ChevronDownIcon, Trash2Icon } from "lucide-react";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { Button } from "@/components/ui/button";
+import { examLabel } from "@/components/today/course-style";
 import { IMPORTANCE_CHOICES } from "@/src/core";
 import type { CardFacetCourse } from "@/src/core";
 import { TagInput } from "./tag-input";
@@ -37,13 +38,15 @@ function MenuItem({ testid, onClick, children }: { testid: string; onClick: () =
 }
 
 /**
- * What can be done to the selected cards at once: move them, add or remove tags, pause / resume / bury / archive (the Status menu), set the importance, delete.
+ * What can be done to the selected cards at once: move them, add or remove tags, add them to exams or take them out (2026-12), pause / resume /
+ * bury / archive (the Status menu), set the importance, delete.
  * It only collects the choice; the parent sends it (with the selected ids) and says what happened. Delete asks first (the parent's dialog).
  * It is always there — with nothing selected its buttons are off — so the table does not jump down by a row the moment a card is clicked.
  */
 export function CardsBulkBar({
 	count,
 	courses,
+	selectedCourses = [],
 	defaultCourseId,
 	tagSuggestions,
 	busy,
@@ -52,6 +55,8 @@ export function CardsBulkBar({
 }: {
 	count: number;
 	courses: readonly CardFacetCourse[];
+	/** The courses of the selected cards (their exams are what "Exams" offers). */
+	selectedCourses?: readonly CardFacetCourse[];
 	defaultCourseId: string | null;
 	tagSuggestions: readonly string[];
 	busy: boolean;
@@ -60,13 +65,16 @@ export function CardsBulkBar({
 }) {
 	const off = busy || count === 0;
 	return (
-		<div role="toolbar" aria-label="Actions on the selected cards" data-testid="cards-bulk" className="flex items-center gap-0.5 border-b px-2 py-1">
+		<div role="toolbar" aria-label="Actions on the selected cards" data-testid="cards-bulk" className="flex flex-wrap items-center gap-0.5 border-b px-2 py-1">
 			<span className="shrink-0 whitespace-nowrap px-1 text-xs text-muted-foreground">{count === 0 ? "No cards selected" : count === 1 ? "1 card:" : `${count} cards:`}</span>
 			<Pop label="Move" testid="cards-bulk-move" disabled={off}>
 				{(close) => <MovePanel courses={courses} defaultCourseId={defaultCourseId} onMove={(course, subdeck) => { close(); onRun({ action: "move", course, subdeck }); }} />}
 			</Pop>
 			<Pop label="Tags" testid="cards-bulk-tags" disabled={off}>
 				{(close) => <TagsPanel suggestions={tagSuggestions} count={count} onRun={(action, tags) => { close(); onRun({ action, tags }); }} />}
+			</Pop>
+			<Pop label="Exams" testid="cards-bulk-exams" disabled={off}>
+				{(close) => <ExamsPanel courses={selectedCourses} count={count} onRun={(action, exams) => { close(); onRun({ action, exams }); }} />}
 			</Pop>
 			<Pop label="Status" testid="cards-bulk-status" disabled={off}>
 				{(close) => (
@@ -157,6 +165,44 @@ function TagsPanel({ suggestions, count, onRun }: { suggestions: readonly string
 					Remove
 				</Button>
 			</div>
+		</div>
+	);
+}
+
+/** The exams of the selected cards' courses, ticked to add the cards to them or take them out (only their own: those from a PDF or lesson stay). */
+function ExamsPanel({ courses, count, onRun }: { courses: readonly CardFacetCourse[]; count: number; onRun: (action: "exams-add" | "exams-remove", exams: string[]) => void }) {
+	const [picked, setPicked] = useState<string[]>([]);
+	const of = count === 1 ? "this card" : `${count} cards`;
+	const withExams = courses.filter((c) => c.exams.length > 0);
+	const toggle = (id: string, on: boolean) => setPicked((p) => (on ? [...p, id] : p.filter((x) => x !== id)));
+	return (
+		<div role="dialog" aria-label="Exams of the cards" data-testid="cards-bulk-exams-panel" className={`${panelClass} flex w-80 flex-col gap-2`}>
+			{withExams.length === 0 && <p className="text-xs text-muted-foreground" data-testid="cards-bulk-exams-none">The courses of these cards have no exams yet. Add one on the course page.</p>}
+			{withExams.map((c) => (
+				<div key={c.id} className="flex flex-col gap-1">
+					{withExams.length > 1 && <span className="text-xs uppercase tracking-widest text-muted-foreground">{c.name}</span>}
+					{c.exams.map((e) => (
+						<label key={e.id} className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 hover:bg-accent">
+							<input type="checkbox" className="size-4" checked={picked.includes(e.id)} onChange={(ev) => toggle(e.id, ev.target.checked)} data-testid="cards-bulk-exam" data-exam={e.id} />
+							<span className="flex-1 truncate">{e.name}</span>
+							<span className="text-xs text-muted-foreground">{examLabel(e.date)}</span>
+						</label>
+					))}
+				</div>
+			))}
+			{withExams.length > 0 && (
+				<>
+					<div className="flex gap-2">
+						<Button size="sm" className="flex-1" disabled={picked.length === 0} data-testid="cards-bulk-exams-add" onClick={() => onRun("exams-add", picked)}>
+							Add {of}
+						</Button>
+						<Button size="sm" variant="outline" className="flex-1" disabled={picked.length === 0} data-testid="cards-bulk-exams-remove" onClick={() => onRun("exams-remove", picked)}>
+							Take out
+						</Button>
+					</div>
+					<p className="text-xs text-muted-foreground">Cards keep the exams of the PDF or lesson they were made from.</p>
+				</>
+			)}
 		</div>
 	);
 }

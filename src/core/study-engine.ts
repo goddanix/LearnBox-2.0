@@ -15,6 +15,7 @@ import type { StudyCard, StudyCardView, StudyCourseSummary, StudyGrade, StudyNex
 import type { StudyStore } from "./ports.ts";
 import { cardArchived, cardRestored, isArchived } from "./card-archive.ts";
 import { courseColor } from "./course-color.ts";
+import { examChoices } from "./exams.ts";
 import { effectiveReviews } from "./fsrs.ts";
 import {
 	addDays,
@@ -58,6 +59,7 @@ export function studyCourses(now: Date, deps: StudyEngineDeps): StudyCourseSumma
 	return overviews.map((o, index) => ({
 		id: o.course.id,
 		name: o.course.name,
+		exams: examChoices(o.course),
 		...(o.nextExam ? { nextExam: o.nextExam } : {}),
 		daysLeft: o.daysLeft,
 		waiting: o.waiting,

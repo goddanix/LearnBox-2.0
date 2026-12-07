@@ -23,8 +23,9 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 }
 
 /**
- * PATCH /api/library/:id — put the PDF into a course and optionally one of its subdecks: { courseId?: string | null, subdeck?: string | null }.
- * `courseId: null` takes it out of any course (and clears the subdeck). A subdeck must be one the course has. → { source }.
+ * PATCH /api/library/:id — put the PDF into a course and optionally one of its subdecks, and say which exams of the course it is for:
+ * { courseId?: string | null, subdeck?: string | null, exams?: string[] | null }. `courseId: null` takes it out of any course (and clears
+ * the subdeck and the exams). A subdeck must be one the course has, an exam one of its exams; the PDF's cards follow its exams. → { source }.
  */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;

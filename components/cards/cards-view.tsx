@@ -320,6 +320,7 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 					<CardsBulkBar
 						count={selection.ids.length}
 						courses={facets?.courses ?? []}
+						selectedCourses={(facets?.courses ?? []).filter((c) => selection.ids.some((id) => rows.find((r) => r.id === id)?.courseId === c.id))}
 						defaultCourseId={rows.find((r) => r.id === selection.ids[0])?.courseId ?? null}
 						tagSuggestions={tagNames}
 						busy={bulkBusy}
@@ -528,6 +529,7 @@ const HELP: ReadonlyArray<readonly [string, string]> = [
 	["heart OR lung", "either (OR binds loosest)"],
 	['deck:Anatomy::Heart', "a course or subdeck, children included (* is a wildcard)"],
 	["tag:Exam", "a tag and the tags below it"],
+	['exam:"Anatomy exam"', "cards of an exam, by name, also those from its PDFs and lessons"],
 	["kind:cloze", "basic, cloze, occlusion, mcq"],
 	["is:due", "new, learn, review, due, suspended, buried"],
 	["origin:pdf", "pdf, anki, graph, manual"],
@@ -539,7 +541,7 @@ const HELP: ReadonlyArray<readonly [string, string]> = [
 	["prop:lapses>2", "reps, lapses or ivl (days) with = != < <= > >="],
 ];
 
-/** The column menu: which of the 13 columns the table shows. */
+/** The column menu: which of the 14 columns the table shows. */
 function ColumnsMenu({ columns, onChange }: { columns: readonly CardSortKey[]; onChange: (keys: CardSortKey[]) => void }) {
 	const [open, setOpen] = useState(false);
 	const root = useRef<HTMLDivElement>(null);

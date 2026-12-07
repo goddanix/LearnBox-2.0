@@ -13,7 +13,7 @@
 import type { LabelCheck } from "../label-census.ts";
 import type { Box } from "./page-layout.ts";
 import type { Adoption, CreateJobSummary, CreateLanguage, CreatePageStatus } from "./create.ts";
-import type { StudySubdeck } from "./study.ts";
+import type { StudyExamChoice, StudySubdeck } from "./study.ts";
 
 /** How many cards a page should yield: "concept" asks for understanding questions instead of single facts. */
 export const CARD_DENSITIES = ["brief", "normal", "thorough", "concept"] as const;
@@ -430,6 +430,8 @@ export interface CreateCourse {
 	drafts: number;
 	/** The subject's subdecks with their card counts and switches, as the list of subjects carries them (a single subject's view leaves them out). */
 	subdecks?: StudySubdeck[];
+	/** The course's exams that are not archived, nearest day first, as the list of subjects carries them (what a PDF can be for). */
+	exams?: StudyExamChoice[];
 }
 
 /** A draft of a subject with the PDF it comes from (card ids are unique within a PDF only). */

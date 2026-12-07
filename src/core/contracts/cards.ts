@@ -7,7 +7,7 @@
 
 import type { CardDraft } from "./create-cards.ts";
 import type { Box } from "./page-layout.ts";
-import type { StudyCardKind, StudyGrade } from "./study.ts";
+import type { StudyCardKind, StudyExamChoice, StudyGrade } from "./study.ts";
 
 /** Where a card is in its learning, from the FSRS fold of its reviews (a card never answered is "new"). */
 export type CardStatus = "new" | "learning" | "review" | "relearning";
@@ -20,6 +20,8 @@ export interface CardRow {
 	course: string;
 	/** The subdeck ("topic"); the empty string for a card that has none. */
 	subdeck: string;
+	/** The names of the exams the card belongs to (its own and those of its PDF or lesson), nearest day first. */
+	exams: string[];
 	kind: StudyCardKind;
 	/** The question side as one line of text, capped. */
 	question: string;
@@ -46,7 +48,7 @@ export interface CardRow {
 }
 
 /** The columns of the table (each sortable). */
-export const CARD_SORT_KEYS = ["question", "answer", "course", "subdeck", "kind", "tags", "status", "due", "reps", "lapses", "source", "tier", "created"] as const;
+export const CARD_SORT_KEYS = ["question", "answer", "course", "subdeck", "exams", "kind", "tags", "status", "due", "reps", "lapses", "source", "tier", "created"] as const;
 export type CardSortKey = (typeof CARD_SORT_KEYS)[number];
 export type CardSortDir = "asc" | "desc";
 
@@ -78,6 +80,18 @@ export interface CardFacetCourse {
 	subdecks: CardFacetCount[];
 	/** Cards of the course that are in no subdeck. */
 	unfiled: number;
+	/** The course's exams that are not archived, nearest day first (what "Exams" on the selected cards offers). */
+	exams: CardExamChoice[];
+}
+
+/** An exam a card can be given. */
+export type CardExamChoice = StudyExamChoice;
+
+/** An exam a card belongs to, as the right pane lists it: its own (removable) or from its PDF or lesson (not removable here). */
+export interface CardExamTag extends StudyExamChoice {
+	inherited: boolean;
+	/** For an inherited exam: where it comes from ("Lecture 4.pdf", "the lesson"). */
+	from?: string;
 }
 
 /** GET /api/cards/facets — the counters of the left pane, over the whole collection (not the current search). */
@@ -126,6 +140,9 @@ export interface CardDetail {
 	paused: boolean;
 	buried: boolean;
 	source: string;
+	/** The exams the card belongs to, nearest day first; and the course's exams it could be given (not archived). */
+	exams: CardExamTag[];
+	examChoices: CardExamChoice[];
 	/** The PDF page the card was made from, when its Create job is known (the page view opens there). */
 	page?: { jobId: string; page: number };
 	/** A gap of a whole-figure card made from a PDF: the draft whose gaps the gap editor changes. */
@@ -144,7 +161,7 @@ export interface CardDetail {
 
 /** POST /api/cards/bulk — what happened to the cards of a request. */
 export interface CardBulkResult {
-	action: "move" | "tags-add" | "tags-remove" | "suspend" | "unsuspend" | "bury" | "unbury" | "importance" | "archive" | "unarchive" | "delete" | "restore";
+	action: "move" | "tags-add" | "tags-remove" | "exams-add" | "exams-remove" | "suspend" | "unsuspend" | "bury" | "unbury" | "importance" | "archive" | "unarchive" | "delete" | "restore";
 	/** Cards that were changed (deleted, brought back). */
 	changed: number;
 	/** Cards that were already as asked (already paused, already in that subdeck, still live for a restore). */

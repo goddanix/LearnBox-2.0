@@ -72,6 +72,8 @@ export interface CourseLesson {
 	plan?: { reached: number; total: number };
 	/** The flashcards the lesson started from (tells the weak spots which cards a lesson already covers). */
 	cardIds?: string[];
+	/** The ids of the course's exams the lesson is for (the cards made from it belong to them too). */
+	exams: string[];
 }
 
 /** One exam on the course page, with what belongs to it. */
@@ -217,5 +219,6 @@ export function courseLessons(courseId: string, chats: readonly ChatSummary[]): 
 			waiting: c.pendingQuestion,
 			...(c.plan ? { plan: c.plan } : {}),
 			...(c.cardIds && c.cardIds.length > 0 ? { cardIds: c.cardIds } : {}),
+			exams: c.exams ?? [],
 		}));
 }

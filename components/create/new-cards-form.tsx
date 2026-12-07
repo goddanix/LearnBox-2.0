@@ -45,7 +45,7 @@ export function NewCardsForm({
 }: {
 	lecture: LectureSource;
 	/** The courses the PDF can be made for. */
-	courses?: Pick<CreateCourse, "id" | "name" | "topics" | "strict">[];
+	courses?: Pick<CreateCourse, "id" | "name" | "topics" | "strict" | "exams">[];
 	/** The course the form starts with (the PDF's own, or the one a link names). */
 	defaultCourseId?: string;
 	onCreated: (job: CreateJobSummary) => void;
@@ -53,6 +53,8 @@ export function NewCardsForm({
 }) {
 	const start = courses.find((c) => c.id === defaultCourseId);
 	const [courseId, setCourseId] = useState(start?.id ?? "");
+	// the exams of the PDF, which the cards of the run inherit when they land in the PDF's course (2026-12)
+	const inherited = courseId !== "" && courseId === lecture.courseId ? (courses.find((c) => c.id === courseId)?.exams ?? []).filter((e) => lecture.exams?.includes(e.id)) : [];
 	const [density, setDensity] = useState<CardDensity>("normal");
 	const [language, setLanguage] = useState<CreateLanguage>("en");
 	const [kind, setKind] = useState<CardMaterialKind>("lecture");
@@ -184,6 +186,11 @@ export function NewCardsForm({
 						))}
 					</select>
 				</label>
+			)}
+			{inherited.length > 0 && (
+				<p className="text-xs text-muted-foreground" data-testid="cards-exams">
+					Exams (from this PDF): <span className="text-foreground">{inherited.map((e) => e.name).join(", ")}</span> — the cards belong to them too
+				</p>
 			)}
 			<label className={field}>
 				Subdeck (optional) — all cards of this PDF go into it; one topic

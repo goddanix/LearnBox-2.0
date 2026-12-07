@@ -15,7 +15,7 @@ import type {
 	CardStatus,
 } from "./contracts/cards.ts";
 import { CARD_LIST_MAX } from "./contracts/cards.ts";
-import type { StudyCard, StudyCourse, StudyReview } from "./contracts/study.ts";
+import type { StudyCard, StudyCourse, StudyExam, StudyReview } from "./contracts/study.ts";
 import { matchesQuery, pathPrefixes, type CardFacts, type ParsedQuery, type QueryClock } from "./card-query.ts";
 import { courseColor } from "./course-color.ts";
 import { replay, type FsrsOptions } from "./fsrs.ts";
@@ -23,7 +23,7 @@ import { siblingsOf } from "./study-engine.ts";
 import { declaredSubdecks } from "./subdecks.ts";
 import { cardFaces, plainText } from "./study-link.ts";
 import { renderFace, type MediaResolver } from "./study-render.ts";
-import { cardFsrsOptions } from "./exams.ts";
+import { cardExamIds, cardFsrsOptions, examChoices } from "./exams.ts";
 import { clockAt, endOfStudyDay, groupReviews } from "./study-queue.ts";
 
 /** Longest question / answer text a row carries. */
@@ -47,6 +47,17 @@ function searchable(html: string): string {
 	return plainText(html.replace(GAP, "$1").replace(/<img\b[^>]*>/gi, " ").replace(/\[sound:[^\]]*\]/g, " "));
 }
 
+/** Exams nearest day first (then by name): the order every list of a card's exams uses. */
+const byDay = (a: StudyExam, b: StudyExam): number => a.date.localeCompare(b.date) || a.name.localeCompare(b.name);
+
+/** The exams of its course a card belongs to, own and inherited, nearest day first (ids the course does not have are left out). */
+export function examsOfCard(card: StudyCard, course: StudyCourse | undefined): StudyExam[] {
+	if (!course?.exams) return [];
+	const ids = new Set(cardExamIds(card));
+	return course.exams.filter((e) => ids.has(e.id)).sort(byDay);
+}
+
+
 /** One card's facts for the matcher and the rows. */
 export function buildFacts(src: BrowseSource): CardFacts[] {
 	const clock = clockAt(src.now);
@@ -67,6 +78,7 @@ export function buildFacts(src: BrowseSource): CardFacts[] {
 			due = state.phase === 1 || state.phase === 3 ? at <= nowMs : state.phase === 2 && at <= dayEnd;
 		}
 		const courseName = course?.name ?? card.courseId;
+		const exams = examsOfCard(card, course);
 		return {
 			card,
 			courseName,
@@ -76,6 +88,8 @@ export function buildFacts(src: BrowseSource): CardFacts[] {
 			buried,
 			due,
 			pdfName: card.origin.kind === "pdf" ? (src.jobNames.get(card.origin.jobId) ?? "") : "",
+			exams,
+			examNames: exams.map((e) => e.name),
 			text: Object.values(card.fields).map(searchable).join(" ").toLowerCase(),
 		};
 	});
@@ -108,6 +122,7 @@ export function cardRow(f: CardFacts): CardRow {
 		courseId: card.courseId,
 		course: f.courseName,
 		subdeck: card.topic ?? "",
+		exams: f.examNames,
 		kind: card.kind,
 		question: cap(plainText(front)),
 		answer: cap(plainText(back)),
@@ -146,6 +161,8 @@ export function sortRows(rows: readonly CardRow[], key: CardSortKey, dir: CardSo
 				return collator.compare(a.course, b.course);
 			case "subdeck":
 				return collator.compare(a.subdeck, b.subdeck);
+			case "exams":
+				return collator.compare(a.exams.join(" "), b.exams.join(" "));
 			case "kind":
 				return collator.compare(a.kind, b.kind);
 			case "tags":
@@ -254,6 +271,7 @@ export function cardFacets(facts: readonly CardFacts[], courses: readonly StudyC
 				total: own.total,
 				subdecks: counts(own.subdecks).sort(byName),
 				unfiled: own.unfiled,
+				exams: examChoices(c),
 			};
 		}),
 		status,
@@ -267,8 +285,11 @@ export function cardFacets(facts: readonly CardFacts[], courses: readonly StudyC
 
 // ─── one card ────────────────────────────────────────────────────────────────
 
-/** The whole card for the right pane: raw fields, both faces rendered, schedule. */
-export function cardDetail(f: CardFacts, all: readonly StudyCard[], history: readonly StudyReview[], resolve: MediaResolver): CardDetail {
+/** Where an inherited exam of a card comes from, as the right pane says it. */
+const inheritedFrom = (f: CardFacts): string => (f.card.origin.kind === "pdf" ? f.pdfName || "its PDF" : "its lesson");
+
+/** The whole card for the right pane: raw fields, both faces rendered, schedule, its exams (`course` = the card's course). */
+export function cardDetail(f: CardFacts, all: readonly StudyCard[], history: readonly StudyReview[], resolve: MediaResolver, course?: StudyCourse): CardDetail {
 	const { card, state } = f;
 	const front = renderFace(card, "front", resolve);
 	const back = renderFace(card, "back", resolve);
@@ -285,6 +306,11 @@ export function cardDetail(f: CardFacts, all: readonly StudyCard[], history: rea
 		paused: f.paused,
 		buried: f.buried,
 		source: sourceLabel(card, f.pdfName),
+		exams: f.exams.map((e) => {
+			const inherited = card.inheritedExams?.includes(e.id) ?? false;
+			return { id: e.id, name: e.name, date: e.date, inherited, ...(inherited ? { from: inheritedFrom(f) } : {}) };
+		}),
+		examChoices: examChoices(course),
 		...(card.origin.kind === "pdf" && card.origin.page !== undefined ? { page: { jobId: card.origin.jobId, page: card.origin.page } } : {}),
 		...(card.origin.kind === "pdf" && card.origin.draftId && card.kind === "cloze" && card.fields.LegendCloze === "1" ? { gapCard: { jobId: card.origin.jobId, cardId: card.origin.draftId } } : {}),
 		front: front.html,

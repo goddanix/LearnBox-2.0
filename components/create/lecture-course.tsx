@@ -2,12 +2,14 @@
 
 import { useState } from "react";
 import { patchJson, studyApi as api } from "@/components/study/api";
+import { ExamPicks } from "@/components/study/exam-picks";
 import type { CreateCourse, LectureSource } from "@/src/core";
 
 /**
  * The course (and optionally the subdeck) a library PDF belongs to (Learnbox 2.0, 2026-11): two small selects under the
  * PDF's title. A PDF with no course stays in the library only; with one, it shows on that course's page and in its Today plan
- * until flashcards were made from it. `courses` is the list view (each course carries its subdecks).
+ * until flashcards were made from it. `courses` is the list view (each course carries its subdecks and exams). With a course that has
+ * exams, a checkbox per exam says which ones the PDF is for (2026-12): the cards made from it belong to them too.
  */
 export function LectureCourse({ lecture, courses, onChanged }: { lecture: LectureSource; courses: readonly CreateCourse[]; onChanged: () => void }) {
 	const [busy, setBusy] = useState(false);
@@ -15,7 +17,7 @@ export function LectureCourse({ lecture, courses, onChanged }: { lecture: Lectur
 	const course = courses.find((c) => c.id === lecture.courseId);
 	const subdecks = course?.subdecks ?? [];
 
-	async function save(body: { courseId?: string | null; subdeck?: string | null }) {
+	async function save(body: { courseId?: string | null; subdeck?: string | null; exams?: string[] }) {
 		setBusy(true);
 		setError(null);
 		try {
@@ -49,6 +51,7 @@ export function LectureCourse({ lecture, courses, onChanged }: { lecture: Lectur
 					))}
 				</select>
 			)}
+			{course && <ExamPicks choices={course.exams ?? []} value={lecture.exams ?? []} disabled={busy} onChange={(exams) => void save({ exams })} testid="lecture-exams" />}
 			{error && (
 				<span className="text-xs text-red-400" role="alert" data-testid="lecture-course-error">
 					{error}

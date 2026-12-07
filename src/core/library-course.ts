@@ -37,6 +37,8 @@ export interface CourseLecture {
 	subdeck?: string;
 	/** No flashcards were made from it yet. */
 	needsCards: boolean;
+	/** The ids of the course's exams the PDF is for (its cards belong to them too). */
+	exams: string[];
 }
 
 /** The course's PDFs for its page, in the order given. */
@@ -47,5 +49,6 @@ export function courseLectures(courseId: string, lectures: readonly LectureSourc
 		pages: l.pages,
 		...(l.subdeck ? { subdeck: l.subdeck } : {}),
 		needsCards: needsCards(l.id, jobs),
+		exams: l.exams ?? [],
 	}));
 }

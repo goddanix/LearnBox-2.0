@@ -6,7 +6,7 @@
 import type { StudyCourse, StudyExam } from "../core/contracts/study.ts";
 import { DEFAULT_EXAM_BUFFER_DAYS, EXAM_BUFFER_MAX, EXAMS_MAX, cleanExamName } from "../core/exams.ts";
 import type { ChatStore, CreateStore, LibraryStore, StudyStore } from "../core/ports.ts";
-import { resyncInheritedExams } from "./exam-inheritance.ts";
+import { resyncInheritedExams, sourceJobId } from "./exam-inheritance.ts";
 import { stores } from "./stores.ts";
 import { StudyInputError, parseDay } from "./study.ts";
 
@@ -14,7 +14,7 @@ export interface ExamDeps {
 	study: StudyStore;
 	library: Pick<LibraryStore, "get" | "list" | "update">;
 	chats: Pick<ChatStore, "getChat" | "listChats" | "setChatExams">;
-	create: Pick<CreateStore, "get">;
+	create: Pick<CreateStore, "get" | "list">;
 }
 
 export const defaultExamDeps = (): ExamDeps => ({ study: stores.studyStore, library: stores.libraryStore, chats: stores.chatStore, create: stores.createStore });
@@ -116,4 +116,41 @@ export function deleteExam(courseId: string, examId: string, deps: ExamDeps = de
 		);
 	}
 	resyncInheritedExams(deps.study, deps, (c) => c.inheritedExams?.includes(examId) ?? false);
+}
+
+/** Bring the inherited exams of the cards made from this lesson in step with it (after its exams or its course changed). */
+export function resyncLessonCards(chatId: string, deps: ExamDeps): number {
+	const jobs = new Set(deps.create.list().filter((j) => j.kind === "lesson" && j.chatId === chatId).map((j) => j.id));
+	if (jobs.size === 0) return 0;
+	return resyncInheritedExams(deps.study, deps, (c) => jobs.has(sourceJobId(c) ?? ""));
+}
+
+/**
+ * Say which exams of its course a lesson is for (the whole list of exam ids; [] = none). The cards made from the lesson follow at once.
+ * Unknown lesson: 404; a practice session, a lesson without a course, an exam that is not one of its course's, or a bad shape: 400.
+ */
+export function setLessonExams(chatId: string, raw: unknown, deps: ExamDeps = defaultExamDeps()): string[] {
+	const chat = deps.chats.getChat(chatId);
+	if (!chat) throw new StudyInputError("Unknown lesson", 404);
+	if (chat.kind === "practice") throw new StudyInputError("A practice session is for no exam", 400);
+	if (!Array.isArray(raw) || !raw.every((id): id is string => typeof id === "string")) throw new StudyInputError("exams must be a list of exam ids", 400);
+	const ids = [...new Set(raw)];
+	if (ids.length > 0) {
+		const course = chat.courseId ? deps.study.readCourses().find((c) => c.id === chat.courseId) : undefined;
+		if (!course) throw new StudyInputError("Exams need a course: put the lesson into one first", 400);
+		const known = new Set((course.exams ?? []).map((e) => e.id));
+		const unknown = ids.find((id) => !known.has(id));
+		if (unknown !== undefined) throw new StudyInputError(`Not an exam of ${course.name}: ${unknown}`, 400);
+	}
+	deps.chats.setChatExams(chatId, ids);
+	resyncLessonCards(chatId, deps);
+	return ids;
+}
+
+/** A lesson moved to another course (or out of any): it is no longer for the old course's exams, and its cards follow. */
+export function lessonLeftCourse(chatId: string, deps: ExamDeps = defaultExamDeps()): void {
+	const chat = deps.chats.getChat(chatId);
+	if (!chat?.exams?.length) return;
+	deps.chats.setChatExams(chatId, []);
+	resyncLessonCards(chatId, deps);
 }

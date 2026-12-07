@@ -1,6 +1,6 @@
 /**
  * The rules of the changes the Cards screen makes to a card besides its fields (Learnbox 2.0, 2026-11): where it lives (course and
- * subdeck), its tags, and how important it is. PURE — the server applies them (src/server/cards.ts) and the screen shows the same
+ * subdeck), its tags, how important it is, and the exams it belongs to by itself (2026-12). PURE — the server applies them (src/server/cards.ts) and the screen shows the same
  * labels. Nothing here touches a store; every function returns a new card and leaves the one it is given alone.
  *
  * Importance is ONE choice with four states, the way the Create focus screen and the review queue read it:
@@ -100,16 +100,31 @@ export function editTags(card: StudyCard, add: readonly string[], remove: readon
 
 // ─── place ───────────────────────────────────────────────────────────────────
 
-/** The card in this course and subdeck (`subdeck` empty or undefined = no subdeck; the name is already resolved by the server). */
+/**
+ * The card in this course and subdeck (`subdeck` empty or undefined = no subdeck; the name is already resolved by the server). In
+ * another course the card no longer belongs to its exams: exams are a course's own (its inherited ones follow its PDF or lesson).
+ */
 export function withPlace(card: StudyCard, courseId: string, subdeck: string | undefined): StudyCard {
 	const { topic: _topic, ...rest } = card;
-	return { ...rest, courseId, ...(subdeck ? { topic: subdeck } : {}) };
+	const moved = { ...rest, courseId, ...(subdeck ? { topic: subdeck } : {}) };
+	if (courseId === card.courseId) return moved;
+	const { exams: _exams, ...outOfExams } = moved;
+	return outOfExams;
+}
+
+// ─── exams ───────────────────────────────────────────────────────────────────
+
+/** The card with exactly these exams of its own (an empty list: none). The ids are already checked to be exams of its course. */
+export function withOwnExams(card: StudyCard, exams: readonly string[]): StudyCard {
+	const { exams: _old, ...rest } = card;
+	const ids = [...new Set(exams)];
+	return ids.length > 0 ? { ...rest, exams: ids } : rest;
 }
 
 // ─── bulk ────────────────────────────────────────────────────────────────────
 
 /** What the Cards screen can do to many cards at once (`restore` is the Undo of `delete`, `unarchive` the Undo of `archive`). */
-export const BULK_ACTIONS = ["move", "tags-add", "tags-remove", "suspend", "unsuspend", "bury", "unbury", "importance", "archive", "unarchive", "delete", "restore"] as const;
+export const BULK_ACTIONS = ["move", "tags-add", "tags-remove", "exams-add", "exams-remove", "suspend", "unsuspend", "bury", "unbury", "importance", "archive", "unarchive", "delete", "restore"] as const;
 export type BulkAction = (typeof BULK_ACTIONS)[number];
 
 export const isBulkAction = (value: unknown): value is BulkAction => typeof value === "string" && (BULK_ACTIONS as readonly string[]).includes(value);
@@ -121,6 +136,8 @@ export const BULK_MAX = 20_000;
 export type BulkEdit =
 	| { action: "move"; courseId: string; subdeck: string | undefined }
 	| { action: "tags-add" | "tags-remove"; tags: string[] }
+	/** `exams` per course id: the exams asked for that are exams of that course (a card only ever gets exams of its own course). */
+	| { action: "exams-add" | "exams-remove"; exams: Readonly<Record<string, readonly string[]>> }
 	| { action: "suspend" | "unsuspend" | "bury" | "unbury" | "archive" | "unarchive" }
 	| { action: "importance"; importance: Importance };
 
@@ -137,6 +154,13 @@ export function bulkEdit(card: StudyCard, edit: BulkEdit, now: Date): StudyCard 
 		case "tags-remove": {
 			const next = edit.action === "tags-add" ? editTags(card, edit.tags, []) : editTags(card, [], edit.tags);
 			return next.tags.length === card.tags.length && next.tags.every((t, i) => t === card.tags[i]) ? null : { ...next, editedAt };
+		}
+		case "exams-add":
+		case "exams-remove": {
+			const asked = edit.exams[card.courseId] ?? [];
+			const own = card.exams ?? [];
+			const next = edit.action === "exams-add" ? [...own, ...asked.filter((id) => !own.includes(id))] : own.filter((id) => !asked.includes(id));
+			return next.length === own.length ? null : { ...withOwnExams(card, next), editedAt };
 		}
 		case "importance":
 			return importanceOf(card) === edit.importance ? null : { ...withImportance(card, edit.importance), editedAt };

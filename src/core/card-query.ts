@@ -4,6 +4,7 @@
  *
  *   Always:   free text (a part of any field, any case) · "a phrase" · -not · OR (lowest priority, a space is AND)
  *   Where:    deck:  course or course::subdeck (children included, `*` is a wildcard) · tag: (exact or children) · kind:
+ *             exam:  the name of an exam the card belongs to, its own or its PDF's or lesson's (`*` is a wildcard; 2026-12)
  *   Progress: is:new|learn|review|due|suspended|buried   (relearning counts as learn AND review, like Anki)
  *   Source:   origin:pdf|anki|graph|manual · pdf:<part of the PDF's name> · page:N or page:A-B · tier:1|2|3|none · core
  *   Time:     added:N · edited:N (the last N study days; 1 = today)      Numbers: prop:reps|lapses|ivl <op> N  (= != < <= > >=)
@@ -12,7 +13,7 @@
  * A word with a colon whose key is not an operator (`foo:bar`) is an error, never silently text: a typo must not look like "no match".
  */
 
-import type { StudyCard, StudyCardKind, StudyCardState } from "./contracts/study.ts";
+import type { StudyCard, StudyCardKind, StudyCardState, StudyExam } from "./contracts/study.ts";
 import { addDays, localDay } from "./study-queue.ts";
 
 export type CompareOp = "=" | "!=" | "<" | "<=" | ">" | ">=";
@@ -27,6 +28,7 @@ export type QueryTerm =
 	| { kind: "text"; text: string }
 	| { kind: "deck"; pattern: string }
 	| { kind: "tag"; pattern: string }
+	| { kind: "exam"; pattern: string }
 	| { kind: "card-kind"; value: StudyCardKind }
 	| { kind: "is"; value: IsValue }
 	| { kind: "origin"; value: OriginValue }
@@ -57,7 +59,7 @@ interface Token {
 	phrase: boolean;
 }
 
-const OPERATORS = new Set(["deck", "tag", "kind", "is", "origin", "pdf", "page", "tier", "added", "edited", "prop"]);
+const OPERATORS = new Set(["deck", "tag", "exam", "kind", "is", "origin", "pdf", "page", "tier", "added", "edited", "prop"]);
 
 function tokenize(input: string): Token[] | { error: string } {
 	const out: Token[] = [];
@@ -140,6 +142,8 @@ function operatorTerm(key: string, value: string): QueryTerm | { error: string }
 			return { kind: "deck", pattern: v };
 		case "tag":
 			return { kind: "tag", pattern: v };
+		case "exam":
+			return { kind: "exam", pattern: v };
 		case "pdf":
 			return { kind: "pdf", pattern: v };
 		case "kind": {
@@ -228,6 +232,9 @@ export interface CardFacts {
 	due: boolean;
 	/** The name of the PDF the card came from ("" for any other origin). */
 	pdfName: string;
+	/** The exams of its course the card belongs to (own and inherited), nearest day first, and their names. */
+	exams: StudyExam[];
+	examNames: string[];
 	/** All the card's fields as lower-case plain text (tags dropped, gaps filled in). */
 	text: string;
 }
@@ -283,6 +290,10 @@ function matchesTerm(term: QueryTerm, f: CardFacts, clock: QueryClock): boolean 
 		case "tag": {
 			const re = likeRegex(term.pattern, true);
 			return card.tags.some((tag) => pathPrefixes(tag).some((p) => re.test(p)));
+		}
+		case "exam": {
+			const re = likeRegex(term.pattern, true);
+			return f.examNames.some((name) => re.test(name));
 		}
 		case "card-kind":
 			return card.kind === term.value;
@@ -344,6 +355,7 @@ export const deckTerm = (course: string, subdeck?: string): string => `deck:${qu
 /** A course's cards that are in no subdeck. */
 export const unfiledTerm = (course: string): string => `${deckTerm(course)} -deck:${quoteValue(`${course}::*`)}`;
 export const tagTerm = (tag: string): string => `tag:${quoteValue(tag)}`;
+export const examTerm = (name: string): string => `exam:${quoteValue(name)}`;
 export const pdfTerm = (name: string): string => `pdf:${quoteValue(name)}`;
 
 /** The items of a line: split at spaces that are not inside quotes. */

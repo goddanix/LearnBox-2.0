@@ -9,6 +9,7 @@ import { CourseNotes } from "@/components/create/course-notes";
 import { SidebarToggle, timeAgo } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
 import { patchJson, studyApi as api } from "@/components/study/api";
+import { ExamPicks } from "@/components/study/exam-picks";
 import { Runs } from "@/components/quiz/quiz-start";
 import { SubdeckTools } from "@/components/course/subdeck-tools";
 import { SubdeckList } from "@/components/study/subdeck-list";
@@ -18,7 +19,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/create/confirm-dialog";
 import { COURSE_COLORS, DEFAULT_MIX_LEARNING, DEFAULT_MIX_NEW, MIX_MAX, pageRanges } from "@/src/core";
-import type { CourseColor, CourseLecture, CourseLesson, CoursePageData, CreateCourse, CreateJobSummary, LectureCoverageView, LectureSource } from "@/src/core";
+import type { CourseColor, CourseExam, CourseLecture, CourseLesson, CoursePageData, CreateCourse, CreateJobSummary, LectureCoverageView, LectureSource } from "@/src/core";
 
 /**
  * The page of one course (Learnbox 2.0, 2026-11): everything that belongs to it in one place — a coloured head with the
@@ -78,7 +79,7 @@ export function CourseView({ courseId }: { courseId: string }) {
 								<SubdeckList courseId={page.course.id} subdecks={page.subdecks} onChanged={() => void load()} defaultOpen withLessons />
 							</section>
 							{createCourse && <SubdeckTools course={createCourse} onChanged={() => void load()} />}
-							<Material courseId={page.course.id} jobs={page.jobs} lectures={page.lectures} />
+							<Material courseId={page.course.id} jobs={page.jobs} lectures={page.lectures} exams={page.exams} onChanged={() => void load()} />
 							<Lessons lessons={page.lessons} onChanged={() => void load()} />
 							{page.quizzes.length > 0 && <Runs runs={page.quizzes} title="Practice quizzes" />}
 							<section className="overflow-hidden rounded-xl border bg-card" aria-label="Weak spots" data-testid="course-weak">
@@ -401,7 +402,22 @@ function Actions({ page, onChanged }: { page: CoursePageData; onChanged: () => v
 
 // ─── material and lessons ──────────────────────────────────────────────────
 
-function Material({ courseId, jobs, lectures }: { courseId: string; jobs: CreateJobSummary[]; lectures: CourseLecture[] }) {
+function Material({ courseId, jobs, lectures, exams, onChanged }: { courseId: string; jobs: CreateJobSummary[]; lectures: CourseLecture[]; exams: CourseExam[]; onChanged: () => void }) {
+	const [busy, setBusy] = useState<string | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	/** Which exams a PDF is for (2026-12): its cards follow at once. */
+	async function saveExams(lectureId: string, ids: string[]) {
+		setBusy(lectureId);
+		setError(null);
+		try {
+			await api(`/api/library/${encodeURIComponent(lectureId)}`, patchJson({ exams: ids }));
+			onChanged();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(null);
+		}
+	}
 	return (
 		<section className="flex flex-col gap-1.5" aria-label="Material" data-testid="course-material">
 			<h2 className="flex items-center gap-2 text-xs uppercase tracking-widest text-muted-foreground/70">
@@ -416,6 +432,7 @@ function Material({ courseId, jobs, lectures }: { courseId: string; jobs: Create
 							PDF{l.pages ? ` · ${l.pages} pages` : ""}
 							{l.subdeck && ` · ${l.subdeck}`}
 						</span>
+						<ExamPicks choices={exams} value={l.exams} disabled={busy === l.id} onChange={(ids) => void saveExams(l.id, ids)} testid="course-lecture-exams" />
 					</span>
 					<Link
 						href={`/create?lecture=${encodeURIComponent(l.id)}&course=${encodeURIComponent(courseId)}`}
@@ -426,6 +443,11 @@ function Material({ courseId, jobs, lectures }: { courseId: string; jobs: Create
 					</Link>
 				</div>
 			))}
+			{error && (
+				<p className="text-xs text-red-400" role="alert" data-testid="course-material-error">
+					{error}
+				</p>
+			)}
 			{jobs.map((j) => (
 				<Link key={j.id} href={`/create?job=${encodeURIComponent(j.id)}`} data-testid="course-job" className="flex flex-col gap-0.5 rounded-lg border bg-card px-4 py-2.5 text-sm transition-colors hover:bg-accent">
 					<span className="truncate">{j.name}</span>

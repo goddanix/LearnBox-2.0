@@ -211,6 +211,7 @@ export function Chat({
 	initialConfigured = false,
 	kind = "teach",
 	courseId = null,
+	exams = [],
 	done = false,
 }: {
 	chatId: string;
@@ -218,6 +219,8 @@ export function Chat({
 	initialMessages: LhMessage[];
 	/** The study course the lesson belongs to (Learnbox 2.0, Slice 9); null = none. */
 	courseId?: string | null;
+	/** The exams of its course the lesson is for (2026-12). */
+	exams?: readonly string[];
 	/** The learner ticked the lesson off (Today's "Mark as done"); with a plan that is through, it makes the lesson finished. */
 	done?: boolean;
 	/** Memory-only settlement notice supplied on reopening. */
@@ -1297,7 +1300,7 @@ export function Chat({
 					)}
 					{/* The study course of a lesson (Learnbox 2.0, Slice 9): teaching
 					    sessions only — practice works from the graph. */}
-					{kind !== "practice" && <SessionCourseChip chatId={chatId} courseId={courseId} />}
+					{kind !== "practice" && <SessionCourseChip chatId={chatId} courseId={courseId} exams={exams} />}
 					{/* Flashcards from what the lesson established (Slice 9c). */}
 					{kind !== "practice" && <LessonCardsButton chatId={chatId} refreshKey={messages.length} />}
 					{/* The plan chip (owner, plan-placement round): session-level

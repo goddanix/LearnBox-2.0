@@ -137,8 +137,8 @@ describe("subjects as the Create area sees them", () => {
 		addJob("Lecture 2", "cardio", { 1: [card("p001-c01", 1, "e", "f")] });
 		addJob("Other", undefined, { 1: [card("p001-c01", 1, "g", "h")] });
 		const views = listCourseViews(deps);
-		assert.deepEqual(views.find((v) => v.id === "cardio"), { id: "cardio", name: "Cardiology", topics: ["Heart failure"], strict: true, jobs: 2, drafts: 3, subdecks: [{ name: "Heart failure", total: 0, unseen: 0, active: true }] });
-		assert.deepEqual(views.find((v) => v.id === "renal"), { id: "renal", name: "Renal", topics: [], strict: false, jobs: 0, drafts: 0, subdecks: [] });
+		assert.deepEqual(views.find((v) => v.id === "cardio"), { id: "cardio", name: "Cardiology", topics: ["Heart failure"], strict: true, jobs: 2, drafts: 3, exams: [], subdecks: [{ name: "Heart failure", total: 0, unseen: 0, active: true }] });
+		assert.deepEqual(views.find((v) => v.id === "renal"), { id: "renal", name: "Renal", topics: [], strict: false, jobs: 0, drafts: 0, exams: [], subdecks: [] });
 		assert.throws(() => getCourseView("nope", deps), (e) => e instanceof CreateInputError && e.status === 404);
 	});
 

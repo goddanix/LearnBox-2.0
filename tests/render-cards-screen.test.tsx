@@ -223,7 +223,7 @@ describe("the Cards screen", () => {
 		assert.equal($$("cards-column-source").length, 1);
 		await click($("cards-column-source"));
 		assert.equal($$("cards-head-source").length, 1);
-		assert.deepEqual(JSON.parse(storage.get("lh:cards-columns")!), ["question", "answer", "course", "subdeck", "status", "due", "source", "tier"]);
+		assert.deepEqual(JSON.parse(storage.get("lh:cards-columns")!), ["question", "answer", "course", "subdeck", "exams", "status", "due", "source", "tier"]);
 		await click($("cards-column-source"));
 		assert.equal($$("cards-head-source").length, 0);
 	});
@@ -1087,5 +1087,73 @@ describe("the New card dialog", () => {
 		await open();
 		assert.ok($("cards-new-nocourse"));
 		assert.equal($("cards-new-front"), null);
+	});
+});
+
+// ─── exams (2026-12) ─────────────────────────────────────────────────────────
+
+describe("exams on the Cards screen", () => {
+	const withExams = () => {
+		const [anat, physio] = deps.store.readCourses();
+		deps.store.upsertCourse({ ...anat!, exams: [{ id: "e1", name: "Anatomy exam", date: "2026-12-11", bufferDays: 3, createdAt: NOW.toISOString() }, { id: "e2", name: "Anatomy final", date: "2027-02-01", bufferDays: 3, createdAt: NOW.toISOString() }] });
+		deps.store.upsertCourse({ ...physio!, exams: [{ id: "p1", name: "Physiology exam", date: "2026-12-18", bufferDays: 3, createdAt: NOW.toISOString() }] });
+		const c2 = live("c2")!;
+		deps.store.upsertCard({ ...c2, inheritedExams: ["e1"] });
+	};
+	const tickBox = async (el: Element | undefined) => {
+		assert.ok(el, "the checkbox exists");
+		await act(async () => {
+			const box = el as HTMLInputElement;
+			box.checked = !box.checked;
+			box.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+		});
+		await settle();
+	};
+	const examBox = (id: string) => $$("cards-bulk-exam").find((b) => b.getAttribute("data-exam") === id);
+
+	it("lists a card's exams in the Exams column and finds them with exam:", async () => {
+		withExams();
+		await mount('exam:"Anatomy exam"');
+		assert.deepEqual($$("cards-row").map((r) => r.dataset.id), ["c2"]);
+		assert.match(rowText("c2"), /Anatomy exam/);
+	});
+
+	it("adds the selected cards to exams of their own courses and takes them out again", async () => {
+		withExams();
+		await mount();
+		await selectRows("c1", "c5");
+		await click($("cards-bulk-exams"));
+		assert.deepEqual($$("cards-bulk-exam").map((b) => b.getAttribute("data-exam")), ["e1", "e2", "p1"], "the exams of both courses, nearest first in each");
+		await tickBox(examBox("e2"));
+		await tickBox(examBox("p1"));
+		await click($("cards-bulk-exams-add"));
+		await settle(60);
+		assert.deepEqual(posts.at(-1), { action: "exams-add", exams: ["e2", "p1"], ids: ["c1", "c5"] });
+		assert.deepEqual([live("c1")!.exams, live("c5")!.exams], [["e2"], ["p1"]]);
+		assert.match($("cards-notice")!.textContent!, /Added 2 cards to the chosen exams/);
+		await click($("cards-bulk-exams"));
+		await tickBox(examBox("e2"));
+		await click($("cards-bulk-exams-remove"));
+		await settle(60);
+		assert.equal(live("c1")!.exams, undefined);
+		assert.deepEqual(live("c5")!.exams, ["p1"]);
+	});
+
+	it("the editor ticks the card's own exams and shows those from its PDF grey, not to be unticked", async () => {
+		withExams();
+		await mount();
+		await selectCard("c2");
+		const inherited = $$("card-exam-inherited");
+		assert.equal(inherited.length, 1);
+		assert.match(inherited[0]!.textContent!, /Anatomy exam.*from Cardio Lecture 1\.pdf/);
+		assert.equal((inherited[0]!.querySelector("input") as HTMLInputElement).disabled, true);
+		const own = $$("card-exam");
+		assert.deepEqual(own.map((b) => [b.getAttribute("data-exam"), (b as HTMLInputElement).checked]), [["e2", false]]);
+		await tickBox(own[0]);
+		await click(saved());
+		await settle(60);
+		assert.deepEqual(posts.at(-1), { id: "c2", exams: ["e2"] });
+		assert.deepEqual(live("c2")!.exams, ["e2"]);
+		assert.deepEqual(live("c2")!.inheritedExams, ["e1"]);
 	});
 });

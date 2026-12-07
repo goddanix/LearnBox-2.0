@@ -13,6 +13,8 @@ export function bulkNotice(result: CardBulkResult): string {
 			move: `Moved ${cards(changed)}.`,
 			"tags-add": `Added tags to ${cards(changed)}.`,
 			"tags-remove": `Removed tags from ${cards(changed)}.`,
+			"exams-add": `Added ${cards(changed)} to the chosen exams.`,
+			"exams-remove": `Took ${cards(changed)} out of the chosen exams.`,
 			suspend: `Paused ${cards(changed)}.`,
 			unsuspend: `Resumed ${cards(changed)}.`,
 			bury: `Buried ${cards(changed)} until tomorrow.`,

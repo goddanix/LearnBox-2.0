@@ -43,6 +43,16 @@ async function type(el: Element | null, value: string) {
 	});
 	await settle();
 }
+/** Tick or untick a checkbox: linkedom's click() does not flip it, and React reads `checked` on the click. */
+async function tick(el: Element | null | undefined) {
+	assert.ok(el, "the checkbox exists");
+	await act(async () => {
+		const box = el as HTMLInputElement;
+		box.checked = !box.checked;
+		box.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+	});
+	await new Promise((r) => setTimeout(r, 40));
+}
 /** Submits a form (linkedom does not turn a click on a submit button into a submit). */
 async function submit(form: Element | null) {
 	await act(async () => {
@@ -231,8 +241,8 @@ describe("CourseView", () => {
 		],
 		weak: [{ id: "w1", front: "Brachial plexus roots", back: "C5-T1", lapses: 4 }],
 		lessons: [
-			{ id: "c1", title: "Brachial plexus", updatedAt: new Date().toISOString(), open: true, done: false, waiting: false, plan: { reached: 1, total: 4 } },
-			{ id: "c2", title: "Hip joint", updatedAt: new Date().toISOString(), open: false, done: true, waiting: false },
+			{ id: "c1", title: "Brachial plexus", updatedAt: new Date().toISOString(), open: true, done: false, waiting: false, plan: { reached: 1, total: 4 }, exams: [] },
+			{ id: "c2", title: "Hip joint", updatedAt: new Date().toISOString(), open: false, done: true, waiting: false, exams: [] },
 		],
 		jobs: [
 			{ id: "j1", kind: "cards", name: "Lecture 4.pdf", state: "done", running: false, createdAt: "2026-11-01T10:00:00.000Z", nPages: 10, total: 10, counts: { pending: 0, running: 0, done: 10, error: 0 }, drafts: 12, adopted: 2, courseId: "anat" },
@@ -247,6 +257,7 @@ describe("CourseView", () => {
 		const patches: Array<Record<string, unknown>> = [];
 		const dones: Array<{ url: string; done: boolean }> = [];
 		const examCalls: Array<{ method: string; url: string; body?: unknown }> = [];
+		const libraryPatches: Array<{ url: string; body: unknown }> = [];
 		let failWith: string | null = null;
 		globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 			const url = String(input);
@@ -278,6 +289,13 @@ describe("CourseView", () => {
 				return json(init.method === "DELETE" ? { ok: true } : { exam: data.exams.find((e) => e.id === examUrl[1]) });
 			}
 			if (url === "/api/study/courses/anat") return json(data);
+			if (url.startsWith("/api/library/") && init?.method === "PATCH") {
+				libraryPatches.push({ url, body: JSON.parse(String(init.body)) });
+				const id = decodeURIComponent(url.slice("/api/library/".length));
+				const body = JSON.parse(String(init.body)) as { exams?: string[] };
+				data = { ...data, lectures: data.lectures.map((l) => (l.id === id ? { ...l, exams: body.exams ?? l.exams } : l)) };
+				return json({ source: {} });
+			}
 			if (url === "/api/create/courses") return json({ courses: [] });
 			if (url.endsWith("/done")) {
 				dones.push({ url, done: JSON.parse(String(init?.body)).done });
@@ -285,7 +303,7 @@ describe("CourseView", () => {
 			}
 			return json({ error: `unexpected ${url}` }, 404);
 		}) as typeof fetch;
-		return { patches, dones, examCalls, fail: (m: string | null) => (failWith = m) };
+		return { patches, dones, examCalls, libraryPatches, fail: (m: string | null) => (failWith = m) };
 	}
 
 	it("shows the head with name, exam, progress and the buttons to learn", async () => {
@@ -425,8 +443,8 @@ describe("CourseView", () => {
 		fakeCourse(
 			page({
 				lectures: [
-					{ id: "lec1", title: "Slides 4", pages: 30, subdeck: "Bones", needsCards: true },
-					{ id: "lec 2", title: "Slides 5", pages: null, needsCards: false },
+					{ id: "lec1", title: "Slides 4", pages: 30, subdeck: "Bones", needsCards: true, exams: ["e1"] },
+					{ id: "lec 2", title: "Slides 5", pages: null, needsCards: false, exams: [] },
 				],
 			}),
 		);
@@ -438,6 +456,31 @@ describe("CourseView", () => {
 		assert.equal($("course-lecture-cards", rows[0]!)!.getAttribute("href"), "/create?lecture=lec1&course=anat");
 		assert.equal($("course-lecture-cards", rows[1]!)!.textContent, "Make more cards");
 		assert.equal($("course-lecture-cards", rows[1]!)!.getAttribute("href"), "/create?lecture=lec%202&course=anat");
+	});
+
+	it("shows which exams each PDF is for and saves a change, so its cards follow", async () => {
+		const server = fakeCourse(
+			page({
+				exams: [
+					{ id: "e1", name: "Anatomy exam", date: "2026-12-11", bufferDays: 3, daysLeft: 4, cards: 10, pdfs: 1, lessons: 0 },
+					{ id: "e2", name: "Anatomy final", date: "2027-02-01", bufferDays: 3, daysLeft: 56, cards: 0, pdfs: 0, lessons: 0 },
+				],
+				lectures: [{ id: "lec1", title: "Slides 4", pages: 30, needsCards: true, exams: ["e1"] }],
+			}),
+		);
+		await mount(<CourseView courseId="anat" />);
+		const boxes = () => $$("course-lecture-exams-box") as HTMLInputElement[];
+		assert.deepEqual(boxes().map((b) => [b.getAttribute("data-exam"), b.checked]), [["e1", true], ["e2", false]]);
+		await tick(boxes()[1]);
+		await settle();
+		assert.deepEqual(server.libraryPatches.at(-1), { url: "/api/library/lec1", body: { exams: ["e1", "e2"] } });
+		assert.deepEqual(boxes().map((b) => b.checked), [true, true]);
+	});
+
+	it("shows no exam checkboxes for a course without exams", async () => {
+		fakeCourse(page({ exams: [], lectures: [{ id: "lec1", title: "Slides 4", pages: 30, needsCards: true, exams: [] }] }));
+		await mount(<CourseView courseId="anat" />);
+		assert.equal($$("course-lecture-exams").length, 0);
 	});
 
 	it("says there are no PDFs only when there are neither PDFs nor jobs", async () => {
