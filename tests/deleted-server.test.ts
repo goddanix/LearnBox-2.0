@@ -396,14 +396,14 @@ describe("GET /api/deleted and the restore / purge routes", () => {
 
 		const res = await post(restore, { cards: ["c1"], lessons: [id], pdfs: [pdf.id, "lec_nope"] });
 		assert.equal(res.status, 200);
-		assert.deepEqual(await res.json(), { cards: 1, lessons: 1, pdfs: 1 });
+		assert.deepEqual(await res.json(), { cards: 1, lessons: 1, pdfs: 1, quizzes: 0 });
 		assert.deepEqual(stores.stores.studyStore.readCards().map((c) => c.id), ["c1"]);
 		assert.equal(stores.stores.studyStore.readReviews().length, 1, "its reviews never left");
 		assert.equal(stores.stores.chatStore.getChat(id)!.deletedAt, undefined);
 		assert.equal(stores.stores.libraryStore.get(pdf.id)!.deletedAt, undefined);
 		const left = await get();
 		assert.deepEqual(left.map((g) => g.cards.map((c) => c.id)), [["c2"]]);
-		assert.deepEqual((await (await post(restore, { cards: ["c2"] })).json()), { cards: 1, lessons: 0, pdfs: 0 });
+		assert.deepEqual((await (await post(restore, { cards: ["c2"] })).json()), { cards: 1, lessons: 0, pdfs: 0, quizzes: 0 });
 		assert.deepEqual(await get(), []);
 	});
 
@@ -422,18 +422,18 @@ describe("GET /api/deleted and the restore / purge routes", () => {
 		await pdfDeleted.PUT(json("/x", "PUT", { deleted: true }), params(pdf.id));
 		const res = await post(purge, { cards: ["c1", "live", "nope"], pdfs: [pdf.id] });
 		assert.equal(res.status, 200);
-		assert.deepEqual(await res.json(), { cards: 1, pdfs: 1 }, "a live card is not touched");
+		assert.deepEqual(await res.json(), { cards: 1, pdfs: 1, quizzes: 0 }, "a live card is not touched");
 		assert.ok(stores.stores.studyStore.readCards().some((c) => c.id === "live"));
 		assert.equal(stores.stores.libraryStore.get(pdf.id), null);
 		assert.deepEqual((await get()).map((g) => g.cards.map((c) => c.id)), [["c2"]]);
 		assert.equal(stores.stores.studyStore.readRemovedCards(["c1"]).length, 1, "the tombstone stays in the ledger");
-		assert.deepEqual((await (await post(restore, { cards: ["c1"] })).json()), { cards: 1, lessons: 0, pdfs: 0 }, "(the ledger could still revive it; the app just never offers it)");
+		assert.deepEqual((await (await post(restore, { cards: ["c1"] })).json()), { cards: 1, lessons: 0, pdfs: 0, quizzes: 0 }, "(the ledger could still revive it; the app just never offers it)");
 	});
 
 	it("purge never removes a PDF that is not in Deleted", async () => {
 		const pdf = addPdf("heart");
 		const res = await post(purge, { pdfs: [pdf.id] });
-		assert.deepEqual(await res.json(), { cards: 0, pdfs: 0 });
+		assert.deepEqual(await res.json(), { cards: 0, pdfs: 0, quizzes: 0 });
 		assert.ok(stores.stores.libraryStore.get(pdf.id));
 	});
 

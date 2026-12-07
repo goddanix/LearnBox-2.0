@@ -5,7 +5,7 @@
  */
 
 /** What made a deletion: each has its own label in the Deleted list. */
-export const DELETION_CAUSES = ["cards-screen", "duplicates", "create-delete", "duplicate-gaps", "lesson", "pdf"] as const;
+export const DELETION_CAUSES = ["cards-screen", "duplicates", "create-delete", "duplicate-gaps", "lesson", "pdf", "quiz"] as const;
 export type DeletionCause = (typeof DELETION_CAUSES)[number];
 
 export const DELETION_CAUSE_LABELS: Record<DeletionCause, string> = {
@@ -15,6 +15,7 @@ export const DELETION_CAUSE_LABELS: Record<DeletionCause, string> = {
 	"duplicate-gaps": "Duplicate gaps removed",
 	lesson: "Lesson deleted",
 	pdf: "PDF deleted",
+	quiz: "Practice quiz deleted",
 };
 
 /** The causes the Cards screen's bulk delete may name (the others are made by the server itself). */
@@ -28,8 +29,8 @@ export interface DeletedRef {
 
 /** One line of deletions.jsonl: one user action that deleted things, or a later line that takes things off the list again. */
 export type DeletionLine =
-	| { v: 1; kind: "deleted"; id: string; at: string; cause: DeletionCause; cards: DeletedRef[]; lessons: DeletedRef[]; pdfs: DeletedRef[] }
-	| { v: 1; kind: "restored" | "purged"; at: string; cards?: string[]; lessons?: string[]; pdfs?: string[] };
+	| { v: 1; kind: "deleted"; id: string; at: string; cause: DeletionCause; cards: DeletedRef[]; lessons: DeletedRef[]; pdfs: DeletedRef[]; quizzes: DeletedRef[] }
+	| { v: 1; kind: "restored" | "purged"; at: string; cards?: string[]; lessons?: string[]; pdfs?: string[]; quizzes?: string[] };
 
 /** What is still waiting in Deleted from one deletion action (the folded view). */
 export interface DeletionEntry {
@@ -39,6 +40,7 @@ export interface DeletionEntry {
 	cards: DeletedRef[];
 	lessons: DeletedRef[];
 	pdfs: DeletedRef[];
+	quizzes: DeletedRef[];
 }
 
 /** GET /api/deleted: one group per deletion action and course, newest first. */
@@ -53,6 +55,7 @@ export interface DeletedGroup {
 	cards: Array<{ id: string; question: string }>;
 	lessons: Array<{ id: string; title: string }>;
 	pdfs: Array<{ id: string; title: string }>;
+	quizzes: Array<{ id: string; title: string }>;
 }
 
 export interface DeletedList {

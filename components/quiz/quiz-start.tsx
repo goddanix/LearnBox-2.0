@@ -3,12 +3,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeftIcon, DumbbellIcon } from "lucide-react";
+import { ArchiveIcon, ArrowLeftIcon, DumbbellIcon, Trash2Icon } from "lucide-react";
+import { ConfirmDialog } from "@/components/create/confirm-dialog";
 import { SidebarToggle } from "@/components/sidebar";
+import { STUDY_CHANGED } from "@/components/settings/study-section";
 import { studyApi as api, postJson } from "@/components/study/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { DEFAULT_QUIZ_LENGTH, QUIZ_LEAVE_OUT_CHARS, QUIZ_LENGTHS, scopeLabel } from "@/src/core";
+import { DEFAULT_QUIZ_LENGTH, QUIZ_LEAVE_OUT_CHARS, QUIZ_LENGTHS, runScoreText, scopeLabel } from "@/src/core";
 import type { QuizRunSummary, QuizScope, QuizStartInfo } from "@/src/core";
 
 /**
@@ -27,6 +29,11 @@ export function QuizStart({ courseId }: { courseId: string }) {
 	// null while untouched: the field then shows what the course's newest run left out
 	const [leaveOut, setLeaveOut] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+
+	/** The start panel read again (a run left the list). */
+	const reload = () => {
+		if (courseId) void api<QuizStartInfo>(`/api/study/quiz?course=${encodeURIComponent(courseId)}`).then(setInfo, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+	};
 
 	useEffect(() => {
 		let live = true;
@@ -183,7 +190,7 @@ export function QuizStart({ courseId }: { courseId: string }) {
 								{cardsInScope === 0 && waiting === 0 && <span className="text-xs text-muted-foreground">Nothing to write questions from in this scope.</span>}
 							</div>
 
-							{info.runs.length > 0 && <Runs runs={info.runs} />}
+							{info.runs.length > 0 && <Runs runs={info.runs} onChanged={reload} />}
 						</>
 					)}
 				</div>
@@ -192,20 +199,65 @@ export function QuizStart({ courseId }: { courseId: string }) {
 	);
 }
 
-/** The runs of the course so far, newest first; each opens its quiz (to go on with it or look at it again). */
-export function Runs({ runs, title = "Earlier runs" }: { runs: readonly QuizRunSummary[]; title?: string }) {
+/**
+ * The runs of the course so far, newest first; each opens its quiz (to go on with it or look at it again). Each has Archive (at once) and Delete
+ * (after a short question; it moves to Deleted in the Archive). A run whose questions are still being written has neither. `onChanged` reads the
+ * list again where nothing else does; the other screens hear of a change through the study-changed event.
+ */
+export function Runs({ runs, title = "Earlier runs", onChanged }: { runs: readonly QuizRunSummary[]; title?: string; onChanged?: () => void }) {
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const [doomed, setDoomed] = useState<string | null>(null);
+
+	const put = async (id: string, what: "archive" | "deleted", body: Record<string, boolean>) => {
+		setBusy(true);
+		setError(null);
+		try {
+			await api(`/api/study/quiz/${encodeURIComponent(id)}/${what}`, { ...postJson(body), method: "PUT" });
+			window.dispatchEvent(new Event(STUDY_CHANGED));
+			onChanged?.();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(false);
+			setDoomed(null);
+		}
+	};
+	const STILL_WRITING = "The quiz is still being written.";
+
 	return (
 		<section className="flex flex-col gap-1.5" aria-label={title} data-testid="quiz-runs">
 			<h2 className="text-xs uppercase tracking-widest text-muted-foreground/70">{title}</h2>
-			{runs.map((r) => (
-				<Link key={r.id} href={`/quiz/${encodeURIComponent(r.id)}`} data-testid="quiz-run" className="flex items-center gap-3 rounded-lg border bg-card px-4 py-2.5 text-sm transition-colors hover:bg-accent">
-					<span className="min-w-0 flex-1 truncate">{scopeLabel(r.scope)}</span>
-					<span className="text-xs text-muted-foreground">{new Date(r.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
-					<span className="shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-muted-foreground" data-testid="quiz-run-score">
-						{r.state === "failed" ? "failed" : r.state === "writing" && r.asked === 0 ? "writing…" : r.finished ? `${r.points} of ${r.maxPoints} points` : `${r.answered} of ${r.asked} answered`}
-					</span>
-				</Link>
-			))}
+			{error && (
+				<p role="alert" data-testid="quiz-runs-error" className="text-xs text-red-400">
+					{error}
+				</p>
+			)}
+			{runs.map((r) => {
+				const writing = r.state === "writing";
+				return (
+					<div key={r.id} data-testid="quiz-run-row" className="flex items-center gap-2">
+						<Link href={`/quiz/${encodeURIComponent(r.id)}`} data-testid="quiz-run" className="flex min-w-0 flex-1 items-center gap-3 rounded-lg border bg-card px-4 py-2.5 text-sm transition-colors hover:bg-accent">
+							<span className="min-w-0 flex-1 truncate">{scopeLabel(r.scope)}</span>
+							<span className="text-xs text-muted-foreground">{new Date(r.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
+							<span className="shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-muted-foreground" data-testid="quiz-run-score">
+								{runScoreText(r)}
+							</span>
+						</Link>
+						<Button variant="ghost" size="sm" disabled={busy || writing} title={writing ? STILL_WRITING : undefined} onClick={() => void put(r.id, "archive", { archived: true })} data-testid="quiz-run-archive">
+							<ArchiveIcon className="size-4" /> Archive
+						</Button>
+						<Button variant="ghost" size="sm" disabled={busy || writing} title={writing ? STILL_WRITING : undefined} onClick={() => setDoomed(r.id)} data-testid="quiz-run-delete">
+							<Trash2Icon className="size-4" /> Delete
+						</Button>
+					</div>
+				);
+			})}
+			{doomed && (
+				<ConfirmDialog testid="quiz-delete-confirm" title="Delete this practice quiz?" confirmLabel="Delete" busyLabel="Deleting…" destructive busy={busy} onClose={() => setDoomed(null)} onConfirm={() => void put(doomed, "deleted", { deleted: true })}>
+					<p data-testid="quiz-delete-text">Delete this practice quiz? It moves to Deleted in the Archive; you can restore it or delete it for good there.</p>
+				</ConfirmDialog>
+			)}
 		</section>
 	);
 }

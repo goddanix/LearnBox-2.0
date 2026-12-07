@@ -12,8 +12,8 @@ import { COURSE_STYLE, examLabel } from "@/components/today/course-style";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { archiveCardsQuery, COURSE_COLORS } from "@/src/core";
-import type { ArchivedCardRow, ArchivedCards, ArchivedCourseRow, ArchivedCourses, ArchivedExamRow, ArchivedExams, CardBulkResult, ChatListItem, CourseColor, DeletedGroup, DeletedList, LectureSource, RestoreProgress, StudyCourseSummary } from "@/src/core";
+import { archiveCardsQuery, COURSE_COLORS, quizTitle, runScoreText } from "@/src/core";
+import type { ArchivedCardRow, ArchivedCards, ArchivedCourseRow, ArchivedCourses, ArchivedExamRow, ArchivedExams, ArchivedQuizRow, CardBulkResult, ChatListItem, CourseColor, DeletedGroup, DeletedList, LectureSource, RestoreProgress, StudyCourseSummary } from "@/src/core";
 
 const noun = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -37,6 +37,7 @@ interface Block {
 	archived?: ArchivedCourseRow;
 	exams: ArchivedExamRow[];
 	lessons: ChatListItem[];
+	quizzes: ArchivedQuizRow[];
 	pdfs: LectureSource[];
 	subdecks: SubdeckCards[];
 	/** What of the course waits in Deleted, one group per deletion, the newest first. */
@@ -58,17 +59,17 @@ const allOf = (b: Block): Shown => ({
 	deleted: b.deleted.map((g) => ({ group: g, cards: g.cards, partial: false })),
 });
 
-const itemsIn = (b: Block) => b.exams.length + b.lessons.length + b.pdfs.length + b.subdecks.length + b.deleted.length;
+const itemsIn = (b: Block) => b.exams.length + b.lessons.length + b.quizzes.length + b.pdfs.length + b.subdecks.length + b.deleted.length;
 
 const has = (text: string, value: string | undefined) => (value ?? "").toLowerCase().includes(text);
 
 /**
  * The Archive screen (Learnbox 2.0, reworked 2026-12): what the learner put away, course by course. A search on top; then one block per
  * course — the courses in the sidebar's order, then the courses in the archive (the one put away last first), then "No course" — each with
- * its exams, lessons, PDFs and cards (by subdeck) in the archive, and what of it waits in Deleted. A course in the archive is restored as a
+ * its exams, lessons, practice quizzes, PDFs and cards (by subdeck) in the archive, and what of it waits in Deleted. A course in the archive is restored as a
  * whole from its block. Only courses with something in the archive or in Deleted show, and an empty kind is left out.
  *
- * The search keeps what matches: a course whose name matches stays whole; otherwise only the exams, lessons and PDFs whose names match, the
+ * The search keeps what matches: a course whose name matches stays whole; otherwise only the exams, lessons, quizzes and PDFs whose names match (a quiz's name is its scope and day), the
  * cards whose fields hold the text ("3 of 216 cards match" — the server reads them the way the Cards search does, so "Open in Cards"
  * shows exactly those, and Restore then brings back only those), and the deleted lessons, PDFs and cards whose title or question holds it
  * (a partial group's buttons act on its matching cards only). Deleting for good happens only in Deleted, and asks first.
@@ -79,6 +80,7 @@ export function ArchiveView() {
 	const [exams, setExams] = useState<ArchivedExamRow[] | null>(null);
 	const [archivedCourses, setArchivedCourses] = useState<ArchivedCourseRow[] | null>(null);
 	const [pdfs, setPdfs] = useState<LectureSource[] | null>(null);
+	const [quizzes, setQuizzes] = useState<ArchivedQuizRow[] | null>(null);
 	const [deleted, setDeleted] = useState<DeletedGroup[] | null>(null);
 	const [courses, setCourses] = useState<StudyCourseSummary[]>([]);
 	const [error, setError] = useState<string | null>(null);
@@ -92,7 +94,7 @@ export function ArchiveView() {
 
 	const load = useCallback(async () => {
 		try {
-			const [chatList, cardList, courseList, examList, pdfList, archivedCourseList, deletedList] = await Promise.all([
+			const [chatList, cardList, courseList, examList, pdfList, archivedCourseList, deletedList, quizList] = await Promise.all([
 				studyApi<{ chats?: ChatListItem[] }>("/api/chats?archived=only"),
 				studyApi<ArchivedCards>("/api/archive/cards"),
 				studyApi<{ courses?: StudyCourseSummary[] }>("/api/study/courses?archived=include"),
@@ -100,11 +102,13 @@ export function ArchiveView() {
 				studyApi<{ sources: LectureSource[] }>("/api/archive/pdfs"),
 				studyApi<ArchivedCourses>("/api/archive/courses"),
 				studyApi<DeletedList>("/api/deleted"),
+				studyApi<{ quizzes: ArchivedQuizRow[] }>("/api/archive/quizzes"),
 			]);
 			setLessons([...(chatList.chats ?? [])].sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? "")));
 			setCards(cardList.cards);
 			setExams(examList.exams);
 			setPdfs(pdfList.sources);
+			setQuizzes(quizList.quizzes);
 			setArchivedCourses(archivedCourseList.courses);
 			setDeleted(deletedList.groups);
 			setCourses(courseList.courses ?? []);
@@ -144,7 +148,7 @@ export function ArchiveView() {
 
 	/** Everything in the archive, course by course, in the screen's order. */
 	const blocks = useMemo((): Block[] | null => {
-		if (lessons === null || cards === null || exams === null || pdfs === null || archivedCourses === null || deleted === null) return null;
+		if (lessons === null || cards === null || exams === null || pdfs === null || quizzes === null || archivedCourses === null || deleted === null) return null;
 		const byId = new Map<string, Block>();
 		const order: Block[] = [];
 		const add = (block: Block) => {
@@ -152,7 +156,7 @@ export function ArchiveView() {
 			order.push(block);
 			return block;
 		};
-		const empty = (courseId: string | null, name: string, color?: CourseColor): Block => ({ key: courseId ?? "\u0000none", courseId, name, color, exams: [], lessons: [], pdfs: [], subdecks: [], deleted: [] });
+		const empty = (courseId: string | null, name: string, color?: CourseColor): Block => ({ key: courseId ?? "\u0000none", courseId, name, color, exams: [], lessons: [], quizzes: [], pdfs: [], subdecks: [], deleted: [] });
 		// the courses in the sidebar's order, then the archived ones (the list comes newest first)
 		for (const c of courses) if (!c.archivedAt) add(empty(c.id, c.name, colorOf(c.color)));
 		for (const a of archivedCourses) add({ ...empty(a.id, a.name, colorOf(a.color)), archived: a });
@@ -170,6 +174,7 @@ export function ArchiveView() {
 		};
 		for (const e of exams) blockOf(e.courseId, e.course).exams.push(e);
 		for (const l of lessons) blockOf(l.courseId).lessons.push(l);
+		for (const q of quizzes) blockOf(q.courseId).quizzes.push(q);
 		for (const p of pdfs) blockOf(p.courseId).pdfs.push(p);
 		for (const card of cards) {
 			const block = blockOf(card.courseId, card.course);
@@ -185,7 +190,7 @@ export function ArchiveView() {
 		// "No course" goes last; courses with nothing in the archive are left out (a course in the archive always shows)
 		const none = late.filter((b) => b.courseId === null);
 		return [...order, ...late.filter((b) => b.courseId !== null), ...none].filter((b) => b.archived || itemsIn(b) > 0);
-	}, [lessons, cards, exams, pdfs, archivedCourses, deleted, courses]);
+	}, [lessons, cards, exams, pdfs, quizzes, archivedCourses, deleted, courses]);
 
 	/** What the search leaves of each block (all of it with no search). The cards' matches are the server's, for the current text. */
 	const shown = useMemo((): Shown[] | null => {
@@ -200,12 +205,13 @@ export function ArchiveView() {
 					...b,
 					exams: b.exams.filter((e) => has(text, e.name)),
 					lessons: b.lessons.filter((l) => has(text, l.title)),
+					quizzes: b.quizzes.filter((q) => has(text, quizTitle(q.scope, q.createdAt))),
 					pdfs: b.pdfs.filter((p) => has(text, p.title)),
 				};
 				const subdecks = b.subdecks.map((s) => ({ ...s, matched: s.cards.filter((c) => ids.has(c.id)) })).filter((s) => s.matched.length > 0);
 				const gone: DeletedItem[] = [];
 				for (const g of b.deleted) {
-					if (g.lessons.some((l) => has(text, l.title)) || g.pdfs.some((p) => has(text, p.title))) {
+					if (g.lessons.some((l) => has(text, l.title)) || g.quizzes.some((q) => has(text, q.title)) || g.pdfs.some((p) => has(text, p.title))) {
 						gone.push({ group: g, cards: g.cards, partial: false });
 						continue;
 					}
@@ -214,7 +220,7 @@ export function ArchiveView() {
 				}
 				return { block: filtered, whole: false, subdecks, deleted: gone };
 			})
-			.filter((s) => s.whole || s.block.exams.length + s.block.lessons.length + s.block.pdfs.length + s.subdecks.length + s.deleted.length > 0);
+			.filter((s) => s.whole || s.block.exams.length + s.block.lessons.length + s.block.quizzes.length + s.block.pdfs.length + s.subdecks.length + s.deleted.length > 0);
 	}, [blocks, text, searchText, matches]);
 
 	/** One thing brought back: the lists are read again and the other screens hear of it. A run that answers `null` did nothing (the learner cancelled). */
@@ -248,6 +254,7 @@ export function ArchiveView() {
 		);
 	const restoreCourse = (course: ArchivedCourseRow) =>
 		restore(course.id, () => withProgress({ courseId: course.id }, { kind: "course", name: course.name }, (progress) => put(`/api/study/courses/${encodeURIComponent(course.id)}/archive`, progress), (out) => out.reset ?? []));
+	const restoreQuiz = (quiz: ArchivedQuizRow) => restore(quiz.id, () => put(`/api/study/quiz/${encodeURIComponent(quiz.id)}/archive`));
 	const restorePdf = (pdf: LectureSource) => restore(pdf.id, () => put(`/api/library/${encodeURIComponent(pdf.id)}/archive`));
 	const restoreCards = (key: string, ids: string[]) =>
 		restore(key, () =>
@@ -261,9 +268,10 @@ export function ArchiveView() {
 			[shown.filter((s) => s.block.courseId !== null).length, "course", "courses"],
 			[sum((s) => s.block.exams.length), "exam", "exams"],
 			[sum((s) => s.block.lessons.length), "lesson", "lessons"],
+			[sum((s) => s.block.quizzes.length), "quiz", "quizzes"],
 			[sum((s) => s.block.pdfs.length), "PDF", "PDFs"],
 			[sum((s) => s.subdecks.reduce((n, d) => n + d.matched.length, 0)), "card", "cards"],
-			[sum((s) => s.deleted.reduce((n, d) => n + d.cards.length + d.group.lessons.length + d.group.pdfs.length, 0)), "deleted item", "deleted items"],
+			[sum((s) => s.deleted.reduce((n, d) => n + d.cards.length + d.group.lessons.length + d.group.pdfs.length + d.group.quizzes.length, 0)), "deleted item", "deleted items"],
 		];
 		return parts.filter(([n]) => n > 0).map(([n, one, many]) => noun(n, one, many)).join(" · ");
 	}, [shown, text]);
@@ -346,6 +354,20 @@ export function ArchiveView() {
 														</Link>
 													</Button>
 													<RestoreButton busy={busyId !== null} onClick={() => void restoreLesson(chat)} testid="archive-lesson-restore" />
+												</Row>
+											))}
+										</Section>
+									)}
+									{block.quizzes.length > 0 && (
+										<Section label="Quizzes">
+											{block.quizzes.map((quiz) => (
+												<Row key={quiz.id} testid="archive-quiz" title={quizTitle(quiz.scope, quiz.createdAt)} titleTestid="archive-quiz-title" detail={`${runScoreText(quiz)} · Archived ${day(quiz.archivedAt)}`} detailTestid="archive-quiz-detail">
+													<Button asChild variant="ghost" size="sm">
+														<Link href={`/quiz/${encodeURIComponent(quiz.id)}`} data-testid="archive-quiz-open">
+															Open
+														</Link>
+													</Button>
+													<RestoreButton busy={busyId !== null} onClick={() => void restoreQuiz(quiz)} testid="archive-quiz-restore" />
 												</Row>
 											))}
 										</Section>

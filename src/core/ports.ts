@@ -330,11 +330,11 @@ export interface StudyStore {
 
 export interface DeletionLog {
 	/** Log one deletion action; with nothing in it nothing is written and null comes back. */
-	logDeleted(input: { cause: DeletionCause; cards?: readonly DeletedRef[]; lessons?: readonly DeletedRef[]; pdfs?: readonly DeletedRef[] }, now?: Date): DeletionEntry | null;
+	logDeleted(input: { cause: DeletionCause; cards?: readonly DeletedRef[]; lessons?: readonly DeletedRef[]; pdfs?: readonly DeletedRef[]; quizzes?: readonly DeletedRef[] }, now?: Date): DeletionEntry | null;
 	/** Take items off the list because they are back. */
-	logRestored(items: { cards?: readonly string[]; lessons?: readonly string[]; pdfs?: readonly string[] }, now?: Date): void;
+	logRestored(items: { cards?: readonly string[]; lessons?: readonly string[]; pdfs?: readonly string[]; quizzes?: readonly string[] }, now?: Date): void;
 	/** Take items off the list because they are gone for good (a deleted card's tombstone stays; the app offers no restore afterwards). */
-	logPurged(items: { cards?: readonly string[]; lessons?: readonly string[]; pdfs?: readonly string[] }, now?: Date): void;
+	logPurged(items: { cards?: readonly string[]; lessons?: readonly string[]; pdfs?: readonly string[]; quizzes?: readonly string[] }, now?: Date): void;
 	/** What still waits in Deleted, the newest deletion first. */
 	readEntries(): DeletionEntry[];
 }

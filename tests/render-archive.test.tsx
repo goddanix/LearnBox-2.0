@@ -15,7 +15,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { ArchiveView } from "../components/archive/archive-view.tsx";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { studyCourses } from "../src/core/study-engine.ts";
-import type { ArchivedCourseRow, ArchivedExamRow, ChatListItem, LectureSource, RestorePreview } from "../src/core/index.ts";
+import { quizTitle, type ArchivedCourseRow, type ArchivedExamRow, type ArchivedQuizRow, type ChatListItem, type LectureSource, type RestorePreview } from "../src/core/index.ts";
 import { archivedCards, restorePreview } from "../src/server/archive.ts";
 import { bulkCards, type BrowseDeps } from "../src/server/cards.ts";
 import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS } from "./helpers/card-fixtures.ts";
@@ -28,6 +28,7 @@ let lessons: ChatListItem[];
 let examRows: ArchivedExamRow[];
 let pdfRows: LectureSource[];
 let courseRows: ArchivedCourseRow[];
+let quizRows: ArchivedQuizRow[];
 let calls: string[];
 /** The bodies the screen sent, with the call they went with. */
 let sent: Array<{ call: string; body: Record<string, unknown> }>;
@@ -68,6 +69,21 @@ const pdf = (id: string, title: string, over: Partial<LectureSource> = {}): Lect
 	...over,
 });
 
+const quizRow = (id: string, over: Partial<ArchivedQuizRow> = {}): ArchivedQuizRow => ({
+	id,
+	courseId: "anatomy",
+	createdAt: "2026-11-08T10:00:00.000Z",
+	archivedAt: "2026-11-09T10:00:00.000Z",
+	scope: { kind: "weak" },
+	state: "ready",
+	asked: 10,
+	answered: 10,
+	points: 32,
+	maxPoints: 40,
+	finished: true,
+	...over,
+});
+
 const onStudyChanged = () => void studyEvents++;
 
 beforeEach(() => {
@@ -92,6 +108,7 @@ beforeEach(() => {
 		{ id: "new", name: "Genetics", color: "violet", archivedAt: "2026-12-05T10:00:00.000Z", cards: 12, lessons: 3, pdfs: 2 },
 		{ id: "old", name: "Chemistry", color: "aqua", archivedAt: "2026-11-20T10:00:00.000Z", cards: 1, lessons: 0, pdfs: 0 },
 	];
+	quizRows = [];
 	pdfRows = [pdf("p1", "Heart notes", { courseId: "anatomy" }), pdf("p2", "Loose PDF", { archivedAt: "2026-11-12T10:00:00.000Z" })];
 	window.addEventListener("lh:study-changed", onStudyChanged);
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -125,6 +142,12 @@ beforeEach(() => {
 		}
 		if (url.pathname === "/api/deleted") return json({ groups: [] }); // Deleted has its own tests (render-deleted.test.tsx)
 		if (url.pathname === "/api/archive/exams") return json({ exams: examRows });
+		if (url.pathname === "/api/archive/quizzes") return json({ quizzes: quizRows });
+		const putQuiz = /^\/api\/study\/quiz\/([^/]+)\/archive$/.exec(url.pathname);
+		if (putQuiz && init?.method === "PUT") {
+			quizRows = quizRows.filter((q) => q.id !== putQuiz[1]);
+			return json({ archived: false });
+		}
 		if (url.pathname === "/api/archive/pdfs") return json({ sources: pdfRows });
 		const putExam = /^\/api\/study\/courses\/([^/]+)\/exams\/([^/]+)\/archive$/.exec(url.pathname);
 		if (putExam && init?.method === "PUT") {
@@ -383,6 +406,55 @@ describe("the Archive screen: Keep progress / Start as new", () => {
 		assert.equal($("archive-error")!.textContent, "Something broke");
 		assert.equal(calls.some((c) => c.startsWith("PUT ")), false);
 		assert.ok(block("Genetics"));
+	});
+});
+
+describe("the Archive screen: practice quizzes", () => {
+	beforeEach(() => {
+		quizRows = [
+			quizRow("r1", { scope: { kind: "subdeck", subdeck: "Bones" }, archivedAt: "2026-11-12T10:00:00.000Z" }),
+			quizRow("r2", { courseId: "physio", scope: { kind: "course" }, finished: false, answered: 4, points: 12, maxPoints: 16 }),
+		];
+	});
+
+	it("has a Quizzes section right after Lessons, with one row per archived run: its scope and day, its points, when it went in; Open links to the quiz", async () => {
+		await mount();
+		const anatomy = block("Anatomy");
+		const kinds = within(anatomy, "archive-section").map((x) => x.getAttribute("data-kind"));
+		assert.ok(kinds.indexOf("quizzes") === kinds.indexOf("lessons") + 1, `quizzes follow lessons: ${kinds.join(",")}`);
+		assert.deepEqual(within(anatomy, "archive-quiz-title").map((t) => t.textContent), [quizTitle({ kind: "subdeck", subdeck: "Bones" }, "2026-11-08T10:00:00.000Z")]);
+		assert.match(within(anatomy, "archive-quiz-detail")[0]!.textContent!, /^32 of 40 points · Archived /);
+		assert.equal(within(anatomy, "archive-quiz-open")[0]!.getAttribute("href"), "/quiz/r1");
+		assert.match(within(block("Physiology"), "archive-quiz-detail")[0]!.textContent!, /^4 of 10 answered · Archived /);
+	});
+
+	it("Restore sends PUT archived:false, the row leaves, the other screens hear of it", async () => {
+		await mount();
+		await click(within(block("Anatomy"), "archive-quiz-restore")[0]);
+		assert.ok(calls.includes("PUT /api/study/quiz/r1/archive"));
+		assert.deepEqual($$("archive-quiz-title").length, 1);
+		assert.equal(studyEvents, 1);
+	});
+
+	it("the search matches a quiz by its title text, and the summary counts quizzes", async () => {
+		await mount();
+		await typeSearch("subdeck: bones");
+		assert.deepEqual(blocks(), [["Anatomy", ["quizzes"]]]);
+		assert.equal($("archive-summary")!.textContent, "1 course · 1 quiz");
+		await typeSearch("weak");
+		assert.deepEqual(blocks(), []);
+		await typeSearch("whole course");
+		assert.deepEqual(blocks(), [["Physiology", ["quizzes"]]]);
+		await typeSearch("anatomy");
+		assert.ok(within(block("Anatomy"), "archive-quiz").length === 1, "a course-name match keeps the whole block");
+		assert.match($("archive-summary")!.textContent!, / 1 quiz /);
+	});
+
+	it("says quizzes for more than one", async () => {
+		quizRows.push(quizRow("r3"));
+		await mount();
+		await typeSearch("anatomy");
+		assert.match($("archive-summary")!.textContent!, /2 quizzes/);
 	});
 });
 

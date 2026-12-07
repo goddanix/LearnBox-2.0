@@ -88,6 +88,10 @@ export interface QuizRun {
 	createdAt: string;
 	/** Set once every question is answered. */
 	finishedAt?: string;
+	/** Set while the run is in the archive (out of the course's lists; still openable from the Archive screen). */
+	archivedAt?: string;
+	/** Set while the run waits in Deleted (out of every list); purging removes the file. */
+	deletedAt?: string;
 }
 
 /** Score of a run so far. */
@@ -116,6 +120,14 @@ export interface QuizRunSummary {
 	points: number;
 	maxPoints: number;
 	finished: boolean;
+	/** Set on a run in the archive. */
+	archivedAt?: string;
+}
+
+/** GET /api/archive/quizzes: the runs in the archive, the one put away last first. */
+export interface ArchivedQuizRow extends QuizRunSummary {
+	courseId: string;
+	archivedAt: string;
 }
 
 /** A run as the quiz screen reads it. */
