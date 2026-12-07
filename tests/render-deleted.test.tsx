@@ -188,6 +188,32 @@ describe("Deleted in the Archive's course blocks", () => {
 		assert.equal($("deleted-cards"), null, "toggled shut");
 	});
 
+	it("Show cards has an Open in Cards link: this deletion plus the course; none for a group with no course", async () => {
+		groups.push(group({ deletionId: "d5", courseId: null, course: "No course", cards: [{ id: "n1", question: "Orphan question" }], at: "2026-11-29T10:00:00.000Z" }));
+		await openDeleted();
+		assert.equal($("deleted-open-cards"), null, "folded: only inside Show cards");
+		const query = (el: HTMLElement | null) => new URLSearchParams(el!.getAttribute("href")!.split("?")[1]).get("q");
+		await click($$("deleted-show-cards")[0]);
+		assert.equal($("deleted-open-cards")!.textContent!.trim(), "Open in Cards");
+		assert.equal(query($("deleted-open-cards")), "deletion:d1 deck:Anatomy");
+		await click($$("deleted-show-cards")[0]);
+		await click($$("deleted-show-cards")[1]); // Physiology's group
+		assert.equal(query($("deleted-open-cards")), "deletion:d4 deck:Physiology");
+		await click($$("deleted-show-cards")[1]);
+		await click($$("deleted-show-cards")[2]);
+		assert.equal(query($("deleted-open-cards")), "deletion:d5", "no course, no deck term");
+	});
+
+	it("while the search shows a group partially, Open in Cards adds the phrase; a whole group does not", async () => {
+		await openDeleted();
+		await typeSearch("question 2");
+		await click($("deleted-show-cards"));
+		assert.equal(new URLSearchParams($("deleted-open-cards")!.getAttribute("href")!.split("?")[1]).get("q"), 'deletion:d1 deck:Anatomy "question 2"');
+		await typeSearch("physio");
+		await click($("deleted-show-cards"));
+		assert.equal(new URLSearchParams($("deleted-open-cards")!.getAttribute("href")!.split("?")[1]).get("q"), "deletion:d4 deck:Physiology", "the course name keeps the group whole");
+	});
+
 	it("Delete for good asks first, names the count, and Cancel changes nothing", async () => {
 		await openDeleted();
 		await click($$("deleted-purge")[0]);

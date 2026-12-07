@@ -38,6 +38,8 @@ export interface BrowseSource {
 	/** Create job id → the PDF's name (the cards of a PDF carry only the job's id). */
 	jobNames: ReadonlyMap<string, string>;
 	now: Date;
+	/** Card id → the deletion action that put it in Deleted (the cards of `cards` that wait there). */
+	deletedBy?: ReadonlyMap<string, string>;
 }
 
 const GAP = /\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g;
@@ -87,6 +89,7 @@ export function buildFacts(src: BrowseSource): CardFacts[] {
 			paused,
 			buried,
 			due,
+			...(src.deletedBy?.has(card.id) ? { deletionId: src.deletedBy.get(card.id)! } : {}),
 			pdfName: card.origin.kind === "pdf" ? (src.jobNames.get(card.origin.jobId) ?? "") : "",
 			exams,
 			examNames: exams.map((e) => e.name),
@@ -138,6 +141,7 @@ export function cardRow(f: CardFacts): CardRow {
 		core: card.core,
 		createdAt: card.createdAt,
 		...(card.editedAt ? { editedAt: card.editedAt } : {}),
+		...(f.deletionId !== undefined ? { deleted: true as const } : {}),
 	};
 }
 
@@ -331,5 +335,6 @@ export function cardDetail(f: CardFacts, all: readonly StudyCard[], history: rea
 		},
 		createdAt: card.createdAt,
 		...(card.editedAt ? { editedAt: card.editedAt } : {}),
+		...(f.deletionId !== undefined ? { deleted: true as const } : {}),
 	};
 }

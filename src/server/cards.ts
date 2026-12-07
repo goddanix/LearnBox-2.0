@@ -9,12 +9,12 @@ import * as crypto from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { buildFacts, cardDetail, cardFacets, cardRow, listCards } from "../core/card-browse.ts";
 import { isArchived } from "../core/card-archive.ts";
-import { parseCardQuery, queryAsksForArchive } from "../core/card-query.ts";
+import { parseCardQuery, queryAsksForArchive, queryAsksForDeleted } from "../core/card-query.ts";
 import type { CardBulkResult, CardCreated, CardDetail, CardDuplicates, CardFacets, CardList, CardSortDir, CardSortKey } from "../core/contracts/cards.ts";
 import { CARD_SORT_KEYS } from "../core/contracts/cards.ts";
 import { BULK_MAX, bulkEdit, isBulkAction, isImportance, TAGS_MAX, tagList, withImportance, withOwnExams, withPlace, withTags, type BulkEdit, type Importance } from "../core/card-change.ts";
 import { BULK_DELETION_CAUSES, type DeletionCause } from "../core/contracts/deleted.ts";
-import type { StudyCourse } from "../core/contracts/study.ts";
+import type { StudyCard, StudyCourse } from "../core/contracts/study.ts";
 import { NEW_FIELD_MAX_CHARS, newNoteCards } from "../core/card-new.ts";
 import { applyStudyCardChange, StudyInputError } from "../core/study-engine.ts";
 import { DUPLICATE_DEFAULT_THRESHOLD, DUPLICATE_MIN_THRESHOLD, findStudyDuplicates } from "../core/study-dedupe.ts";
@@ -38,14 +38,29 @@ export const defaultBrowseDeps = (): BrowseDeps => ({
 	deletions: stores.deletionLog,
 });
 
-function facts(now: Date, deps: BrowseDeps, opts: { withArchivedCourses?: boolean; withArchivedCards?: boolean } = {}) {
+/**
+ * The cards waiting in Deleted (2026-12): the last full record of each card the deletion log still lists, and the deletion action that put it
+ * there. A card taken off the list (restored, or deleted for good) is not in it; without a log (a caller that has none) nothing is.
+ */
+function deletedCards(deps: BrowseDeps): Array<{ card: StudyCard; deletionId: string }> {
+	if (!deps.deletions) return [];
+	const owner = new Map(deps.deletions.readEntries().flatMap((e) => e.cards.map((c) => [c.id, e.id] as const)));
+	if (owner.size === 0) return [];
+	return deps.store.readRemovedCards([...owner.keys()]).flatMap((card) => (owner.has(card.id) ? [{ card, deletionId: owner.get(card.id)! }] : []));
+}
+
+function facts(now: Date, deps: BrowseDeps, opts: { withArchivedCourses?: boolean; withArchivedCards?: boolean; withDeletedCards?: boolean } = {}) {
 	const courses = deps.store.readCourses();
 	const gone = new Set(opts.withArchivedCourses ? [] : courses.filter((c) => c.archivedAt).map((c) => c.id));
+	// cards in Deleted are read only when the search asks for them (`is:deleted` / `deletion:<id>`) or a lookup by id does
+	const deleted = opts.withDeletedCards ? deletedCards(deps) : [];
+	const live = deps.store.readCards().filter((c) => (isArchived(c) ? opts.withArchivedCards === true : !gone.has(c.courseId)));
 	return buildFacts({
 		courses,
 		// archived cards are not in the Cards list (they have their own screen) unless the search asks for them (`is:archived`, 2026-12,
 		// whatever their course), nor are the cards of an archived course (2026-12)
-		cards: deps.store.readCards().filter((c) => (isArchived(c) ? opts.withArchivedCards === true : !gone.has(c.courseId))),
+		cards: [...live, ...deleted.map((d) => d.card)],
+		deletedBy: new Map(deleted.map((d) => [d.card.id, d.deletionId])),
 		reviews: deps.store.readReviews(),
 		jobNames: deps.jobNames(),
 		now,
@@ -68,7 +83,7 @@ export function searchCards(
 	const query = parseCardQuery(input.q ?? "");
 	if (!query.ok) throw new StudyInputError(query.error, 400);
 	const { sort, dir } = readSort(input.sort ?? null, input.dir ?? null);
-	return listCards(facts(now, deps, { withArchivedCards: queryAsksForArchive(query) }), query, sort, dir, clockAt(now));
+	return listCards(facts(now, deps, { withArchivedCards: queryAsksForArchive(query), withDeletedCards: queryAsksForDeleted(query) }), query, sort, dir, clockAt(now));
 }
 
 /** The counters of the left pane. */
@@ -79,12 +94,22 @@ export function cardCounters(now: Date = new Date(), deps: BrowseDeps = defaultB
 /** One card whole: raw fields, both faces rendered (media inlined), schedule. Unknown id = 404. */
 export function readCard(id: string, now: Date = new Date(), deps: BrowseDeps = defaultBrowseDeps()): CardDetail {
 	// a lookup by id (the editor, a link from a lesson, a row of `is:archived`) still finds a card of an archived course or in the archive
-	const all = facts(now, deps, { withArchivedCourses: true, withArchivedCards: true });
+	const all = facts(now, deps, { withArchivedCourses: true, withArchivedCards: true, withDeletedCards: true });
 	const found = all.find((f) => f.card.id === id);
 	if (!found) throw new StudyInputError("Unknown card", 404);
 	const history = groupReviews(deps.store.readReviews(), all.map((f) => f.card)).get(id) ?? [];
 	const course = deps.store.readCourses().find((c) => c.id === found.card.courseId);
-	return cardDetail(found, all.map((f) => f.card), history, mediaResolver(deps.mediaDir), course);
+	// the cards waiting in Deleted are no siblings of a live card
+	return cardDetail(found, all.filter((f) => f.deletionId === undefined).map((f) => f.card), history, mediaResolver(deps.mediaDir), course);
+}
+
+/** A card that waits in Deleted cannot be changed: it is view-only until it is restored. */
+const IN_DELETED = "This card is in Deleted. Restore it to change it.";
+const SOME_IN_DELETED = "Some of these cards are in Deleted. Restore them to change them.";
+function inDeleted(ids: readonly string[], deps: BrowseDeps): boolean {
+	if (!deps.deletions) return false;
+	const listed = new Set(deps.deletions.readEntries().flatMap((e) => e.cards.map((c) => c.id)));
+	return ids.some((id) => listed.has(id));
 }
 
 /**
@@ -101,7 +126,7 @@ export function editCard(input: Record<string, unknown>, now: Date = new Date(),
 	const id = input.id;
 	if (typeof id !== "string" || id === "") throw new StudyInputError("A card id is required", 400);
 	const card = deps.store.readCards().find((c) => c.id === id);
-	if (!card) throw new StudyInputError("Unknown card", 404);
+	if (!card) throw new StudyInputError(inDeleted([id], deps) ? IN_DELETED : "Unknown card", 404);
 
 	const has = (key: string) => input[key] !== undefined;
 	if (!["fields", "tags", "course", "subdeck", "importance", "exams"].some(has)) throw new StudyInputError("Nothing to change", 400);
@@ -270,6 +295,9 @@ export function bulkCards(input: Record<string, unknown>, now: Date = new Date()
 	if (cause !== undefined && (action !== "delete" || !(BULK_DELETION_CAUSES as readonly unknown[]).includes(cause))) {
 		throw new StudyInputError(action === "delete" ? "cause must be cards-screen, duplicates or archive" : "cause is only for delete", 400);
 	}
+
+	// a card in Deleted is view-only: every action but the Undo of a delete refuses it, and nothing is changed
+	if (action !== "restore" && known.length < ids.length && inDeleted(ids.filter((id) => !live.has(id)), deps)) throw new StudyInputError(SOME_IN_DELETED, 400);
 
 	if (action === "restore") {
 		const back = deps.store.restoreCards(ids);
