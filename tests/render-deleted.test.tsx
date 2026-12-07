@@ -1,0 +1,365 @@
+/**
+ * The Deleted tab of the Archive screen (2026-12), in a live linkedom page with the server's answers faked: the groups (day · course ·
+ * what, then the cause), Restore all, Show cards with a single Restore, the confirm before Delete for good, lessons (their own delete
+ * dialog) and PDFs. Also the Library's "Delete" on a PDF, the sidebar's short lesson confirm and the changed dialog texts.
+ */
+import { dom } from "./helpers/linkedom-page.ts";
+import React, { act } from "react";
+(globalThis as Record<string, unknown>).React = React;
+
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { createRoot, type Root } from "react-dom/client";
+import { ArchiveView } from "../components/archive/archive-view.tsx";
+import { DeleteCardsDialog } from "../components/cards/delete-cards-dialog.tsx";
+import { CreateView } from "../components/create/create-view.tsx";
+import { DeleteLessonConfirm } from "../components/delete-lesson-confirm.tsx";
+import type { DeletedGroup } from "../src/core/contracts/deleted.ts";
+
+const originalFetch = globalThis.fetch;
+let root: Root | undefined;
+let host: HTMLDivElement | undefined;
+let groups: DeletedGroup[];
+let calls: Array<{ method: string; url: string; body: Record<string, unknown> | null }>;
+let studyEvents = 0;
+let failNext: { match: RegExp; status: number; error: string } | null = null;
+
+const group = (over: Partial<DeletedGroup> & { deletionId: string }): DeletedGroup => ({
+	at: "2026-12-03T10:00:00.000Z",
+	cause: "cards-screen",
+	causeLabel: "Deleted on the Cards screen",
+	courseId: "anat",
+	course: "Anatomy",
+	cards: [],
+	lessons: [],
+	pdfs: [],
+	...over,
+});
+const cardsOf = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `c${i + 1}`, question: `Question ${i + 1}` }));
+const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
+
+const onStudyChanged = () => void studyEvents++;
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+beforeEach(() => {
+	calls = [];
+	studyEvents = 0;
+	failNext = null;
+	groups = [
+		group({ deletionId: "d1", cards: cardsOf(3) }),
+		group({ deletionId: "d2", cause: "lesson", causeLabel: "Lesson deleted", lessons: [{ id: "chat_1", title: "The heart in one hour" }], at: "2026-12-02T10:00:00.000Z" }),
+		group({ deletionId: "d3", cause: "pdf", causeLabel: "PDF deleted", courseId: null, course: "No course", pdfs: [{ id: "lec_1", title: "Heart notes" }], at: "2026-12-01T10:00:00.000Z" }),
+		group({ deletionId: "d4", cause: "duplicates", causeLabel: "Duplicates removed", courseId: "phys", course: "Physiology", cards: [{ id: "x1", question: "What is the GFR?" }], at: "2026-11-30T10:00:00.000Z" }),
+	];
+	window.addEventListener("lh:study-changed", onStudyChanged);
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = new URL(String(input), "http://test");
+		const method = init?.method ?? "GET";
+		const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+		calls.push({ method, url: `${url.pathname}${url.search}`, body });
+		if (failNext && failNext.match.test(url.pathname)) {
+			const f = failNext;
+			failNext = null;
+			return json({ error: f.error }, f.status);
+		}
+		if (url.pathname === "/api/deleted") return json({ groups });
+		if (url.pathname === "/api/deleted/restore" || url.pathname === "/api/deleted/purge") {
+			const gone = new Set([...((body?.cards as string[] | undefined) ?? []), ...((body?.lessons as string[] | undefined) ?? []), ...((body?.pdfs as string[] | undefined) ?? [])]);
+			groups = groups
+				.map((g) => ({ ...g, cards: g.cards.filter((c) => !gone.has(c.id)), lessons: g.lessons.filter((l) => !gone.has(l.id)), pdfs: g.pdfs.filter((p) => !gone.has(p.id)) }))
+				.filter((g) => g.cards.length + g.lessons.length + g.pdfs.length > 0);
+			return json({ ok: true });
+		}
+		const del = /^\/api\/chats\/([^/]+)$/.exec(url.pathname);
+		if (del && method === "DELETE") {
+			groups = groups.filter((g) => !g.lessons.some((l) => l.id === del[1]));
+			return json({ ok: true, mode: url.searchParams.get("mode"), graphRevision: 7 });
+		}
+		if (url.pathname === "/api/chats") return json({ chats: [] });
+		if (url.pathname === "/api/archive/cards") return json({ cards: [] });
+		if (url.pathname === "/api/archive/exams") return json({ exams: [] });
+		if (url.pathname === "/api/archive/pdfs") return json({ sources: [] });
+		if (url.pathname === "/api/study/courses") return json({ courses: [] });
+		if (url.pathname === "/api/archive/courses") return json({ courses: [] });
+		return json({ error: "not faked" }, 404);
+	}) as typeof fetch;
+});
+
+afterEach(async () => {
+	globalThis.fetch = originalFetch;
+	window.removeEventListener("lh:study-changed", onStudyChanged);
+	if (root) await act(async () => root!.unmount());
+	host?.remove();
+	root = host = undefined;
+});
+
+const $ = (testid: string) => document.querySelector(`[data-testid="${testid}"]`) as HTMLElement | null;
+const $$ = (testid: string) => [...document.querySelectorAll(`[data-testid="${testid}"]`)] as HTMLElement[];
+const settle = (ms = 40) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const click = async (el: Element | null | undefined) => {
+	assert.ok(el, "the element to click exists");
+	await act(async () => {
+		(el as HTMLElement).dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
+	});
+	await settle(60);
+};
+async function mount(node: React.ReactNode) {
+	host = document.createElement("div");
+	document.body.append(host);
+	root = createRoot(host);
+	await act(async () => root!.render(node));
+	await settle(80);
+}
+const openDeleted = async () => {
+	await mount(<ArchiveView />);
+	await click($("archive-tab-deleted"));
+};
+/** Leaves the screen and opens it again (the list is read afresh). */
+const reopen = async () => {
+	await act(async () => root!.unmount());
+	host!.remove();
+	await openDeleted();
+};
+const posted = (url: string) => calls.filter((c) => c.url === url && c.method === "POST").map((c) => c.body);
+
+describe("the Deleted tab", () => {
+	it("is the last tab, the screen still opens on Lessons, and the tab counts the groups", async () => {
+		await mount(<ArchiveView />);
+		const tabs = [...document.querySelectorAll('[role="tab"]')].map((t) => t.getAttribute("data-testid"));
+		assert.equal(tabs.at(-1), "archive-tab-deleted");
+		assert.equal($("archive-tab-lessons")!.getAttribute("aria-selected"), "true");
+		assert.match($("archive-tab-deleted")!.textContent!, /4/);
+		assert.equal($("deleted-group"), null, "not shown until the tab is chosen");
+	});
+
+	it("lists the groups: day · course · what on the first line, the cause on the second", async () => {
+		await openDeleted();
+		assert.equal($$("deleted-group").length, 4);
+		assert.deepEqual($$("deleted-group-title").map((t) => t.textContent), [
+			`${day("2026-12-03T10:00:00.000Z")} · Anatomy · 3 cards`,
+			`${day("2026-12-02T10:00:00.000Z")} · Anatomy · The heart in one hour`,
+			`${day("2026-12-01T10:00:00.000Z")} · No course · Heart notes`,
+			`${day("2026-11-30T10:00:00.000Z")} · Physiology · 1 card`,
+		]);
+		assert.deepEqual($$("deleted-group-cause").map((t) => t.textContent), ["Deleted on the Cards screen", "Lesson deleted", "PDF deleted", "Duplicates removed"]);
+		assert.equal($$("deleted-restore-all").length, 2, "card groups only");
+		assert.equal($$("deleted-lesson-restore").length, 1);
+		assert.equal($$("deleted-pdf-restore").length, 1);
+		assert.equal($("deleted-cards"), null, "the cards are folded until Show cards");
+	});
+
+	it("says what Deleted is for when it is empty", async () => {
+		groups = [];
+		await openDeleted();
+		assert.equal($("archive-empty-deleted")!.textContent, "Nothing in Deleted. Deleted cards, lessons and PDFs wait here until you restore them or delete them for good.");
+	});
+
+	it("Restore all brings the group's cards back, the list is read again and the other screens hear of it", async () => {
+		await openDeleted();
+		await click($$("deleted-restore-all")[0]);
+		assert.deepEqual(posted("/api/deleted/restore"), [{ cards: ["c1", "c2", "c3"] }]);
+		assert.equal($$("deleted-group").length, 3);
+		assert.equal(studyEvents, 1);
+		assert.match($("archive-tab-deleted")!.textContent!, /3/);
+	});
+
+	it("Show cards lists the questions and a single Restore brings back just that card", async () => {
+		await openDeleted();
+		await click($$("deleted-show-cards")[0]);
+		assert.deepEqual($$("deleted-card-question").map((q) => q.textContent), ["Question 1", "Question 2", "Question 3"]);
+		await click($$("deleted-card-restore")[1]);
+		assert.deepEqual(posted("/api/deleted/restore"), [{ cards: ["c2"] }]);
+		assert.deepEqual($$("deleted-card-question").map((q) => q.textContent), ["Question 1", "Question 3"], "the group stays open, one card fewer");
+		await click($$("deleted-show-cards")[0]);
+		assert.equal($("deleted-cards"), null, "toggled shut");
+	});
+
+	it("Delete for good asks first, names the count, and Cancel changes nothing", async () => {
+		await openDeleted();
+		await click($$("deleted-purge")[0]);
+		assert.equal($("deleted-purge-text")!.textContent, "Delete 3 cards for good? They cannot be brought back in the app.");
+		await click($("deleted-purge-confirm-cancel"));
+		assert.equal($("deleted-purge-confirm-dialog"), null);
+		assert.deepEqual(posted("/api/deleted/purge"), []);
+		assert.equal($$("deleted-group").length, 4);
+	});
+
+	it("after the confirmation the cards are deleted for good, the group is gone and the other screens hear of it", async () => {
+		await openDeleted();
+		await click($$("deleted-purge")[0]);
+		await click($("deleted-purge-confirm-confirm"));
+		assert.deepEqual(posted("/api/deleted/purge"), [{ cards: ["c1", "c2", "c3"] }]);
+		assert.equal($("deleted-purge-confirm-dialog"), null);
+		assert.equal($$("deleted-group").length, 3);
+		assert.equal(studyEvents, 1);
+	});
+
+	it("words the confirm for one card in the singular", async () => {
+		await openDeleted();
+		await click($$("deleted-purge")[1]);
+		assert.equal($("deleted-purge-text")!.textContent, "Delete this card for good? It cannot be brought back in the app.");
+	});
+
+	it("a lesson: Restore, and Delete for good opens the usual delete dialog (with the graph question) and, once deleted, the list is read again", async () => {
+		await openDeleted();
+		await click($("deleted-lesson-restore"));
+		assert.deepEqual(posted("/api/deleted/restore"), [{ lessons: ["chat_1"] }]);
+		assert.equal($("deleted-lesson"), null);
+
+		groups = [group({ deletionId: "d2", cause: "lesson", causeLabel: "Lesson deleted", lessons: [{ id: "chat_1", title: "The heart in one hour" }] })];
+		await reopen();
+		let revision = 0;
+		const onRevision = (e: Event) => void (revision = (e as CustomEvent<{ revision: number }>).detail.revision);
+		window.addEventListener("lh:graph-revision", onRevision);
+		await click($("deleted-lesson-purge"));
+		assert.ok($("delete-session-dialog"), "the existing DeleteSessionDialog");
+		assert.match($("session-name-code")!.textContent!, /The heart in one hour/);
+		assert.ok($(("delete-traces")), "it asks about the graph traces");
+		await click($("delete-confirm"));
+		window.removeEventListener("lh:graph-revision", onRevision);
+		assert.ok(calls.some((c) => c.method === "DELETE" && c.url === "/api/chats/chat_1?mode=preserve-graph"));
+		assert.equal($("delete-session-dialog"), null);
+		assert.equal($$("deleted-group").length, 0);
+		assert.ok($("archive-empty-deleted"));
+		assert.equal(revision, 7);
+		assert.equal(studyEvents >= 1, true);
+	});
+
+	it("a PDF: Restore, and Delete for good confirms with the PDF's name and says its cards stay", async () => {
+		await openDeleted();
+		await click($("deleted-pdf-purge"));
+		assert.equal($("deleted-purge-text")!.textContent, "Delete Heart notes for good? The PDF and its pages are removed; its cards stay.");
+		await click($("deleted-purge-confirm-confirm"));
+		assert.deepEqual(posted("/api/deleted/purge"), [{ pdfs: ["lec_1"] }]);
+		assert.equal($("deleted-pdf"), null);
+		groups = [group({ deletionId: "d3", cause: "pdf", causeLabel: "PDF deleted", courseId: null, course: "No course", pdfs: [{ id: "lec_2", title: "Lungs" }] })];
+		await reopen();
+		await click($("deleted-pdf-restore"));
+		assert.deepEqual(posted("/api/deleted/restore").at(-1), { pdfs: ["lec_2"] });
+	});
+
+	it("shows the server's message when a restore fails and keeps the list", async () => {
+		await openDeleted();
+		failNext = { match: /restore/, status: 500, error: "Something broke" };
+		await click($$("deleted-restore-all")[0]);
+		assert.match($("deleted-error")!.textContent!, /Something broke/);
+		assert.equal($$("deleted-group").length, 4);
+	});
+});
+
+describe("the sidebar's short lesson delete confirm", () => {
+	const chat = { id: "chat 1", title: "The heart in one hour" };
+
+	it("says where the lesson goes, and Cancel deletes nothing", async () => {
+		let closed = 0;
+		await mount(<DeleteLessonConfirm chat={chat} onClose={() => void closed++} onDeleted={() => {}} />);
+		assert.equal($("lesson-delete-confirm-text")!.textContent, "Delete The heart in one hour? It moves to Deleted in the Archive; you can restore it or delete it for good there.");
+		assert.equal($("lesson-delete-confirm-cancel")!.textContent, "Cancel");
+		assert.equal($("lesson-delete-confirm-confirm")!.textContent, "Delete");
+		await click($("lesson-delete-confirm-cancel"));
+		assert.equal(closed, 1);
+		assert.deepEqual(calls, []);
+	});
+
+	it("Delete sends PUT deleted:true and tells the sidebar", async () => {
+		const done: string[] = [];
+		await mount(<DeleteLessonConfirm chat={chat} onClose={() => {}} onDeleted={(id) => void done.push(id)} />);
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			calls.push({ method: init?.method ?? "GET", url: String(input), body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+			return json({ deleted: true });
+		}) as typeof fetch;
+		await click($("lesson-delete-confirm-confirm"));
+		assert.deepEqual(calls, [{ method: "PUT", url: "/api/chats/chat%201/deleted", body: { deleted: true } }]);
+		assert.deepEqual(done, ["chat 1"]);
+	});
+
+	it("shows the server's line on a 409 and stays open", async () => {
+		const done: string[] = [];
+		await mount(<DeleteLessonConfirm chat={chat} onClose={() => {}} onDeleted={(id) => void done.push(id)} />);
+		globalThis.fetch = (async () => json({ error: "A turn is running in this session — try again when it finishes", code: "turn_in_flight" }, 409)) as typeof fetch;
+		await click($("lesson-delete-confirm-confirm"));
+		assert.match($("lesson-delete-confirm-error")!.textContent!, /A turn is running/);
+		assert.deepEqual(done, []);
+		assert.ok($("lesson-delete-confirm-dialog"));
+	});
+
+	it("is what the sidebar's Delete… opens — not the graph dialog any more", () => {
+		const source = fs.readFileSync(new URL("../components/sidebar.tsx", import.meta.url), "utf-8");
+		assert.match(source, /<DeleteLessonConfirm/);
+		assert.doesNotMatch(source, /DeleteSessionDialog/);
+	});
+});
+
+describe("the Library's Delete on a PDF", () => {
+	const pdf = (id: string, title: string) => ({ id, title, pages: 3, courseId: null, needsCards: true });
+	let sources: ReturnType<typeof pdf>[];
+	const server = () => {
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			const method = init?.method ?? "GET";
+			calls.push({ method, url, body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null });
+			if (failNext && failNext.match.test(url)) {
+				const f = failNext;
+				failNext = null;
+				return json({ error: f.error }, f.status);
+			}
+			const put = /^\/api\/library\/([^/]+)\/deleted$/.exec(url);
+			if (put && method === "PUT") {
+				sources = sources.filter((s) => s.id !== decodeURIComponent(put[1]!));
+				return json({ source: {} });
+			}
+			if (url === "/api/library") return json({ sources });
+			if (url === "/api/create/courses") return json({ courses: [] });
+			if (url === "/api/create/jobs") return json({ jobs: [] });
+			return json({ error: `unexpected ${url}` }, 404);
+		}) as typeof fetch;
+	};
+	beforeEach(() => {
+		sources = [pdf("lec1", "Slides 4"), pdf("lec 2", "Slides 5")];
+		server();
+	});
+
+	it("has a Delete button next to Archive; it asks first and names where the PDF goes", async () => {
+		await mount(<CreateView />);
+		assert.equal($$("create-lecture-delete").length, 2);
+		await click($$("create-lecture-delete")[1]);
+		assert.equal($("lecture-delete-text")!.textContent, "Delete Slides 5? It moves to Deleted in the Archive; its cards stay. You can restore it or delete it for good there.");
+		await click($("lecture-delete-cancel"));
+		assert.equal($("lecture-delete-dialog"), null);
+		assert.equal(calls.some((c) => c.method === "PUT"), false);
+		assert.equal($$("create-lecture").length, 2);
+	});
+
+	it("Delete sends PUT deleted:true for that PDF and the list is read again without it", async () => {
+		await mount(<CreateView />);
+		await click($$("create-lecture-delete")[1]);
+		await click($("lecture-delete-confirm"));
+		const put = calls.find((c) => c.method === "PUT")!;
+		assert.equal(put.url, "/api/library/lec%202/deleted");
+		assert.deepEqual(put.body, { deleted: true });
+		assert.equal($("lecture-delete-dialog"), null);
+		assert.equal($$("create-lecture").length, 1);
+		assert.match($("create-lecture")!.textContent ?? "", /Slides 4/);
+	});
+
+	it("keeps the dialog open with the server's message when it fails", async () => {
+		await mount(<CreateView />);
+		await click($("create-lecture-delete"));
+		failNext = { match: /deleted$/, status: 404, error: "Unknown PDF" };
+		await click($("lecture-delete-confirm"));
+		assert.match($("lecture-delete-error")!.textContent!, /Unknown PDF/);
+		assert.equal($$("create-lecture").length, 2);
+	});
+});
+
+describe("the changed dialog texts", () => {
+	it("the Cards screen's delete dialog points to Deleted in the Archive (one card: restore it)", async () => {
+		await mount(<DeleteCardsDialog count={3} busy={false} onClose={() => {}} onConfirm={() => {}} />);
+		assert.match($("cards-delete-dialog")!.textContent!, /Their review history stays; you can undo this right after or restore them from Deleted in the Archive\./);
+		await act(async () => root!.unmount());
+		host!.remove();
+		await mount(<DeleteCardsDialog count={1} busy={false} onClose={() => {}} onConfirm={() => {}} />);
+		assert.match($("cards-delete-dialog")!.textContent!, /Their review history stays; you can undo this right after or restore it from Deleted in the Archive\./);
+	});
+});

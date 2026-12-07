@@ -92,7 +92,10 @@ export function getLecture(id: string): LectureSource | null {
 export function removeLecture(id: string): boolean {
 	running.get(id)?.abort();
 	running.delete(id);
-	return stores.libraryStore.remove(id);
+	const removed = stores.libraryStore.remove(id);
+	// deleted for good: it no longer waits in Deleted (the cards made from it stay)
+	if (removed) stores.deletionLog.logPurged({ pdfs: [id] });
+	return removed;
 }
 
 export interface StartOutlineOptions {

@@ -56,6 +56,9 @@ export interface ChatRecord {
 	/** When the learner put the lesson in the archive (Learnbox 2.0, 2026-11): it is out of the session list, the Today plan, the course pages and the
 	 *  graph until it is restored; nothing of it is deleted. Absent = not archived. */
 	archivedAt?: string;
+	/** When the learner deleted the lesson (2026-12): it waits in Deleted in the Archive, out of every list, until it is restored or deleted for good.
+	 *  Its knowledge stays in the graph meanwhile. Absent = not deleted. */
+	deletedAt?: string;
 	/** The exam whose archiving put the lesson away (2026-12): restoring that exam brings it back. Absent = put away by hand (or not archived). */
 	archivedByExam?: string;
 	/** Append-only usage log (observability, 2026-09): one entry per model
@@ -311,6 +314,8 @@ export interface ChatSummary {
 	doneAt?: string;
 	/** When the lesson went into the archive (record field, see ChatRecord). */
 	archivedAt?: string;
+	/** When the lesson was deleted (record field, see ChatRecord). */
+	deletedAt?: string;
 	/** The exam that put it there (record field, see ChatRecord). */
 	archivedByExam?: string;
 	/** How far the lesson's plan is: steps reached (the current one and those left behind) of all steps. Absent while the

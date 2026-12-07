@@ -32,11 +32,11 @@ export interface TodayDeps {
 
 export const defaultTodayDeps = (): TodayDeps => ({
 	study: defaultStudyDeps(),
-	// archived lessons (2026-11) are out of the plan and the course pages
-	chats: () => stores.chatStore.listChats().filter((c) => !c.archivedAt),
+	// archived lessons (2026-11) and deleted ones (2026-12) are out of the plan and the course pages
+	chats: () => stores.chatStore.listChats().filter((c) => !c.archivedAt && !c.deletedAt),
 	jobs: () => listCreateJobs(),
-	// archived PDFs (2026-12) are out of the plan and the course pages too
-	lectures: () => listLecturesWithCourses().filter((l) => !l.archivedAt),
+	// archived and deleted PDFs (2026-12) are out of the plan and the course pages too
+	lectures: () => listLecturesWithCourses().filter((l) => !l.archivedAt && !l.deletedAt),
 	quizzes: (courseId) => quizRuns(courseId, { quizzes: quizStore }),
 });
 

@@ -14,8 +14,9 @@ export async function GET(req: Request) {
 	// Lessons in the archive (2026-11) are left out — the list every screen reads — unless `?archived=only` asks for exactly those (the Archive screen).
 	const onlyArchived = new URL(req.url).searchParams.get("archived") === "only";
 	// The lessons of a course in the archive (2026-12) go with it: they are out of the default list, not stamped themselves.
+	// Deleted lessons (2026-12) wait in the Archive's Deleted tab (GET /api/deleted) and are in neither list.
 	const gone = archivedCourseIds();
-	const chats: ChatListItem[] = listChats().filter((c) => Boolean(c.archivedAt) === onlyArchived && (onlyArchived || !c.courseId || !gone.has(c.courseId))).map((c) => ({
+	const chats: ChatListItem[] = listChats().filter((c) => !c.deletedAt && Boolean(c.archivedAt) === onlyArchived && (onlyArchived || !c.courseId || !gone.has(c.courseId))).map((c) => ({
 		...c,
 		busy: isTurnRunning(c.id),
 		compacting: compactionInFlight(c.id),

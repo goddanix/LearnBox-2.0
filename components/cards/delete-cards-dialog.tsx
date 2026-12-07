@@ -34,7 +34,7 @@ export function DeleteCardsDialog({ count, busy, onClose, onConfirm }: { count: 
 					{count === 1 ? "Delete this card?" : `Delete ${count} cards?`}
 				</h2>
 				<p className="mt-2 text-sm text-muted-foreground">
-					{count === 1 ? "The card leaves your collection." : `The ${count} cards leave your collection.`} Their review history stays, and you can undo this right after.
+					{count === 1 ? "The card leaves your collection." : `The ${count} cards leave your collection.`} Their review history stays; you can undo this right after or restore {count === 1 ? "it" : "them"} from Deleted in the Archive.
 				</p>
 				<p className="mt-2 text-sm text-muted-foreground">Your phone drops {count === 1 ? "it" : "them"} at its next update; answers it gave for {count === 1 ? "it" : "them"} in the meantime are skipped.</p>
 				<div className="mt-4 flex justify-end gap-2">

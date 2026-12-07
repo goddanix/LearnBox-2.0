@@ -13,24 +13,29 @@ import { parseCardQuery } from "../core/card-query.ts";
 import type { CardBulkResult, CardCreated, CardDetail, CardDuplicates, CardFacets, CardList, CardSortDir, CardSortKey } from "../core/contracts/cards.ts";
 import { CARD_SORT_KEYS } from "../core/contracts/cards.ts";
 import { BULK_MAX, bulkEdit, isBulkAction, isImportance, TAGS_MAX, tagList, withImportance, withOwnExams, withPlace, withTags, type BulkEdit, type Importance } from "../core/card-change.ts";
+import { BULK_DELETION_CAUSES, type DeletionCause } from "../core/contracts/deleted.ts";
 import type { StudyCourse } from "../core/contracts/study.ts";
 import { NEW_FIELD_MAX_CHARS, newNoteCards } from "../core/card-new.ts";
 import { applyStudyCardChange, StudyInputError } from "../core/study-engine.ts";
 import { DUPLICATE_DEFAULT_THRESHOLD, DUPLICATE_MIN_THRESHOLD, findStudyDuplicates } from "../core/study-dedupe.ts";
 import { clockAt, groupReviews } from "../core/study-queue.ts";
 import { createStore } from "../store/create.ts";
+import type { DeletionLog } from "../core/ports.ts";
 import { stores } from "./stores.ts";
 import { mediaResolver, resolveSubdeck, type StudyDeps } from "./study.ts";
 
 export interface BrowseDeps extends StudyDeps {
 	/** Create job id → name of the PDF it was made from. */
 	jobNames: () => Map<string, string>;
+	/** The log of what waits in Deleted; absent = deleting and restoring is not logged (a caller that has none, like a test's own ledgers). */
+	deletions?: DeletionLog;
 }
 
 export const defaultBrowseDeps = (): BrowseDeps => ({
 	store: stores.studyStore,
 	mediaDir: PATHS.studyMedia,
 	jobNames: () => new Map(createStore.list().map((j) => [j.id, j.name])),
+	deletions: stores.deletionLog,
 });
 
 function facts(now: Date, deps: BrowseDeps, opts: { withArchivedCourses?: boolean } = {}) {
@@ -244,7 +249,7 @@ function bulkEditOf(input: Record<string, unknown>, action: BulkEdit["action"], 
  * phone, but kept), delete, and restore (the Undo of delete). Everything is checked first,
  * the changed cards are written in ONE write, and a card that is already as asked is left alone. An id no card has is counted as
  * missing, not an error (the screen may be a little behind). Deleting tombstones the cards: their reviews stay, and `restore` brings
- * them back as they were. The phone drops deleted cards at its next update; what it answered for them in the meantime is skipped and
+ * them back as they were. A delete with a `cause` (cards-screen / duplicates) is also logged in Deleted (src/server/deleted.ts); a restore clears them from it. The phone drops deleted cards at its next update; what it answered for them in the meantime is skipped and
  * counted there (core/phone-sync.ts).
  */
 export function bulkCards(input: Record<string, unknown>, now: Date = new Date(), deps: BrowseDeps = defaultBrowseDeps()): CardBulkResult {
@@ -253,13 +258,21 @@ export function bulkCards(input: Record<string, unknown>, now: Date = new Date()
 	const ids = idList(input.ids);
 	const live = new Map(deps.store.readCards().map((c) => [c.id, c]));
 	const known = ids.filter((id) => live.has(id));
+	// `cause` says a person deleted these cards (cards screen, duplicates dialog): they wait in Deleted. Without one it is machine use and nothing is logged.
+	const cause = input.cause;
+	if (cause !== undefined && (action !== "delete" || !(BULK_DELETION_CAUSES as readonly unknown[]).includes(cause))) {
+		throw new StudyInputError(action === "delete" ? "cause must be cards-screen or duplicates" : "cause is only for delete", 400);
+	}
 
 	if (action === "restore") {
 		const back = deps.store.restoreCards(ids);
+		// the Undo buttons also clear the cards from Deleted
+		deps.deletions?.logRestored({ cards: back });
 		return { action, changed: back.length, unchanged: known.length, missing: ids.length - back.length - known.length };
 	}
 	if (action === "delete") {
 		for (const id of known) deps.store.removeCard(id);
+		if (cause !== undefined) deps.deletions?.logDeleted({ cause: cause as DeletionCause, cards: known.map((id) => ({ id, courseId: live.get(id)!.courseId })) });
 		return { action, changed: known.length, unchanged: 0, missing: ids.length - known.length };
 	}
 

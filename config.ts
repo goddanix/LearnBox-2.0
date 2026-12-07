@@ -176,3 +176,6 @@ export const STUDY_FILES = {
 	cards: path.join(PATHS.study, "cards.jsonl"),
 	reviews: path.join(PATHS.study, "reviews.jsonl"),
 } as const;
+
+/** What waits in Deleted (core/contracts/deleted.ts): data/study/deletions.jsonl, append-only, exclusively src/store/deletions.ts's. */
+export const DELETIONS_FILE = path.join(PATHS.study, "deletions.jsonl");

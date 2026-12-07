@@ -66,6 +66,7 @@ export function createMemoryStudyStore(init: MemoryStudyInit = {}, onChange?: (c
 			if (back.length > 0) tell({ kind: "cards", cards: [...back] });
 			return back.map((c) => c.id);
 		},
+		readRemovedCards: (ids) => ids.flatMap((id) => (graveyard.has(id) && !cards.has(id) ? [graveyard.get(id)!] : [])),
 		readCards: () => [...cards.values()],
 
 		appendReview(review) {

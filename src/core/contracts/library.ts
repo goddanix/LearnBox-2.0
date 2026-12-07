@@ -64,6 +64,9 @@ export interface LectureSource {
 	archivedAt?: string;
 	/** The exam whose archiving put the PDF away: restoring that exam brings it back. Absent = put away by hand (or not archived). */
 	archivedByExam?: string;
+	/** When the learner deleted the PDF (2026-12): it waits in Deleted in the Archive, hidden everywhere like an archived one, until it is restored
+	 *  or deleted for good. Its cards stay in studying. Absent = not deleted. */
+	deletedAt?: string;
 }
 
 export type LibraryErrorCode = "empty" | "not_pdf" | "too_large" | "unreadable";

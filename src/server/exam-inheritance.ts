@@ -77,6 +77,7 @@ export function inheritingStudyStore(base: StudyStore, src: InheritanceSources):
 		upsertCards: (cards) => base.upsertCards(stamp(cards)),
 		removeCard: (id) => base.removeCard(id),
 		restoreCards: (ids) => base.restoreCards(ids),
+		readRemovedCards: (ids) => base.readRemovedCards(ids),
 		readCards: () => base.readCards(),
 		appendReview: (review) => base.appendReview(review),
 		appendReviews: (reviews) => base.appendReviews(reviews),

@@ -177,7 +177,7 @@ export function CardsView({ initialQuery = "" }: { initialQuery?: string }) {
 		if (ids.length === 0 || bulkBusy) return;
 		setBulkBusy(true);
 		try {
-			const result = await api<CardBulkResult>("/api/cards/bulk", postJson({ ...body, ids }));
+			const result = await api<CardBulkResult>("/api/cards/bulk", postJson({ ...body, ...(body.action === "delete" ? { cause: "cards-screen" } : {}), ids }));
 			setNotice({ text: bulkNotice(result), undo: undoOf(result, ids) });
 			window.dispatchEvent(new Event(STUDY_CHANGED));
 		} catch (e) {

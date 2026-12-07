@@ -144,7 +144,7 @@ describe("Delete selected — the Create page's draft list", () => {
 		const list = $("jobs-delete-list")!.textContent ?? "";
 		assert.match(list, /Skull try 1 .* 8 drafts, 3 cards in your collection/);
 		assert.match(list, /Skull try 2 .* 6 drafts, 2 cards in your collection/);
-		assert.match($("jobs-delete-dialog")!.textContent ?? "", /5 cards made from them leave your collection too — their review history stays/);
+		assert.match($("jobs-delete-dialog")!.textContent ?? "", /5 cards made from them leave your collection too and wait in Deleted in the Archive — their review history stays/);
 		await click($("jobs-delete-cancel"));
 		assert.equal($("jobs-delete-dialog"), null);
 		assert.equal(sent.some((s) => s.method === "POST"), false, "nothing was sent");

@@ -674,7 +674,7 @@ describe("actions on many cards", () => {
 		await click($("cards-bulk-delete"));
 		await click($("cards-delete-confirm"));
 		await settle(80);
-		assert.deepEqual(posts.at(-1), { action: "delete", ids: ["c1", "c2", "c5"] });
+		assert.deepEqual(posts.at(-1), { action: "delete", cause: "cards-screen", ids: ["c1", "c2", "c5"] });
 		assert.equal(dialog(), null);
 		assert.equal(deps.store.readCards().length, CARDS.length - 3);
 		assert.deepEqual(rowIds().sort(), ["c3", "c4", "c6", "c7"], "gone from the table");
@@ -897,7 +897,7 @@ describe("the duplicates dialog", () => {
 		await click($("cards-dupes-delete"));
 		await click($("cards-delete-confirm"));
 		await settle(80);
-		assert.deepEqual(posts.at(-1), { action: "delete", ids: ["d1"] });
+		assert.deepEqual(posts.at(-1), { action: "delete", cause: "duplicates", ids: ["d1"] });
 		assert.equal(live("d1"), undefined);
 		assert.ok(live("c1"), "the keeper stays");
 		assert.equal($("cards-delete-dialog"), null);
@@ -927,7 +927,7 @@ describe("the duplicates dialog", () => {
 		await click($("cards-dupes-delete"));
 		await click($("cards-delete-confirm"));
 		await settle(80);
-		assert.deepEqual(posts.at(-1), { action: "delete", ids: ["d1"] });
+		assert.deepEqual(posts.at(-1), { action: "delete", cause: "duplicates", ids: ["d1"] });
 		assert.ok(live("d2") && live("d3") && live("d4"), "the group kept whole is untouched");
 	});
 

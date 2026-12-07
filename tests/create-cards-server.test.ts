@@ -21,6 +21,7 @@ import { ONE_SUBDECK_MESSAGE } from "../src/core/run-subdeck.ts";
 import type { Box, PageLayout, PageLine } from "../src/core/contracts/page-layout.ts";
 import type { LibraryStore } from "../src/core/ports.ts";
 import { StudyInputError } from "../src/core/study-engine.ts";
+import { createDeletionLog } from "../src/store/deletions.ts";
 import { getCardPage } from "../src/server/card-pages.ts";
 import { addPageCard } from "../src/server/card-page-add.ts";
 import { redrawMasks, undoRedraw } from "../src/server/card-redraw.ts";
@@ -1985,6 +1986,29 @@ describe("duplicate gaps of whole-figure cards", () => {
 		assert.deepEqual([card(3).deleted, mine().length], [true, 0]);
 		await restoreCardGaps(id, "p003-c01", undefined, deps);
 		assert.deepEqual([card(3).deleted, mine().map((c) => c.id).sort()], [false, ids]);
+	});
+
+	it("the course page's removal logs the collection's cards it deleted in Deleted — one entry, cause duplicate-gaps — and nothing else does", async () => {
+		const { deps, id, another, study } = await gapJob(SKULL, {}, undefined, "cardio");
+		const second = await another();
+		adoptCards(second, { courseId: "cardio", cardIds: ["p003-c01"] }, deps);
+		const mine = () => study.readCards().filter((c) => c.origin.kind === "pdf" && c.origin.jobId === second && c.origin.draftId === "p003-c01");
+		const ids = mine().map((c) => c.id).sort();
+		assert.ok(ids.length >= 1);
+		const log = createDeletionLog(path.join(root, `deleted-${Math.random().toString(36).slice(2)}.jsonl`));
+		// the job-level removal and the gap editor's own removals are machine paths: nothing is logged (this job's card is another one)
+		await removeGapDuplicates(id, [{ keep: "p001-c01#1", remove: ["p002-c01#1"] }], { ...deps, deletions: log });
+		assert.deepEqual(log.readEntries(), []);
+		await removeCourseGapDuplicates("cardio", [{ keep: `${id}|p001-c01#1`, remove: [`${second}|p003-c01#1`, `${second}|p003-c01#2`] }], { ...deps, deletions: log });
+		assert.deepEqual(mine(), [], "the collection's cards of that figure are deleted");
+		const entries = log.readEntries();
+		assert.equal(entries.length, 1);
+		assert.equal(entries[0]!.cause, "duplicate-gaps");
+		assert.deepEqual(entries[0]!.cards.map((c) => c.id).sort(), ids);
+		assert.ok(entries[0]!.cards.every((c) => c.courseId === "cardio"));
+		// a removal that deletes no collection card logs nothing
+		await removeCourseGapDuplicates("cardio", [{ keep: `${id}|p001-c01#1`, remove: [`${second}|p001-c01#1`] }], { ...deps, deletions: log });
+		assert.equal(log.readEntries().length, 1);
 	});
 
 	it("changes nothing while one of the pages is busy", async () => {

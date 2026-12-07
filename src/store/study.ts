@@ -165,6 +165,23 @@ function foldLastWins<T extends { id: string }>(
 	return out;
 }
 
+/** The last full record of every wanted card whose last line is a tombstone, in first-appearance order. */
+function removedCards(file: string, ids: readonly string[]): StudyCard[] {
+	const wanted = new Set(ids);
+	if (wanted.size === 0) return [];
+	// the last full record of every wanted card, and whether a tombstone came after it
+	const last = new Map<string, { card: StudyCard; deleted: boolean }>();
+	for (const line of readRawLines(file)) {
+		if (isTombstone(line)) {
+			const was = last.get(line.id);
+			if (was) was.deleted = true;
+		} else if (isCard(line) && wanted.has(line.id)) {
+			last.set(line.id, { card: line, deleted: false });
+		}
+	}
+	return [...last.values()].filter((v) => v.deleted).map((v) => v.card);
+}
+
 // ─── the port implementation ────────────────────────────────────────────────
 
 export function createStudyStore(files: StudyFiles): StudyStore {
@@ -189,22 +206,11 @@ export function createStudyStore(files: StudyFiles): StudyStore {
 			appendLines(files.cards, [{ id, deleted: true } satisfies Tombstone]);
 		},
 		restoreCards(ids) {
-			const wanted = new Set(ids);
-			if (wanted.size === 0) return [];
-			// the last full record of every wanted card, and whether a tombstone came after it
-			const last = new Map<string, { card: StudyCard; deleted: boolean }>();
-			for (const line of readRawLines(files.cards)) {
-				if (isTombstone(line)) {
-					const was = last.get(line.id);
-					if (was) was.deleted = true;
-				} else if (isCard(line) && wanted.has(line.id)) {
-					last.set(line.id, { card: line, deleted: false });
-				}
-			}
-			const back = [...last.values()].filter((v) => v.deleted).map((v) => v.card);
+			const back = removedCards(files.cards, ids);
 			appendLines(files.cards, back);
 			return back.map((c) => c.id);
 		},
+		readRemovedCards: (ids) => removedCards(files.cards, ids),
 		readCards() {
 			return foldLastWins(readRawLines(files.cards), isCard);
 		},

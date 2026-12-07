@@ -32,6 +32,7 @@ import type {
 	TurnUsage,
 	NotesSource,
 } from "./contracts.ts";
+import type { DeletedRef, DeletionCause, DeletionEntry } from "./contracts/deleted.ts";
 import type { CardPageResult, DedupeCache } from "./contracts/create-cards.ts";
 import type { LessonPageResult } from "./contracts/create-lesson.ts";
 import type { MobileConfig, MobileDevice } from "./contracts/mobile.ts";
@@ -79,6 +80,9 @@ export interface ChatStore {
 	/** Put a lesson in the archive, or take it back out (Learnbox 2.0, 2026-11). Not conversation activity: updatedAt stays put.
 	 *  `byExam`: the exam whose archiving puts it there (2026-12, `archivedByExam`); taking it back out clears that too. */
 	setChatArchived(id: string, archived: boolean, byExam?: string): ChatRecord;
+	/** Move a lesson to Deleted (stamped; deleting twice keeps the first stamp), or bring it back (2026-12). Not conversation activity: updatedAt
+	 *  stays put. The record and its knowledge in the graph are kept; only "delete for good" (`deleteChat`) removes them. */
+	setChatDeleted(id: string, deleted: boolean): ChatRecord;
 	/** Remember flashcards made from this lesson (ids added to `madeCardIds`, once each; Slice 9c).
 	 *  Like a rename it is not conversation activity: updatedAt stays put. Null for an unknown id. */
 	linkCards(id: string, cardIds: readonly string[]): ChatRecord | null;
@@ -308,6 +312,8 @@ export interface StudyStore {
 	 * were never gone. A card that is live already, or that never existed, is left out. Returns the ids that came back.
 	 */
 	restoreCards(ids: readonly string[]): string[];
+	/** The last full record of each of these cards that is deleted now (its tombstone is its last line) — what the Deleted list shows. Live or unknown ids are left out. */
+	readRemovedCards(ids: readonly string[]): StudyCard[];
 	/** Every live card, folded last-wins, in first-appearance order. */
 	readCards(): StudyCard[];
 
@@ -317,6 +323,20 @@ export interface StudyStore {
 	appendReviews(reviews: readonly StudyReview[]): void;
 	/** Every review line in append order. */
 	readReviews(): StudyReview[];
+}
+
+// ─── DeletionLog — what waits in Deleted (data/study/deletions.jsonl) ────────
+// Append-only: one line per user deletion action, later lines that take items off the list again (core/deletions.ts folds them).
+
+export interface DeletionLog {
+	/** Log one deletion action; with nothing in it nothing is written and null comes back. */
+	logDeleted(input: { cause: DeletionCause; cards?: readonly DeletedRef[]; lessons?: readonly DeletedRef[]; pdfs?: readonly DeletedRef[] }, now?: Date): DeletionEntry | null;
+	/** Take items off the list because they are back. */
+	logRestored(items: { cards?: readonly string[]; lessons?: readonly string[]; pdfs?: readonly string[] }, now?: Date): void;
+	/** Take items off the list because they are gone for good (a deleted card's tombstone stays; the app offers no restore afterwards). */
+	logPurged(items: { cards?: readonly string[]; lessons?: readonly string[]; pdfs?: readonly string[] }, now?: Date): void;
+	/** What still waits in Deleted, the newest deletion first. */
+	readEntries(): DeletionEntry[];
 }
 
 // ─── CreateStore — Create jobs and their drafts (data/create) ────────────────

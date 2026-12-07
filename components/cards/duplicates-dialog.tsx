@@ -95,7 +95,7 @@ export function DuplicatesDialog({ courses, defaultCourseId, onClose }: { course
 		if (ids.length === 0 || busy) return;
 		setBusy(true);
 		try {
-			const out = await api<CardBulkResult>("/api/cards/bulk", postJson({ action, ids }));
+			const out = await api<CardBulkResult>("/api/cards/bulk", postJson({ action, ids, ...(action === "delete" ? { cause: "duplicates" } : {}) }));
 			setNotice({ text: bulkNotice(out), undo: action === "delete" && out.changed > 0 ? ids : null });
 			window.dispatchEvent(new Event(STUDY_CHANGED));
 			await scan(courseId, threshold);

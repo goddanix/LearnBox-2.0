@@ -427,7 +427,7 @@ export async function removeGapsOf(
 	id: string,
 	plan: ReadonlyMap<string, ReadonlyMap<number, string>>,
 	deps: CardsDeps = defaultCardsDeps(),
-	opts: { draftsOnly?: boolean } = {},
+	opts: { draftsOnly?: boolean; onStudyGone?: (ids: string[]) => void } = {},
 ): Promise<{ removed: number; cardsGone: number; studyRemoved: number }> {
 	const pages = [...new Set([...plan.keys()].flatMap((cardId) => pageOfCardId(cardId) ?? []))].sort((a, b) => a - b);
 	const claims: ReturnType<typeof claimPage>[] = [];
@@ -436,6 +436,7 @@ export async function removeGapsOf(
 		let removed = 0;
 		let cardsGone = 0;
 		let studyRemoved = 0;
+		const studyGone: string[] = []; // the collection's cards tombstoned here (`onStudyGone` tells the caller, which decides whether they are logged)
 		for (const { job, result } of claims) {
 			let touched = false;
 			for (const card of result.cards) {
@@ -456,6 +457,7 @@ export async function removeGapsOf(
 					const byGap = gapCardsOf(job, card, deps.study.readCards());
 					const out = followInCollection(job, card, { removed: gone, added: [], moved: [], renamed: [] }, deps);
 					studyRemoved += out.counts.removed;
+					studyGone.push(...out.undo.removed);
 					for (const r of card.removedGaps ?? []) {
 						const study = gone.includes(r.n) ? byGap.get(r.n - 1) : undefined;
 						if (study && !r.studyCardId) r.studyCardId = study.id;
@@ -464,6 +466,7 @@ export async function removeGapsOf(
 			}
 			if (touched) savePage(id, result, deps);
 		}
+		if (studyGone.length > 0) opts.onStudyGone?.(studyGone);
 		return { removed, cardsGone, studyRemoved };
 	} finally {
 		for (const claim of claims) claim.release();

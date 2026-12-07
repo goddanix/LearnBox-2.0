@@ -168,7 +168,8 @@ export function useLectureLibrary(enabled = true) {
 	const remove = useCallback(
 		async (id: string) => {
 			try {
-				await fetch(`/api/library/${id}`, { method: "DELETE" });
+				// the PDF moves to Deleted in the Archive (2026-12); deleting it for good happens there
+				await fetch(`/api/library/${id}/deleted`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deleted: true }) });
 			} finally {
 				await refresh();
 			}

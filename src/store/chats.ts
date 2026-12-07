@@ -243,6 +243,19 @@ function setChatArchived(id: string, archived: boolean, byExam?: string, now: Da
 	return record;
 }
 
+/** The learner's delete for lessons (2026-12): the lesson moves to Deleted (stamped) or comes back. Nothing is removed — the record and the
+ *  lesson's knowledge in the graph stay until "delete for good" (`deleteChat`). Not conversation activity (updatedAt stays put);
+ *  chats-changed announces the list shape. Deleting twice keeps the first stamp. */
+function setChatDeleted(id: string, deleted: boolean, now: Date = new Date()): ChatRecord {
+	const record = getChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	if (deleted) record.deletedAt = record.deletedAt ?? now.toISOString();
+	else delete record.deletedAt;
+	writeChat(record);
+	emit("chats-changed", {});
+	return record;
+}
+
 /** Remember flashcards made from a lesson (Slice 9c): the ids join `madeCardIds`, once each. Not
  *  conversation activity (updatedAt stays put); chats-changed announces the list shape. */
 function linkCards(id: string, cardIds: readonly string[]): ChatRecord | null {
@@ -292,6 +305,7 @@ export const chatStore: ChatStore = {
 	setChatExams,
 	setChatDone,
 	setChatArchived,
+	setChatDeleted,
 	linkCards,
 	deleteChat,
 	appendTurnUsage,

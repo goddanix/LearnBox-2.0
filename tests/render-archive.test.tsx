@@ -107,6 +107,7 @@ beforeEach(() => {
 			courseRows = courseRows.filter((c) => c.id !== putCourse[1]);
 			return json({ ok: true });
 		}
+		if (url.pathname === "/api/deleted") return json({ groups: [] }); // the Deleted tab has its own tests (render-deleted.test.tsx)
 		if (url.pathname === "/api/archive/exams") return json({ exams: examRows });
 		if (url.pathname === "/api/archive/pdfs") return json({ sources: pdfRows });
 		const putExam = /^\/api\/study\/courses\/([^/]+)\/exams\/([^/]+)\/archive$/.exec(url.pathname);

@@ -23,6 +23,7 @@ export * from "./exam-archive.ts";
 export * from "./course-archive.ts";
 export * from "./cards.ts";
 export * from "./archive.ts";
+export * from "./deleted.ts";
 export * from "./card-pages.ts";
 export * from "./card-redraw.ts";
 export * from "./card-gaps.ts";

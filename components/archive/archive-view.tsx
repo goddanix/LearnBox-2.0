@@ -3,21 +3,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArchiveRestoreIcon } from "lucide-react";
+import { DeletedTab } from "@/components/archive/deleted-tab";
 import { SidebarToggle } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section";
 import { postJson, studyApi } from "@/components/study/api";
 import { examLabel } from "@/components/today/course-style";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { ArchivedCardRow, ArchivedCards, ArchivedCourseRow, ArchivedCourses, ArchivedExamRow, ArchivedExams, ChatListItem, LectureSource, StudyCourseSummary } from "@/src/core";
+import type { ArchivedCardRow, ArchivedCards, ArchivedCourseRow, ArchivedCourses, ArchivedExamRow, ArchivedExams, ChatListItem, DeletedGroup, DeletedList, LectureSource, StudyCourseSummary } from "@/src/core";
 
-type Tab = "courses" | "exams" | "lessons" | "pdfs" | "cards";
+type Tab = "courses" | "exams" | "lessons" | "pdfs" | "cards" | "deleted";
 const TABS: ReadonlyArray<readonly [Tab, string]> = [
 	["courses", "Courses"],
 	["exams", "Exams"],
 	["lessons", "Lessons"],
 	["pdfs", "PDFs"],
 	["cards", "Cards"],
+	["deleted", "Deleted"],
 ];
 const noun = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -25,8 +27,8 @@ const day = (iso: string | undefined) => (iso ? new Date(iso).toLocaleDateString
 
 /**
  * The Archive screen: what the learner put away, in tabs — courses (2026-12), exams, lessons, PDFs and cards — each newest first with the course, the day it
- * went in and "Restore". An exam comes back with exactly what went with it (2026-12). A lesson can also be opened. Nothing is deleted from
- * here (that is the sidebar's and the Cards screen's job).
+ * went in and "Restore". An exam comes back with exactly what went with it (2026-12). A lesson can also be opened. Deleted things wait in the
+ * last tab, Deleted (components/archive/deleted-tab.tsx), until they are restored or deleted for good.
  */
 export function ArchiveView() {
 	const [tab, setTab] = useState<Tab>("lessons");
@@ -35,25 +37,28 @@ export function ArchiveView() {
 	const [exams, setExams] = useState<ArchivedExamRow[] | null>(null);
 	const [archivedCourses, setArchivedCourses] = useState<ArchivedCourseRow[] | null>(null);
 	const [pdfs, setPdfs] = useState<LectureSource[] | null>(null);
+	const [deleted, setDeleted] = useState<DeletedGroup[] | null>(null);
 	const [courses, setCourses] = useState<StudyCourseSummary[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [busyId, setBusyId] = useState<string | null>(null);
 
 	const load = useCallback(async () => {
 		try {
-			const [chatList, cardList, courseList, examList, pdfList, archivedCourseList] = await Promise.all([
+			const [chatList, cardList, courseList, examList, pdfList, archivedCourseList, deletedList] = await Promise.all([
 				studyApi<{ chats?: ChatListItem[] }>("/api/chats?archived=only"),
 				studyApi<ArchivedCards>("/api/archive/cards"),
 				studyApi<{ courses?: StudyCourseSummary[] }>("/api/study/courses?archived=include"),
 				studyApi<ArchivedExams>("/api/archive/exams"),
 				studyApi<{ sources: LectureSource[] }>("/api/archive/pdfs"),
 				studyApi<ArchivedCourses>("/api/archive/courses"),
+				studyApi<DeletedList>("/api/deleted"),
 			]);
 			setLessons([...(chatList.chats ?? [])].sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? "")));
 			setCards(cardList.cards);
 			setExams(examList.exams);
 			setPdfs(pdfList.sources);
 			setArchivedCourses(archivedCourseList.courses);
+			setDeleted(deletedList.groups);
 			setCourses(courseList.courses ?? []);
 			setError(null);
 		} catch (e) {
@@ -89,7 +94,7 @@ export function ArchiveView() {
 	const restoreCourse = (course: ArchivedCourseRow) =>
 		restore(course.id, () => studyApi(`/api/study/courses/${encodeURIComponent(course.id)}/archive`, { ...postJson({ archived: false }), method: "PUT" }));
 	const restorePdf = (pdf: LectureSource) => restore(pdf.id, () => studyApi(`/api/library/${encodeURIComponent(pdf.id)}/archive`, { ...postJson({ archived: false }), method: "PUT" }));
-	const counts: Record<Tab, number | undefined> = { courses: archivedCourses?.length, exams: exams?.length, lessons: lessons?.length, pdfs: pdfs?.length, cards: cards?.length };
+	const counts: Record<Tab, number | undefined> = { courses: archivedCourses?.length, exams: exams?.length, lessons: lessons?.length, pdfs: pdfs?.length, cards: cards?.length, deleted: deleted?.length };
 
 	return (
 		<div className="flex h-dvh flex-col" data-testid="archive-view">
@@ -156,6 +161,8 @@ export function ArchiveView() {
 							))}
 						</ul>
 					)
+				) : tab === "deleted" ? (
+					<DeletedTab groups={deleted} onChanged={load} />
 				) : tab === "exams" ? (
 					exams === null ? (
 						<p className="p-6 text-sm text-muted-foreground">Loading…</p>

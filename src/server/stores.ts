@@ -8,6 +8,7 @@
 
 import { chatStore } from "../store/chats.ts";
 import { createStore } from "../store/create.ts";
+import { deletionLog } from "../store/deletions.ts";
 import { graphStore } from "../store/graph.ts";
 import { jobStore } from "../store/jobs.ts";
 import { libraryStore } from "../store/library.ts";
@@ -23,6 +24,7 @@ const studyStore = inheritingStudyStore(plainStudyStore, { create: createStore, 
 export const stores = {
 	chatStore,
 	createStore,
+	deletionLog,
 	graphStore,
 	jobStore,
 	libraryStore,

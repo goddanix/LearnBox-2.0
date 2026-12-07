@@ -11,7 +11,7 @@ import { getHeadless } from "../agent/subagents/headless.ts";
 import { pdfExtract, pdfPageLines, type PdfTextLine } from "../agent/subagents/pdf-ops.ts";
 import { CreateInputError, type CreateJob, type CreateJobSummary, type LectureSource } from "../core/contracts.ts";
 import { countPages, parseModelJson } from "../core/create.ts";
-import type { CreateStore, LibraryStore, StudyStore } from "../core/ports.ts";
+import type { CreateStore, DeletionLog, LibraryStore, StudyStore } from "../core/ports.ts";
 import { addLecture } from "./library.ts";
 import { stores } from "./stores.ts";
 
@@ -19,6 +19,8 @@ export interface CreateDeps {
 	create: CreateStore;
 	library: LibraryStore;
 	study: StudyStore;
+	/** What waits in Deleted; absent = the cards a call deletes are not logged (a test's own deps). */
+	deletions?: DeletionLog;
 	ask: AskClaude;
 	/** One page as PNG bytes. */
 	renderPage: (pdfPath: string, page: number) => Promise<Uint8Array>;
@@ -36,6 +38,7 @@ export const defaultCreateDeps = (): CreateDeps => ({
 	create: stores.createStore,
 	library: stores.libraryStore,
 	study: stores.studyStore,
+	deletions: stores.deletionLog,
 	ask: askClaude,
 	renderPage: async (pdfPath, page) => {
 		const [rendered] = await getHeadless().renderPdfPages(pdfPath, [page], { dpi: 150 });

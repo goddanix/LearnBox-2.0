@@ -20,6 +20,9 @@ export interface ExamArchiveDeps {
 
 export const defaultExamArchiveDeps = (): ExamArchiveDeps => ({ study: stores.studyStore, library: stores.libraryStore, chats: stores.chatStore });
 
+/** Lessons and PDFs the learner deleted (2026-12) wait in Deleted: the exam archive neither counts nor moves them. */
+const notDeleted = (item: { deletedAt?: string }): boolean => !item.deletedAt;
+
 function courseAndExam(courseId: string, examId: string, deps: Pick<ExamArchiveDeps, "study">): { course: StudyCourse; exam: StudyExam } {
 	const course = deps.study.readCourses().find((c) => c.id === courseId);
 	if (!course) throw new StudyInputError("Unknown course", 404);
@@ -29,7 +32,7 @@ function courseAndExam(courseId: string, examId: string, deps: Pick<ExamArchiveD
 }
 
 function targets(course: StudyCourse, examId: string, deps: ExamArchiveDeps) {
-	return examArchiveTargets(course, examId, { cards: deps.study.readCards(), lessons: deps.chats.listChats(), pdfs: deps.library.list() });
+	return examArchiveTargets(course, examId, { cards: deps.study.readCards(), lessons: deps.chats.listChats().filter(notDeleted), pdfs: deps.library.list().filter(notDeleted) });
 }
 
 /** What would go into the archive with the exam now (the course page asks before archiving an exam early). Reads only. */
@@ -73,9 +76,9 @@ export function restoreExam(courseId: string, examId: string, now: Date = new Da
 	});
 	const cards = deps.study.readCards().filter((c) => c.courseId === courseId && cameWithExam(c, examId));
 	if (cards.length > 0) deps.study.upsertCards(cards.map((c) => cardRestored(c, now)));
-	const lessons = deps.chats.listChats().filter((l) => cameWithExam(l, examId));
+	const lessons = deps.chats.listChats().filter((l) => notDeleted(l) && cameWithExam(l, examId));
 	for (const lesson of lessons) deps.chats.setChatArchived(lesson.id, false);
-	const pdfs = deps.library.list().filter((p) => cameWithExam(p, examId));
+	const pdfs = deps.library.list().filter((p) => notDeleted(p) && cameWithExam(p, examId));
 	for (const pdf of pdfs) deps.library.update(pdf.id, { archivedAt: undefined, archivedByExam: undefined });
 	return { cards: cards.length, lessons: lessons.length, pdfs: pdfs.length };
 }
@@ -83,8 +86,8 @@ export function restoreExam(courseId: string, examId: string, now: Date = new Da
 /** The exams in the archive, the one put away last first, each with the cards, lessons and PDFs still in the archive because of it. */
 export function archivedExams(deps: ExamArchiveDeps = defaultExamArchiveDeps()): ArchivedExams {
 	const cards = deps.study.readCards();
-	const lessons = deps.chats.listChats();
-	const pdfs = deps.library.list();
+	const lessons = deps.chats.listChats().filter(notDeleted);
+	const pdfs = deps.library.list().filter(notDeleted);
 	const count = (items: readonly { archivedAt?: string; archivedByExam?: string }[], examId: string) => items.filter((i) => cameWithExam(i, examId)).length;
 	const exams: ArchivedExamRow[] = [];
 	for (const course of deps.study.readCourses()) {
@@ -122,6 +125,6 @@ export function setLectureArchived(id: string, archived: boolean, now: Date = ne
 export function archivedLectures(deps: Pick<ExamArchiveDeps, "library"> = defaultExamArchiveDeps()): LectureSource[] {
 	return deps.library
 		.list()
-		.filter((p) => p.archivedAt)
+		.filter((p) => p.archivedAt && !p.deletedAt)
 		.sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? "") || a.title.localeCompare(b.title));
 }

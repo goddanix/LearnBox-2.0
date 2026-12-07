@@ -1,7 +1,7 @@
 /**
  * /api/library — the lecture library's transport (Learnbox, 2026-10).
  *
- *   GET   → { sources }: every stored lecture that is not in the archive (2026-12; those are /api/archive/pdfs), newest first,
+ *   GET   → { sources }: every stored lecture that is not in the archive (2026-12; those are /api/archive/pdfs) and not deleted (those wait in /api/deleted), newest first,
  *           each with its course (and subdeck) if it has one
  *   POST  → multipart form data (field "files", PDFs): one result per file,
  *           in request order. A file that cannot be stored (not a PDF,
@@ -25,9 +25,9 @@ interface UploadResult {
 }
 
 export async function GET() {
-	// the PDFs of a course in the archive (2026-12) go with it
+	// the PDFs of a course in the archive (2026-12) go with it; deleted ones wait in /api/deleted
 	const gone = archivedCourseIds();
-	return Response.json({ sources: listLecturesWithCourses().filter((s) => !s.archivedAt && !(s.courseId && gone.has(s.courseId))) });
+	return Response.json({ sources: listLecturesWithCourses().filter((s) => !s.archivedAt && !s.deletedAt && !(s.courseId && gone.has(s.courseId))) });
 }
 
 export async function POST(request: Request) {

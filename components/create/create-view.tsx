@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArchiveIcon, FileUpIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import { CardsJobDetail } from "@/components/create/cards-job-detail";
 import { ConfirmDialog } from "@/components/create/confirm-dialog";
+import { DeleteLectureDialog } from "@/components/create/delete-lecture-dialog";
 import { JobDetail } from "@/components/create/job-detail";
 import { LegacyImport } from "@/components/create/legacy-import";
 import { LectureCourse } from "@/components/create/lecture-course";
@@ -56,6 +57,8 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [deleting, setDeleting] = useState(false);
 	const [deletedNote, setDeletedNote] = useState<string | null>(null);
+	// The PDF whose "Delete" is waiting for its confirmation (it moves to Deleted in the Archive).
+	const [deletingLecture, setDeletingLecture] = useState<LectureSource | null>(null);
 
 	const loadJobs = useCallback(async () => {
 		try {
@@ -303,6 +306,9 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 									<Button variant="ghost" size="sm" onClick={() => void archiveLecture(l.id)} title="Put the PDF into the archive; its cards are learned on" data-testid="create-lecture-archive">
 										<ArchiveIcon /> Archive
 									</Button>
+									<Button variant="ghost" size="sm" onClick={() => setDeletingLecture(l)} title="Move the PDF to Deleted in the Archive; its cards stay" data-testid="create-lecture-delete">
+										<Trash2Icon /> Delete
+									</Button>
 								</div>
 							))}
 						</section>
@@ -379,6 +385,16 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 					</>
 				)}
 			</div>
+			{deletingLecture && (
+				<DeleteLectureDialog
+					lecture={deletingLecture}
+					onClose={() => setDeletingLecture(null)}
+					onDeleted={() => {
+						setDeletingLecture(null);
+						void loadLectures();
+					}}
+				/>
+			)}
 			{confirmDelete && doomed.length > 0 && (
 				<ConfirmDialog
 					testid="jobs-delete"
@@ -401,7 +417,7 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 						The {doomed.length === 1 ? "job" : "jobs"} and {doomed.length === 1 ? "its" : "their"} drafts and pictures are gone for good.{" "}
 						{doomedCards === 0
 							? "No card in your collection comes from them."
-							: `The ${plural(doomedCards, "card")} made from ${doomed.length === 1 ? "it" : "them"} leave${doomedCards === 1 ? "s" : ""} your collection too — their review history stays.`}
+							: `The ${plural(doomedCards, "card")} made from ${doomed.length === 1 ? "it" : "them"} leave${doomedCards === 1 ? "s" : ""} your collection too and wait in Deleted in the Archive — their review history stays.`}
 					</p>
 					{doomedCards > 0 && <p>Your phone drops {doomedCards === 1 ? "it" : "them"} at its next update; answers it gave for {doomedCards === 1 ? "it" : "them"} in the meantime are skipped.</p>}
 				</ConfirmDialog>

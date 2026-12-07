@@ -10,6 +10,7 @@
  * Obsidian notes per topic (slice 6), and the audio summaries (slice 7).
  */
 
+import type { DeletedRef } from "../core/contracts/deleted.ts";
 import { examChoices } from "../core/exams.ts";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -396,11 +397,15 @@ export async function removeCourseGapDuplicates(
 	let removed = 0;
 	let cardsGone = 0;
 	let studyRemoved = 0;
+	const courseOf = new Map(deps.study.readCards().map((c) => [c.id, c.courseId]));
+	const gone: DeletedRef[] = [];
 	for (const [jobId, plan] of plans) {
-		const done = await removeGapsOf(jobId, plan, deps);
+		const done = await removeGapsOf(jobId, plan, deps, { onStudyGone: (ids) => gone.push(...ids.map((id) => ({ id, courseId: courseOf.get(id) ?? courseId }))) });
 		removed += done.removed;
 		cardsGone += done.cardsGone;
 		studyRemoved += done.studyRemoved;
 	}
+	// the collection's cards whose last gap went wait in Deleted (only this course-page action logs; the editor's own removals do not)
+	deps.deletions?.logDeleted({ cause: "duplicate-gaps", cards: gone });
 	return { removed, cardsGone, studyRemoved };
 }
