@@ -132,12 +132,12 @@ function setup(ask: AskClaude = async () => json({}), uploadedPdfText: CourseDep
 describe("subjects as the Create area sees them", () => {
 	it("lists the subjects with their topics, PDFs and drafts", () => {
 		const { deps, study, addJob } = setup();
-		study.upsertCourse({ id: "cardio", name: "Cardiology", bufferDays: 5, createdAt: NOW.toISOString(), topics: ["Heart failure"], strictTopics: true, deadline: "2026-12-01" });
+		study.upsertCourse({ id: "cardio", name: "Cardiology", bufferDays: 5, createdAt: NOW.toISOString(), topics: ["Heart failure"], strictTopics: true });
 		addJob("Lecture 1", "cardio", { 1: [card("p001-c01", 1, "a", "b"), card("p001-c02", 1, "c", "d")] });
 		addJob("Lecture 2", "cardio", { 1: [card("p001-c01", 1, "e", "f")] });
 		addJob("Other", undefined, { 1: [card("p001-c01", 1, "g", "h")] });
 		const views = listCourseViews(deps);
-		assert.deepEqual(views.find((v) => v.id === "cardio"), { id: "cardio", name: "Cardiology", topics: ["Heart failure"], strict: true, deadline: "2026-12-01", jobs: 2, drafts: 3, subdecks: [{ name: "Heart failure", total: 0, unseen: 0, active: true }] });
+		assert.deepEqual(views.find((v) => v.id === "cardio"), { id: "cardio", name: "Cardiology", topics: ["Heart failure"], strict: true, jobs: 2, drafts: 3, subdecks: [{ name: "Heart failure", total: 0, unseen: 0, active: true }] });
 		assert.deepEqual(views.find((v) => v.id === "renal"), { id: "renal", name: "Renal", topics: [], strict: false, jobs: 0, drafts: 0, subdecks: [] });
 		assert.throws(() => getCourseView("nope", deps), (e) => e instanceof CreateInputError && e.status === 404);
 	});

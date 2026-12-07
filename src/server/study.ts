@@ -26,7 +26,7 @@ import type { MediaResolver } from "../core/study-render.ts";
 import { isCourseColor } from "../core/course-color.ts";
 import { MIX_MAX, groupReviews } from "../core/study-queue.ts";
 import { SUBDECKS_MAX, cleanSubdeckName, courseSubdecks, declaredSubdecks, findSubdeck } from "../core/subdecks.ts";
-import { studyStore } from "../store/study.ts";
+import { stores } from "./stores.ts";
 
 export { StudyInputError };
 export type { StudyCardAction };
@@ -36,7 +36,7 @@ export interface StudyDeps {
 	mediaDir: string;
 }
 
-const defaultDeps = (): StudyDeps => ({ store: studyStore, mediaDir: PATHS.studyMedia });
+const defaultDeps = (): StudyDeps => ({ store: stores.studyStore, mediaDir: PATHS.studyMedia });
 export const defaultStudyDeps = defaultDeps;
 
 const MIME: Record<string, string> = {
@@ -82,26 +82,22 @@ export function mediaResolver(mediaDir: string): MediaResolver {
 	};
 }
 
-/** A deadline from a request: empty / null / absent = none; anything else must be a real calendar day. */
-function parseDeadline(raw: unknown): string | undefined {
-	if (raw === undefined || raw === null || raw === "") return undefined;
+/** A calendar day from a request ("YYYY-MM-DD", a real day), else a 400 naming `what`. */
+export function parseDay(raw: unknown, what: string): string {
 	const day = typeof raw === "string" ? raw : "";
 	const real = /^\d{4}-\d{2}-\d{2}$/.test(day) && new Date(`${day}T00:00:00Z`).toISOString().startsWith(day);
-	if (!real) throw new StudyInputError("The deadline must be a calendar date (YYYY-MM-DD)", 400);
+	if (!real) throw new StudyInputError(`${what} must be a calendar date (YYYY-MM-DD)`, 400);
 	return day;
 }
 
-/** Add a course (Fach) by name; its id is the name's slug. A name that is taken, or a
- *  date that is not a real calendar day, is refused. */
-export function createStudyCourse(
-	input: { name?: unknown; deadline?: unknown; bufferDays?: unknown },
-	now: Date = new Date(),
-	deps: StudyDeps = defaultDeps(),
-): StudyCourse {
+/** The legacy buffer every course record still carries (an older app version refuses a course without it; it is not read any more). */
+const LEGACY_BUFFER_DAYS = 5;
+
+/** Add a course (Fach) by name; its id is the name's slug. A name that is taken is refused. A course has no date: its exams are
+ *  added on its page (2026-12). */
+export function createStudyCourse(input: { name?: unknown }, now: Date = new Date(), deps: StudyDeps = defaultDeps()): StudyCourse {
 	const name = typeof input.name === "string" ? input.name.trim().replace(/\s+/g, " ") : "";
 	if (name.length === 0 || name.length > 80) throw new StudyInputError("A course needs a name of 1-80 characters", 400);
-	const deadline = parseDeadline(input.deadline);
-	const buffer = typeof input.bufferDays === "number" && Number.isFinite(input.bufferDays) ? Math.trunc(input.bufferDays) : 5;
 	const id = courseSlug(name);
 	if (deps.store.readCourses().some((c) => c.id === id || c.name.toLowerCase() === name.toLowerCase())) {
 		throw new StudyInputError(`A course called "${name}" already exists`, 400);
@@ -109,19 +105,17 @@ export function createStudyCourse(
 	const course: StudyCourse = {
 		id,
 		name,
-		...(deadline ? { deadline } : {}),
-		bufferDays: Math.min(60, Math.max(0, buffer)),
+		bufferDays: LEGACY_BUFFER_DAYS,
 		createdAt: now.toISOString(),
 	};
 	deps.store.upsertCourse(course);
 	return course;
 }
 
-/** What the course page may change about a course. A field that is absent stays; `deadline`, `newPerDay`, `mixNew`, `mixLearning` and `color` may be null (= none / automatic / the default). */
+/** What the course page may change about a course. A field that is absent stays; `newPerDay`, `mixNew`, `mixLearning` and `color` may be null (= automatic / the default).
+ *  The exams have their own calls (server/exams.ts). */
 export interface CourseSettingsInput {
 	name?: unknown;
-	deadline?: unknown;
-	bufferDays?: unknown;
 	newPerDay?: unknown;
 	mixNew?: unknown;
 	mixLearning?: unknown;
@@ -130,17 +124,17 @@ export interface CourseSettingsInput {
 
 /** The fields of the body that are course settings (the rest of a PATCH body is about subdecks). */
 export function hasCourseSettings(input: Record<string, unknown>): boolean {
-	return ["name", "deadline", "bufferDays", "newPerDay", "mixNew", "mixLearning", "color"].some((k) => k in input);
+	return ["name", "newPerDay", "mixNew", "mixLearning", "color"].some((k) => k in input);
 }
 
 /**
- * Change a course's own settings: name, exam date, buffer days, new cards a day (null = automatic), the study order's two
- * numbers (null = the default) and colour (null = the automatic one). The id stays, so everything that points at the course keeps working. A name that another course has, a
- * date that is not a real day, a number out of range or a colour outside the palette is a 400; an unknown course a 404.
+ * Change a course's own settings: name, new cards a day (null = automatic), the study order's two numbers (null = the default) and
+ * colour (null = the automatic one). The id stays, so everything that points at the course keeps working. A name that another course
+ * has, a number out of range or a colour outside the palette is a 400; an unknown course a 404.
  */
 export function updateCourseSettings(courseId: string, input: CourseSettingsInput, deps: StudyDeps = defaultDeps()): StudyCourse {
 	const course = requireCourse(courseId, deps);
-	const { deadline: _deadline, newPerDay: _newPerDay, mixNew: _mixNew, mixLearning: _mixLearning, color: _color, ...rest } = course;
+	const { newPerDay: _newPerDay, mixNew: _mixNew, mixLearning: _mixLearning, color: _color, ...rest } = course;
 	let name = course.name;
 	if (input.name !== undefined) {
 		name = typeof input.name === "string" ? input.name.trim().replace(/\s+/g, " ") : "";
@@ -148,12 +142,6 @@ export function updateCourseSettings(courseId: string, input: CourseSettingsInpu
 		if (deps.store.readCourses().some((c) => c.id !== courseId && c.name.toLowerCase() === name.toLowerCase())) {
 			throw new StudyInputError(`A course called "${name}" already exists`, 400);
 		}
-	}
-	const deadline = input.deadline === undefined ? course.deadline : parseDeadline(input.deadline);
-	let bufferDays = course.bufferDays;
-	if (input.bufferDays !== undefined) {
-		if (typeof input.bufferDays !== "number" || !Number.isFinite(input.bufferDays)) throw new StudyInputError("bufferDays must be a number", 400);
-		bufferDays = Math.min(60, Math.max(0, Math.trunc(input.bufferDays)));
 	}
 	let newPerDay = course.newPerDay;
 	if (input.newPerDay !== undefined) {
@@ -179,8 +167,6 @@ export function updateCourseSettings(courseId: string, input: CourseSettingsInpu
 	const next: StudyCourse = {
 		...rest,
 		name,
-		bufferDays,
-		...(deadline ? { deadline } : {}),
 		...(newPerDay !== undefined ? { newPerDay } : {}),
 		...(mixNew !== undefined ? { mixNew } : {}),
 		...(mixLearning !== undefined ? { mixLearning } : {}),

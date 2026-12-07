@@ -57,6 +57,8 @@ export interface LectureSource {
 	courseId?: string | null;
 	/** The subdeck of that course the PDF is for (only with a course). */
 	subdeck?: string;
+	/** The exams of that course the PDF is for (2026-12); the cards made from it belong to them too (StudyCard.inheritedExams). Absent = none. */
+	exams?: string[];
 }
 
 export type LibraryErrorCode = "empty" | "not_pdf" | "too_large" | "unreadable";

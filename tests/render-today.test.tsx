@@ -64,7 +64,7 @@ const course = (over: Partial<TodayCourse> = {}): TodayCourse => ({
 	id: "anat",
 	name: "Anatomy",
 	color: "orange",
-	deadline: "2026-11-12",
+	nextExam: { id: "e1", name: "Anatomy exam", date: "2026-11-12", daysLeft: 2, bufferDays: 0 },
 	daysLeft: 2,
 	total: 612,
 	learned: 306,
@@ -99,14 +99,14 @@ describe("TodayView", () => {
 	}
 
 	it("shows a coloured card per course with exam, progress and the cards task", async () => {
-		fakeToday({ courses: [course(), course({ id: "bio", name: "Biology", color: "aqua", deadline: undefined, daysLeft: null, total: 87, learned: 0 })] });
+		fakeToday({ courses: [course(), course({ id: "bio", name: "Biology", color: "aqua", nextExam: undefined, daysLeft: null, total: 87, learned: 0 })] });
 		await mount(<TodayView rendering={false} />);
 		const cards = $$("today-course");
 		assert.equal(cards.length, 2);
 		assert.equal(cards[0]!.getAttribute("data-color"), "orange");
 		assert.equal(cards[1]!.getAttribute("data-color"), "aqua");
-		assert.match($("today-course-exam", cards[0]!)!.textContent!, /Exam .*12.* · in 2 days/);
-		assert.equal($("today-course-exam", cards[1]!)!.textContent, "No exam date");
+		assert.match($("today-course-exam", cards[0]!)!.textContent!, /^Anatomy exam · .*12.* · in 2 days$/);
+		assert.equal($("today-course-exam", cards[1]!)!.textContent, "No exam ahead");
 		assert.equal($("today-course-learned", cards[0]!)!.textContent, "306 of 612 learned");
 		assert.match($("today-course-bar", cards[0]!)!.getAttribute("style")!, /width:\s*50%/);
 		assert.match($("today-course-bar", cards[1]!)!.getAttribute("style")!, /width:\s*0%/);
@@ -177,12 +177,12 @@ describe("TodayView", () => {
 	});
 
 	it("offers a practice quiz in the buffer days before the exam, right after the cards", async () => {
-		fakeToday({ courses: [course({ daysLeft: 3, tasks: [{ kind: "cards", due: 4, fresh: 0 }, { kind: "exam", daysLeft: 3 }] })] });
+		fakeToday({ courses: [course({ daysLeft: 3, tasks: [{ kind: "cards", due: 4, fresh: 0 }, { kind: "exam", daysLeft: 3, exam: "Anatomy exam" }] })] });
 		await mount(<TodayView rendering={false} />);
 		const rows = $$("today-task");
 		assert.deepEqual(rows.map((r) => r.getAttribute("data-kind")), ["cards", "exam"]);
 		assert.match(rows[1]!.textContent!, /Exam practice/);
-		assert.match(rows[1]!.textContent!, /The exam is in 3 days — try a practice quiz/);
+		assert.match(rows[1]!.textContent!, /Anatomy exam is in 3 days — try a practice quiz/);
 		assert.equal($("task-exam-start", rows[1]!)!.getAttribute("href"), "/quiz/new?course=anat");
 	});
 
@@ -220,7 +220,9 @@ describe("TodayView", () => {
 
 describe("CourseView", () => {
 	const page = (over: Partial<CoursePageData> = {}): CoursePageData => ({
-		course: { id: "anat", name: "Anatomy", deadline: "2026-11-12", bufferDays: 0, color: "orange" },
+		course: { id: "anat", name: "Anatomy", color: "orange" },
+		exams: [{ id: "e1", name: "Anatomy exam", date: "2026-11-12", bufferDays: 0, daysLeft: 2, cards: 612, pdfs: 1, lessons: 2 }],
+		waiting: 0,
 		today: course(),
 		newQuota: 12,
 		subdecks: [
@@ -244,6 +246,7 @@ describe("CourseView", () => {
 		let data = initial;
 		const patches: Array<Record<string, unknown>> = [];
 		const dones: Array<{ url: string; done: boolean }> = [];
+		const examCalls: Array<{ method: string; url: string; body?: unknown }> = [];
 		let failWith: string | null = null;
 		globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 			const url = String(input);
@@ -253,11 +256,26 @@ describe("CourseView", () => {
 				patches.push(body);
 				if (typeof body.name === "string") data = { ...data, course: { ...data.course, name: body.name } };
 				if (typeof body.color === "string") data = { ...data, course: { ...data.course, color: body.color as never } };
-				if ("deadline" in body) {
-					const { deadline: _d, ...rest } = data.course;
-					data = { ...data, course: { ...rest, ...(body.deadline ? { deadline: String(body.deadline) } : {}) } };
-				}
 				return json({ subdecks: data.subdecks });
+			}
+			if (url === "/api/study/courses/anat/exams" && init?.method === "POST") {
+				const body = JSON.parse(String(init.body)) as { name: string; date: string; bufferDays: number };
+				examCalls.push({ method: "POST", url, body });
+				if (failWith) return json({ error: failWith }, 400);
+				const exam = { id: `e${data.exams.length + 1}`, ...body, daysLeft: 10, cards: 0, pdfs: 0, lessons: 0 };
+				data = { ...data, exams: [...data.exams, exam] };
+				return json({ exam });
+			}
+			const examUrl = /^\/api\/study\/courses\/anat\/exams\/([^/]+)$/.exec(url);
+			if (examUrl && (init?.method === "PATCH" || init?.method === "DELETE")) {
+				const body = init.method === "PATCH" ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+				examCalls.push({ method: init.method, url, body });
+				if (failWith) return json({ error: failWith }, 400);
+				data = {
+					...data,
+					exams: init.method === "DELETE" ? data.exams.filter((e) => e.id !== examUrl[1]) : data.exams.map((e) => (e.id === examUrl[1] ? { ...e, ...body } : e)),
+				};
+				return json(init.method === "DELETE" ? { ok: true } : { exam: data.exams.find((e) => e.id === examUrl[1]) });
 			}
 			if (url === "/api/study/courses/anat") return json(data);
 			if (url === "/api/create/courses") return json({ courses: [] });
@@ -267,7 +285,7 @@ describe("CourseView", () => {
 			}
 			return json({ error: `unexpected ${url}` }, 404);
 		}) as typeof fetch;
-		return { patches, dones, fail: (m: string | null) => (failWith = m) };
+		return { patches, dones, examCalls, fail: (m: string | null) => (failWith = m) };
 	}
 
 	it("shows the head with name, exam, progress and the buttons to learn", async () => {
@@ -275,7 +293,8 @@ describe("CourseView", () => {
 		await mount(<CourseView courseId="anat" />);
 		assert.equal($("course-name")!.textContent, "Anatomy");
 		assert.equal($("course-head")!.getAttribute("data-color"), "orange");
-		assert.equal(($("course-deadline") as HTMLInputElement).value, "2026-11-12");
+		assert.match($("course-next-exam")!.textContent!, /Anatomy exam · .*12.* · in 2 days/);
+		assert.equal($("course-deadline") === null, true, "a course has no date of its own any more");
 		assert.equal($("course-learned")!.textContent, "306 of 612 learned");
 		assert.equal(($("course-new-per-day") as HTMLInputElement).getAttribute("placeholder"), "auto (12)");
 		assert.equal($("course-study")!.getAttribute("href"), "/study?course=anat");
@@ -286,15 +305,89 @@ describe("CourseView", () => {
 		assert.equal($("course-add-pdf")!.tagName.toLowerCase(), "button", "uploads on the page, into this course");
 	});
 
-	it("saves a new exam date and a colour", async () => {
+	it("saves a colour", async () => {
 		const server = fakeCourse(page());
 		await mount(<CourseView courseId="anat" />);
-		await type($("course-deadline"), "2026-12-01");
-		assert.deepEqual(server.patches.at(-1), { deadline: "2026-12-01" });
 		await click($("course-color-violet")!);
 		assert.deepEqual(server.patches.at(-1), { color: "violet" });
 		assert.equal($("course-head")!.getAttribute("data-color"), "violet");
 		assert.equal($("course-color-violet")!.getAttribute("aria-checked"), "true");
+	});
+
+	it("lists the course's exams with their day, buffer and what belongs to them", async () => {
+		fakeCourse(page({ waiting: 5, waitUntil: { id: "e1", name: "Anatomy exam", date: "2026-11-12", daysLeft: 2, bufferDays: 0 } }));
+		await mount(<CourseView courseId="anat" />);
+		const rows = $$("course-exam");
+		assert.equal(rows.length, 1);
+		assert.equal(($("course-exam-name", rows[0]!) as HTMLInputElement).value, "Anatomy exam");
+		assert.equal(($("course-exam-date", rows[0]!) as HTMLInputElement).value, "2026-11-12");
+		assert.equal(($("course-exam-buffer", rows[0]!) as HTMLInputElement).value, "0");
+		assert.equal($("course-exam-summary", rows[0]!)!.textContent, "in 2 days · 612 cards · 1 PDF · 2 lessons");
+		assert.match($("course-exams-waiting")!.textContent!, /^5 new cards without an exam wait until after Anatomy exam \(.*12.*\)\.$/);
+		assert.equal($("course-exams-empty") === null, true);
+	});
+
+	it("says when a course has no exams yet", async () => {
+		fakeCourse(page({ exams: [], today: course({ nextExam: undefined, daysLeft: null }) }));
+		await mount(<CourseView courseId="anat" />);
+		assert.equal($$("course-exam").length, 0);
+		assert.match($("course-exams-empty")!.textContent!, /No exams yet/);
+		assert.equal($("course-next-exam") === null, true, "no exam ahead, no head line for it");
+	});
+
+	it("adds an exam with its name, day and buffer days (3 unless changed)", async () => {
+		const server = fakeCourse(page({ exams: [] }));
+		await mount(<CourseView courseId="anat" />);
+		const submitButton = $("course-exam-add-submit") as HTMLButtonElement;
+		assert.equal(submitButton.disabled, true, "a name and a day are needed");
+		assert.equal(($("course-exam-add-buffer") as HTMLInputElement).value, "3");
+		await type($("course-exam-add-name"), "  Midterm ");
+		await type($("course-exam-add-date"), "2027-01-20");
+		assert.equal(submitButton.disabled, false);
+		await submit($("course-exam-add"));
+		assert.deepEqual(server.examCalls.at(-1), { method: "POST", url: "/api/study/courses/anat/exams", body: { name: "Midterm", date: "2027-01-20", bufferDays: 3 } });
+		assert.deepEqual($$("course-exam").map((r) => ($("course-exam-name", r) as HTMLInputElement).value), ["Midterm"]);
+		assert.equal(($("course-exam-add-name") as HTMLInputElement).value, "", "the form is empty again");
+	});
+
+	it("keeps the form filled and shows the error when the exam is refused", async () => {
+		const server = fakeCourse(page({ exams: [] }));
+		server.fail("An exam named Midterm already exists in this course");
+		await mount(<CourseView courseId="anat" />);
+		await type($("course-exam-add-name"), "Midterm");
+		await type($("course-exam-add-date"), "2027-01-20");
+		await submit($("course-exam-add"));
+		assert.match($("course-exams-error")!.textContent!, /already exists/);
+		assert.equal(($("course-exam-add-name") as HTMLInputElement).value, "Midterm");
+	});
+
+	it("changes an exam's day at once and its name and buffer when the field is left", async () => {
+		const server = fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		await type($("course-exam-date"), "2026-12-11");
+		assert.deepEqual(server.examCalls.at(-1), { method: "PATCH", url: "/api/study/courses/anat/exams/e1", body: { date: "2026-12-11" } });
+		await type($("course-exam-buffer"), "4");
+		assert.equal(server.examCalls.length, 1, "nothing is sent while typing");
+		await act(async () => { $("course-exam-buffer")!.dispatchEvent(new dom.window.Event("focusout", { bubbles: true })); });
+		await settle();
+		assert.deepEqual(server.examCalls.at(-1)?.body, { bufferDays: 4 });
+		await type($("course-exam-name"), "Anatomy final");
+		await act(async () => { $("course-exam-name")!.dispatchEvent(new dom.window.Event("focusout", { bubbles: true })); });
+		await settle();
+		assert.deepEqual(server.examCalls.at(-1)?.body, { name: "Anatomy final" });
+	});
+
+	it("deletes an exam only after asking, saying that nothing else goes", async () => {
+		const server = fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		await click($("course-exam-delete")!);
+		assert.equal($("exam-delete-title")!.textContent, "Delete Anatomy exam?");
+		assert.match($("exam-delete-dialog")!.textContent!, /The cards, PDFs and lessons stay as they are/);
+		assert.equal(server.examCalls.length, 0);
+		await click($("exam-delete-confirm")!);
+		assert.deepEqual(server.examCalls.at(-1), { method: "DELETE", url: "/api/study/courses/anat/exams/e1", body: undefined });
+		assert.equal($$("course-exam").length, 0);
+		assert.equal($("exam-delete-dialog") === null, true);
 	});
 
 	it("shows the study order's defaults and saves a number of its own when the field is left", async () => {

@@ -21,11 +21,10 @@ import {
 	type StudyContextData,
 	type StudyLinkCard,
 } from "./contracts/study-link.ts";
-import { daysUntil } from "./deadline.ts";
 import { isArchived } from "./card-archive.ts";
 import { replay } from "./fsrs.ts";
 import { newMessageId, type LhMarkerMessage } from "./native-messages.ts";
-import { courseFsrsOptions } from "./study-queue.ts";
+import { cardFsrsOptions, nextExamOf } from "./exams.ts";
 import { declaredSubdecks, isDeactivated } from "./subdecks.ts";
 
 // ─── a card as plain text ────────────────────────────────────────────────────
@@ -104,7 +103,7 @@ export function linkCard(card: StudyCard, lapses: number): StudyLinkCard {
 /** The lapses of a card from its (effective) reviews; 0 for a card never reviewed. */
 export function lapsesOf(course: StudyCourse, card: StudyCard, reviews: readonly StudyReview[] | undefined, today: string): number {
 	if (!reviews || reviews.length === 0) return 0;
-	return replay(card.id, reviews, courseFsrsOptions(course))?.lapses ?? 0;
+	return replay(card.id, reviews, cardFsrsOptions(card, course))?.lapses ?? 0;
 }
 
 /**
@@ -119,14 +118,13 @@ export function weakSpots(
 	opts: { minLapses?: number; limit?: number } = {},
 ): StudyLinkCard[] {
 	const min = opts.minLapses ?? WEAK_MIN_LAPSES;
-	const fsrs = courseFsrsOptions(course);
 	const rows: Array<{ card: StudyCard; lapses: number; difficulty: number }> = [];
 	for (const card of cards) {
 		// a switched-off subdeck is not part of the learner's weak spots (the lesson would teach what they put aside)
 		if (card.courseId !== course.id || card.suspended || isArchived(card) || isDeactivated(course, card)) continue;
 		const reviews = reviewsByCard.get(card.id);
 		if (!reviews || reviews.length === 0) continue;
-		const state = replay(card.id, reviews, fsrs);
+		const state = replay(card.id, reviews, cardFsrsOptions(card, course));
 		if (!state || state.lapses < min) continue;
 		rows.push({ card, lapses: state.lapses, difficulty: state.difficulty });
 	}
@@ -150,13 +148,15 @@ export function buildStudyContext(input: {
 }): StudyContextData {
 	const { course } = input;
 	const pickedIds = new Set(input.picked.map((c) => c.id));
+	const exam = nextExamOf(course, input.today);
 	const ctxCourse: StudyContextCourse = {
 		id: course.id,
 		name: course.name,
 		topics: declaredSubdecks(course),
 		...(course.strictTopics ? { strictTopics: true } : {}),
-		...(course.deadline ? { deadline: course.deadline } : {}),
-		daysToExam: course.deadline ? daysUntil(course.deadline, input.today) : null,
+		// the course's nearest exam ahead (2026-12: courses have exams, not a date of their own)
+		...(exam ? { deadline: exam.date } : {}),
+		daysToExam: exam ? exam.daysLeft : null,
 	};
 	return {
 		course: ctxCourse,

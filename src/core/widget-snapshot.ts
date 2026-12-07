@@ -21,9 +21,11 @@ export interface WidgetCourse {
 	new: number;
 	/** Cards in the course (not suspended). */
 	total: number;
-	/** Exam day "YYYY-MM-DD", when the course has one. */
+	/** The day "YYYY-MM-DD" of the course's nearest exam ahead, when it has one (the key keeps its name from the time courses had one date:
+	 *  the widget reads it), and the exam's name. */
 	deadline?: string;
-	/** Days to the exam while it is active (buffer included), else null. */
+	exam?: string;
+	/** Days to that exam, else null. */
 	daysLeft: number | null;
 }
 
@@ -55,7 +57,7 @@ export function widgetSnapshot(source: WidgetSource, now: Date): WidgetSnapshot 
 				due: o.counts.learning + o.counts.review,
 				new: o.counts.new,
 				total: o.total,
-				...(o.course.deadline ? { deadline: o.course.deadline } : {}),
+				...(o.nextExam ? { deadline: o.nextExam.date, exam: o.nextExam.name } : {}),
 				daysLeft: o.daysLeft,
 			}),
 		)

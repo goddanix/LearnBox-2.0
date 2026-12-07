@@ -19,14 +19,35 @@ export type StudyPhase = 0 | 1 | 2 | 3;
 
 export type StudyCardKind = "basic" | "cloze" | "occlusion" | "mcq";
 
-/** A subject (Fach). The deadline drives the new-cards-per-day quota. */
+/**
+ * One exam of a course (Learnbox 2.0, 2026-12). PDFs, lessons and cards belong to none, one or several exams of their course; the
+ * exams drive the new-cards-per-day quota and the exam mode of the review intervals (core/exams.ts, core/study-queue.ts).
+ */
+export interface StudyExam {
+	/** "exam_…", unique within the app. */
+	id: string;
+	name: string;
+	/** The exam day, local calendar date "YYYY-MM-DD". */
+	date: string;
+	/** Review-only days before the exam: no new cards in them. */
+	bufferDays: number;
+	/** When the learner put the exam in the archive (after it, from Today or the course page). Absent = not archived. */
+	archivedAt?: string;
+	createdAt: string;
+}
+
+/** A subject (Fach). Its exams drive the new-cards-per-day quota. */
 export interface StudyCourse {
 	id: string;
 	name: string;
-	/** Exam day, local calendar date "YYYY-MM-DD"; absent = no deadline. */
+	/** LEGACY (before 2026-12): the course's one exam day. Courses have no date any more: the first start of the version with exams
+	 *  turns a date after 2026-12-07 into an exam and drops the field (server/exam-migration.ts). Never written anew, never read elsewhere. */
 	deadline?: string;
-	/** Review-only days before the deadline (Deadline Scheduler default 5). */
+	/** LEGACY: the review-only days of the old course date. Still written (an older app version refuses a course without it), no longer read:
+	 *  every exam has its own `bufferDays`. */
 	bufferDays: number;
+	/** The course's exams, in the order they were made (archived ones included). Absent = none. */
+	exams?: StudyExam[];
 	/** Manual new-cards-per-day override; absent = automatic. */
 	newPerDay?: number;
 	/** The study order: this many cards of the mix (new cards and due reviews) in a row, then `mixLearning` due learning cards.
@@ -103,6 +124,12 @@ export interface StudyCard {
 	/** When the learner put the card in the archive (Learnbox 2.0, 2026-11): it is out of studying, of the counts, of the Cards list, of the phone's deck and of
 	 *  exports until it is restored. Its review history stays. Absent = not archived. */
 	archivedAt?: string;
+	/** The exams (ids of the course's `exams`) the card itself was given (2026-12). Absent = none of its own. */
+	exams?: string[];
+	/** The exams of the PDF or lesson the card was made from (2026-12): a card always belongs to them as well. A copy the Mac keeps in step
+	 *  whenever a card is written and whenever the PDF's or lesson's exams change (server/exam-inheritance.ts), so every reader (the
+	 *  queue, the phone, the widget) sees them on the card itself. Never edited directly. Absent = none. */
+	inheritedExams?: string[];
 	/** When the learner last suspended, buried or edited the card. A change made on the phone is taken in on the Mac
 	 *  only when it is newer than this (Slice 10e: the newer of two changes wins). Absent: never changed that way. */
 	editedAt?: string;
@@ -143,15 +170,28 @@ export interface StudyQueueCounts {
 	review: number;
 }
 
+/** The next exam of a course or a card, as the screens show it. */
+export interface StudyNextExam {
+	id: string;
+	name: string;
+	date: string;
+	/** 0 = today. */
+	daysLeft: number;
+	bufferDays: number;
+}
+
 /** One row of the "which course?" screen. */
 export interface StudyCourseSummary {
 	id: string;
 	name: string;
-	deadline?: string;
-	/** The course's review-only days before the exam (the Mac engine always sends it); Today suggests a practice quiz in them. */
-	bufferDays?: number;
-	/** Days to the deadline while it is active (buffer included), else null. */
+	/** The course's nearest exam that is not over (today's included) and not archived; absent = none. Today suggests a practice quiz in its buffer days. */
+	nextExam?: StudyNextExam;
+	/** Days to that exam, else null. */
 	daysLeft: number | null;
+	/** Unseen cards without an exam ahead that wait while an exam of the course is ahead (the Mac engine always sends it). */
+	waiting?: number;
+	/** The last exam ahead: the cards without one wait until after it (absent when nothing waits). */
+	waitUntil?: StudyNextExam;
 	/** Live cards of the subdecks that are switched on (and of cards without a subdeck). */
 	total: number;
 	counts: StudyQueueCounts;

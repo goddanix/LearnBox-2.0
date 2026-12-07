@@ -171,11 +171,19 @@ describe("courseTasks", () => {
 });
 
 describe("exam practice", () => {
-	const inBuffer = (over: Partial<StudyCourseSummary> = {}) => course("anat", { deadline: "2026-11-12", bufferDays: 5, daysLeft: 4, ...over });
+	/** A course whose nearest exam is `daysLeft` days away, with `bufferDays` buffer days. */
+	const inBuffer = (over: { daysLeft?: number; bufferDays?: number; total?: number } = {}) => {
+		const daysLeft = over.daysLeft ?? 4;
+		return course("anat", {
+			nextExam: { id: "e1", name: "Anatomy exam", date: "2026-11-12", daysLeft, bufferDays: over.bufferDays ?? 5 },
+			daysLeft,
+			...(over.total !== undefined ? { total: over.total } : {}),
+		});
+	};
 
 	it("offers a practice quiz right after the cards once the exam is within the buffer days", () => {
 		const { tasks } = courseTasks(inBuffer(), NO_INPUT);
-		assert.deepEqual(tasks, [{ kind: "cards", due: 7, fresh: 10 }, { kind: "exam", daysLeft: 4 }]);
+		assert.deepEqual(tasks, [{ kind: "cards", due: 7, fresh: 10 }, { kind: "exam", daysLeft: 4, exam: "Anatomy exam" }]);
 	});
 
 	it("also offers it on the day of the exam and on the first buffer day, not a day earlier", () => {
@@ -184,11 +192,9 @@ describe("exam practice", () => {
 		assert.ok(!courseTasks(inBuffer({ daysLeft: 6 }), NO_INPUT).tasks.some((t) => t.kind === "exam"));
 	});
 
-	it("does not offer it without an exam, without buffer days, after the exam, or for an empty course", () => {
+	it("does not offer it without an exam ahead, before the buffer days, or for an empty course", () => {
 		assert.ok(!courseTasks(course("anat"), NO_INPUT).tasks.some((t) => t.kind === "exam"));
-		assert.ok(!courseTasks(inBuffer({ bufferDays: undefined }), NO_INPUT).tasks.some((t) => t.kind === "exam"));
-		assert.ok(!courseTasks(inBuffer({ daysLeft: null }), NO_INPUT).tasks.some((t) => t.kind === "exam"));
-		assert.ok(!courseTasks(inBuffer({ daysLeft: -1 }), NO_INPUT).tasks.some((t) => t.kind === "exam"));
+		assert.ok(!courseTasks(inBuffer({ bufferDays: 0, daysLeft: 1 }), NO_INPUT).tasks.some((t) => t.kind === "exam"));
 		assert.ok(!courseTasks(inBuffer({ total: 0 }), NO_INPUT).tasks.some((t) => t.kind === "exam"));
 	});
 
@@ -225,11 +231,12 @@ describe("PDFs without cards", () => {
 
 describe("todayCourse", () => {
 	it("counts learned as total minus unseen and carries colour and exam", () => {
-		const t = todayCourse(course("anat", { total: 612, unseen: 100, deadline: "2026-11-12", daysLeft: 2, color: "violet" }), NO_INPUT);
+		const nextExam = { id: "e1", name: "Anatomy exam", date: "2026-11-12", daysLeft: 2, bufferDays: 3 };
+		const t = todayCourse(course("anat", { total: 612, unseen: 100, nextExam, daysLeft: 2, color: "violet" }), NO_INPUT);
 		assert.equal(t.learned, 512);
 		assert.equal(t.total, 612);
 		assert.equal(t.color, "violet");
-		assert.equal(t.deadline, "2026-11-12");
+		assert.deepEqual(t.nextExam, nextExam);
 		assert.equal(t.daysLeft, 2);
 	});
 	it("counts every card as learned when the summary carries no unseen count", () => {

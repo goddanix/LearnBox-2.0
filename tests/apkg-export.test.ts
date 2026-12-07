@@ -16,7 +16,7 @@ import { CORE_TAG, deckNameOf, guidFor, planApkg, type ApkgInput } from "../src/
 import { ALL_MODELS, BASIC_MODEL, CLOZE_MODEL, MCQ_MODEL, OCCLUSION_MODEL } from "../src/core/apkg-models.ts";
 import type { StudyCard, StudyCourse, StudyReview } from "../src/core/contracts/study.ts";
 import { replay } from "../src/core/fsrs.ts";
-import { courseFsrsOptions, localDay } from "../src/core/study-queue.ts";
+import { localDay } from "../src/core/study-queue.ts";
 import { exportApkg, exportFileName, parseExportRequest, zipEntries } from "../src/server/apkg-export.ts";
 import { StudyInputError } from "../src/server/study.ts";
 import { createStudyStore, type StudyFiles } from "../src/store/study.ts";
@@ -162,7 +162,7 @@ describe("the plan: progress", () => {
 		const idOf = (cardId: string) => plan.cards[cards.findIndex((c) => c.id === cardId)]!;
 		// order of plan.cards follows the notes, i.e. the input order here
 		const rev = idOf("p-rev");
-		const state = replay("p-rev", reviews, courseFsrsOptions(course()))!;
+		const state = replay("p-rev", reviews, {})!;
 		assert.equal(rev.type, 2);
 		assert.equal(rev.queue, 2);
 		assert.equal(rev.ivl, Math.max(1, Math.round(state.scheduledDays)));

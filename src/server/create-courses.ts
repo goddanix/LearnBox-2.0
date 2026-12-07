@@ -85,7 +85,6 @@ function viewOf(course: StudyCourse, jobs: readonly CardsJob[], deps: CreateDeps
 		name: course.name,
 		topics,
 		strict: Boolean(course.strictTopics) && topics.length > 0,
-		...(course.deadline ? { deadline: course.deadline } : {}),
 		jobs: jobs.length,
 		drafts: jobs.reduce((sum, j) => sum + Object.values(j.pages).reduce((n, p) => n + p.count, 0), 0),
 	};

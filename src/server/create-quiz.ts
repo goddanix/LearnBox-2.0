@@ -27,7 +27,7 @@ import {
 import type { StudyCard, StudyCourse, StudyReview } from "../core/contracts/study.ts";
 import type { StudyLinkCard } from "../core/contracts/study-link.ts";
 import type { CreateStore, StudyStore } from "../core/ports.ts";
-import { daysUntil } from "../core/deadline.ts";
+import { nextExamOf } from "../core/exams.ts";
 import { isArchived } from "../core/card-archive.ts";
 import {
 	adoptableQuestions,
@@ -130,11 +130,8 @@ function reconciled(run: QuizRun, deps: Pick<QuizDeps, "quizzes">): QuizRun {
 	return saved ?? run;
 }
 
-const daysLeftOf = (course: StudyCourse, today: string): number | null => {
-	if (!course.deadline) return null;
-	const days = daysUntil(course.deadline, today);
-	return days >= 0 ? days : null;
-};
+/** Days to the course's nearest exam ahead (today's included), else null. */
+const daysLeftOf = (course: StudyCourse, today: string): number | null => nextExamOf(course, today)?.daysLeft ?? null;
 
 /** The cards a quiz may be written from, with their lapses: live ones with something to read (a picture-only card has nothing), in the scope. */
 function poolOf(
@@ -289,7 +286,8 @@ async function writeQuiz(
 	deps: QuizDeps,
 ): Promise<void> {
 	const run0 = requireRun(runId, deps);
-	const exam = course.deadline ? { deadline: course.deadline, daysLeft: daysUntil(course.deadline, clockAt(deps.now()).today) } : null;
+	const ahead = nextExamOf(course, clockAt(deps.now()).today);
+	const exam = ahead ? { deadline: ahead.date, daysLeft: ahead.daysLeft } : null;
 	const answers: Array<{ raw: unknown } | { error: string } | undefined> = jobs.map(() => undefined);
 	const taken = new Set(known.flatMap((q) => statementKeys(q)));
 	let next = 0;

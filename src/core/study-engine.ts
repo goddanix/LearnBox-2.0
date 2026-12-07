@@ -58,9 +58,10 @@ export function studyCourses(now: Date, deps: StudyEngineDeps): StudyCourseSumma
 	return overviews.map((o, index) => ({
 		id: o.course.id,
 		name: o.course.name,
-		deadline: o.course.deadline,
-		bufferDays: o.course.bufferDays,
+		...(o.nextExam ? { nextExam: o.nextExam } : {}),
 		daysLeft: o.daysLeft,
+		waiting: o.waiting,
+		...(o.waitUntil ? { waitUntil: o.waitUntil } : {}),
 		total: o.total,
 		counts: o.counts,
 		newQuota: o.newQuota,
@@ -132,7 +133,7 @@ function nextResult(
 		item = pickNext(queue, step);
 	} else {
 		const card = cards.find((c) => c.id === showCardId && c.courseId === courseId && !c.suspended && !isArchived(c));
-		item = card ? itemForCard(card, reviews, queue.fsrs) : null;
+		item = card ? itemForCard(card, reviews, queue.fsrsFor(card)) : null;
 	}
 	return {
 		courseId,

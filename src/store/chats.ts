@@ -201,6 +201,18 @@ function setChatCourse(id: string, courseId: string | null): ChatRecord {
 	return record;
 }
 
+/** Set the exams the lesson is for (2026-12); an empty list clears them. Like a course change it is not conversation activity
+ *  (updatedAt stays put); chats-changed announces the list shape. */
+function setChatExams(id: string, exams: readonly string[]): ChatRecord {
+	const record = getChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	if (exams.length > 0) record.exams = [...exams];
+	else delete record.exams;
+	writeChat(record);
+	emit("chats-changed", {});
+	return record;
+}
+
 /** The learner's "done" tick on a lesson (2026-11): set or taken back. Like a rename it is not conversation
  *  activity (updatedAt stays put); chats-changed announces the list shape. */
 function setChatDone(id: string, done: boolean, now: Date = new Date()): ChatRecord {
@@ -271,6 +283,7 @@ export const chatStore: ChatStore = {
 	saveSettings,
 	renameChat,
 	setChatCourse,
+	setChatExams,
 	setChatDone,
 	setChatArchived,
 	linkCards,

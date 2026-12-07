@@ -6,9 +6,9 @@
  * review lines in time order, so a parameter change re-derives every card.
  * Fuzz is off — the same ledger must always give the same schedule.
  *
- * Exam mode (`FsrsOptions.exam`): each review is limited by the days left on the day OF THAT REVIEW (deadline.ts examIntervalCaps),
- * never by today's date — so the interval a button showed is the interval the card gets, and the schedule does not move from day to
- * day. From the day after the exam on, reviews are not limited.
+ * Exam mode (`FsrsOptions.exams`): each review is limited by the days left on the day OF THAT REVIEW to the nearest exam on or after
+ * that day (deadline.ts examIntervalCaps), never by today's date — so the interval a button showed is the interval the card gets, and
+ * the schedule does not move from day to day. From the day after the card's last exam on, reviews are not limited.
  */
 
 import { Rating, State, createEmptyCard, fsrs, type Card, type Grade } from "ts-fsrs";
@@ -22,10 +22,18 @@ export interface FsrsOptions {
 	/** Longest interval in days. */
 	maximumInterval?: number;
 	/**
-	 * The exam day "YYYY-MM-DD" of the course. Reviews on or before it are limited by the days left on their own day (a quarter of them,
-	 * never past the exam) and aim a little higher in the last week; reviews after it are not limited.
+	 * The exam days "YYYY-MM-DD" of the card (core/exams.ts cardFsrsOptions). A review on or before one of them is limited by the days
+	 * left on its own day to the nearest of them (a quarter, never past that exam) and aims a little higher in the last week; a review
+	 * after the last one is not limited.
 	 */
-	exam?: string;
+	exams?: readonly string[];
+}
+
+/** The days left on `day` to the nearest exam of `exams` on or after it; null = none ahead. */
+function daysToNearestExam(exams: readonly string[] | undefined, day: string): number | null {
+	let nearest: string | null = null;
+	for (const e of exams ?? []) if (e >= day && (nearest === null || e < nearest)) nearest = e;
+	return nearest === null ? null : daysUntil(nearest, day);
 }
 
 const GRADE: Record<StudyGrade, Grade> = {
@@ -97,9 +105,9 @@ export function applyReview(
 	opts: FsrsOptions = {},
 ): StudyCardState {
 	const card = prev ? toCard(prev) : createEmptyCard(at);
-	// the days left on the day of THIS review; null = no exam, or the exam is over
-	const left = opts.exam === undefined ? null : daysUntil(opts.exam, localDay(at));
-	if (left === null || left < 0) return toState(cardId, scheduler(opts).next(card, at, GRADE[grade]).card);
+	// the days left on the day of THIS review; null = no exam, or every exam is over
+	const left = daysToNearestExam(opts.exams, localDay(at));
+	if (left === null) return toState(cardId, scheduler(opts).next(card, at, GRADE[grade]).card);
 	const next = scheduler({ ...opts, desiredRetention: boostedRetention(opts.desiredRetention ?? 0.9, left) }).next(card, at, GRADE[grade]).card;
 	// only a card that goes (back) to review has an interval in days; learning steps are minutes and stay as they are
 	if (next.state === State.Review && grade > 1) {

@@ -5,7 +5,7 @@
  *
  * Flow (owner-approved 2026-11-04): pick a collection found under Anki's data
  * folder (or type a path) → "Read" shows its decks with a suggested plan → the
- * owner edits courses (name, deadline, buffer, new/day — pre-filled from the
+ * owner edits courses (name, exam day, buffer, new/day — pre-filled from the
  * Deadline Scheduler) and maps every deck to a course or skips it → "Import".
  * The server reads a COPY of the collection; Anki stays untouched and may run.
  * Re-importing is safe: what exists is skipped.
@@ -190,11 +190,11 @@ export function StudySection() {
 										<span className="text-xs text-muted-foreground/70">already exists — kept as is</span>
 									) : (
 										<>
-											<label className="flex items-center gap-1 text-xs text-muted-foreground">
-												Exam
+											<label className="flex items-center gap-1 text-xs text-muted-foreground" title={`Becomes the exam "${c.name} exam", with every card imported into the course`}>
+												Exam day
 												<input
 													type="date"
-													aria-label={`Deadline of ${c.name}`}
+													aria-label={`Exam day of ${c.name}`}
 													value={c.deadline ?? ""}
 													onChange={(e) => patchCourse(c.id, { deadline: e.target.value || undefined })}
 													className={inputCls}

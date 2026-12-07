@@ -12,8 +12,13 @@ import { graphStore } from "../store/graph.ts";
 import { jobStore } from "../store/jobs.ts";
 import { libraryStore } from "../store/library.ts";
 import { settingsStore } from "../store/settings.ts";
-import { studyStore } from "../store/study.ts";
+import { studyStore as plainStudyStore } from "../store/study.ts";
 import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
+import { inheritingStudyStore } from "./exam-inheritance.ts";
+
+/** The study ledgers; every card written through it carries the exams of the PDF or lesson it was made from (server/exam-inheritance.ts). */
+const studyStore = inheritingStudyStore(plainStudyStore, { create: createStore, library: libraryStore, chats: chatStore });
+
 /** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
 export const stores = {
 	chatStore,

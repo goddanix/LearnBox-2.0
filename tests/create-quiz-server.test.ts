@@ -76,13 +76,16 @@ interface Options {
 	concurrency?: number;
 }
 
+/** The course's exam (2026-12: courses have exams, not a date). */
+const examOn = (date: string) => ({ id: "e1", name: "Anatomy exam", date, bufferDays: 3, createdAt: iso });
+
 let counter = 0;
 function setup(options: Options = {}) {
 	const dir = path.join(root, `case-${counter++}`);
 	const study = createStudyStore({ courses: path.join(dir, "courses.jsonl"), cards: path.join(dir, "cards.jsonl"), reviews: path.join(dir, "reviews.jsonl") });
 	const create = createCreateStore(path.join(dir, "create"));
 	const quizzes = createQuizStore(path.join(dir, "quizzes"));
-	const course: StudyCourse = { id: "anat", name: "Anatomy", bufferDays: 3, deadline: "2026-11-12", createdAt: iso, ...options.course };
+	const course: StudyCourse = { id: "anat", name: "Anatomy", bufferDays: 3, exams: [examOn("2026-11-12")], createdAt: iso, ...options.course };
 	study.upsertCourse(course);
 	const cards = options.cards ?? Array.from({ length: 40 }, (_, i) => card(`c${String(i).padStart(3, "0")}`, i % 2 === 0 ? "Bones" : "Nerves"));
 	study.upsertCards(cards);
@@ -139,8 +142,8 @@ describe("the start panel", () => {
 	});
 
 	it("says no days left for an exam that has passed or none, and 404 for a course that does not exist", () => {
-		assert.equal(quizStartInfo("anat", setup({ course: { deadline: "2026-11-01" } }).deps).course.daysLeft, null);
-		assert.equal(quizStartInfo("anat", setup({ course: { deadline: undefined } }).deps).course.daysLeft, null);
+		assert.equal(quizStartInfo("anat", setup({ course: { exams: [examOn("2026-11-01")] } }).deps).course.daysLeft, null);
+		assert.equal(quizStartInfo("anat", setup({ course: { exams: undefined } }).deps).course.daysLeft, null);
 		assert.throws(() => quizStartInfo("nope", setup().deps), (e) => e instanceof CreateInputError && e.status === 404);
 	});
 });

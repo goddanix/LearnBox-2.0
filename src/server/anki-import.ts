@@ -25,6 +25,8 @@ import {
 import type { StudyStore } from "../core/ports.ts";
 import { copyAnkiMedia, findAnkiCollections, readAnkiCollection } from "../store/anki-source.ts";
 import { StudyInputError } from "./study.ts";
+import { newExamId } from "./exams.ts";
+import { courseWithExam, examFromCourseDate } from "../core/exams.ts";
 import { studyStore } from "../store/study.ts";
 
 /**
@@ -107,10 +109,19 @@ export function runAnkiImport(
 
 	const haveCourses = new Set(store.readCourses().map((c) => c.id));
 	const newCourses = plan.courses.filter((c) => !haveCourses.has(c.id));
-	for (const c of newCourses) store.upsertCourse(c);
+	// a course's date (from the Deadline Scheduler) becomes its exam, and every card imported into the course belongs to it (2026-12)
+	const now = new Date();
+	const examOf = new Map<string, string>();
+	for (const c of newCourses) {
+		const exam = examFromCourseDate(c, newExamId(), now);
+		if (exam) examOf.set(c.id, exam.id);
+		store.upsertCourse(courseWithExam(c, exam));
+	}
 
 	const haveCards = new Set(store.readCards().map((c) => c.id));
-	const newCards = mapped.cards.filter((c) => !haveCards.has(c.id));
+	const newCards = mapped.cards
+		.filter((c) => !haveCards.has(c.id))
+		.map((c) => (examOf.has(c.courseId) ? { ...c, exams: [examOf.get(c.courseId)!] } : c));
 	store.upsertCards(newCards);
 
 	const haveReviews = new Set(store.readReviews().map((r) => `${r.cardId}|${r.at}`));

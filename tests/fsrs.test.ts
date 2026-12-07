@@ -95,7 +95,7 @@ describe("exam mode — each review is limited by the days left on its own day",
 		const prev = mature();
 		const at = new Date(prev.due);
 		const exam = examIn(at, 20);
-		const [hard, good, easy] = ([2, 3, 4] as StudyGrade[]).map((g) => days(at, applyReview("c", prev, g, at, { exam })));
+		const [hard, good, easy] = ([2, 3, 4] as StudyGrade[]).map((g) => days(at, applyReview("c", prev, g, at, { exams: [exam] })));
 		assert.deepEqual([hard, good, easy], [4, 5, 9]);
 		// the natural intervals are far longer, so this really is the limit speaking
 		assert.ok(days(at, applyReview("c", prev, 3, at)) > 100);
@@ -105,13 +105,13 @@ describe("exam mode — each review is limited by the days left on its own day",
 		const prev = mature();
 		const at = new Date(prev.due);
 		const exam = examIn(at, 20);
-		assert.deepEqual(applyReview("c", prev, 3, at, { exam }), applyReview("c", prev, 3, at, { exam, maximumInterval: 36500 }));
+		assert.deepEqual(applyReview("c", prev, 3, at, { exams: [exam] }), applyReview("c", prev, 3, at, { exams: [exam], maximumInterval: 36500 }));
 	});
 
 	it("shrinks as the exam comes closer: a quarter of the days left, down to a day", () => {
 		const prev = mature();
 		const at = new Date(prev.due);
-		const seen = [40, 20, 9, 4, 1].map((left) => days(at, applyReview("c", prev, 3, at, { exam: examIn(at, left) })));
+		const seen = [40, 20, 9, 4, 1].map((left) => days(at, applyReview("c", prev, 3, at, { exams: [examIn(at, left)] })));
 		assert.deepEqual(seen, [10, 5, 2, 1, 1]);
 	});
 
@@ -124,7 +124,7 @@ describe("exam mode — each review is limited by the days left on its own day",
 			for (let i = 0; i < 80; i++) {
 				const left = daysUntil(exam, localDay(at));
 				if (left < 1) break;
-				s = applyReview("c", s, grade, at, { exam });
+				s = applyReview("c", s, grade, at, { exams: [exam] });
 				assert.ok(daysUntil(exam, localDay(new Date(s.due))) >= 0, `grade ${grade}: due ${s.due} after a review ${left} days before the exam`);
 				at = new Date(s.due);
 			}
@@ -134,12 +134,12 @@ describe("exam mode — each review is limited by the days left on its own day",
 	it("leaves learning steps and Again alone: they are minutes, not days", () => {
 		const at = new Date(2026, 9, 1, 10, 0, 0);
 		const exam = examIn(at, 2);
-		const withExam = [1, 2, 3].map((g) => applyReview("c", null, g as StudyGrade, at, { exam }));
+		const withExam = [1, 2, 3].map((g) => applyReview("c", null, g as StudyGrade, at, { exams: [exam] }));
 		const without = [1, 2, 3].map((g) => applyReview("c", null, g as StudyGrade, at));
 		assert.deepEqual(withExam.map((s) => s.due), without.map((s) => s.due));
 		const prev = mature();
 		const later = new Date(prev.due);
-		assert.deepEqual(applyReview("c", prev, 1, later, { exam: examIn(later, 20) }).due, applyReview("c", prev, 1, later).due);
+		assert.deepEqual(applyReview("c", prev, 1, later, { exams: [examIn(later, 20)] }).due, applyReview("c", prev, 1, later).due);
 	});
 
 	it("after the exam day nothing is limited any more", () => {
@@ -147,13 +147,27 @@ describe("exam mode — each review is limited by the days left on its own day",
 		const at = new Date(prev.due);
 		const exam = addDays(localDay(at), -1); // yesterday
 		for (const grade of [1, 2, 3, 4] as StudyGrade[]) {
-			assert.deepEqual(applyReview("c", prev, grade, at, { exam }), applyReview("c", prev, grade, at));
+			assert.deepEqual(applyReview("c", prev, grade, at, { exams: [exam] }), applyReview("c", prev, grade, at));
 		}
 	});
 
 	it("without an exam the options change nothing", () => {
 		const prev = mature();
 		const at = new Date(prev.due);
-		assert.deepEqual(applyReview("c", prev, 3, at, {}), applyReview("c", prev, 3, at, { exam: undefined }));
+		assert.deepEqual(applyReview("c", prev, 3, at, {}), applyReview("c", prev, 3, at, { exams: undefined }));
+		assert.deepEqual(applyReview("c", prev, 3, at, {}), applyReview("c", prev, 3, at, { exams: [] }));
+	});
+
+	it("with several exam days a review is limited by the nearest one on or after its own day", () => {
+		const prev = mature();
+		const at = new Date(prev.due);
+		const near = examIn(at, 8);
+		const far = examIn(at, 60);
+		const past = examIn(at, -3);
+		// the order of the list does not matter, a past exam is ignored, the nearest ahead decides
+		assert.deepEqual(applyReview("c", prev, 3, at, { exams: [far, past, near] }), applyReview("c", prev, 3, at, { exams: [near] }));
+		// once the near exam is over, the far one limits
+		const after = new Date(at.getTime() + 10 * 86_400_000);
+		assert.deepEqual(applyReview("c", prev, 3, after, { exams: [near, far] }), applyReview("c", prev, 3, after, { exams: [far] }));
 	});
 });

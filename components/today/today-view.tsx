@@ -138,7 +138,7 @@ function CourseCard({ course: c, onChanged }: { course: TodayCourse; onChanged: 
 				<span className="flex min-w-0 flex-1 flex-col">
 					<span className="truncate text-base font-medium">{c.name}</span>
 					<span className="text-xs text-muted-foreground" data-testid="today-course-exam">
-						{c.deadline && c.daysLeft !== null ? `Exam ${examLabel(c.deadline)} · ${daysLabel(c.daysLeft)}` : c.deadline ? `Exam ${examLabel(c.deadline)} (passed)` : "No exam date"}
+						{c.nextExam ? `${c.nextExam.name} · ${examLabel(c.nextExam.date)} · ${daysLabel(c.nextExam.daysLeft)}` : "No exam ahead"}
 					</span>
 				</span>
 				<span className={cn("shrink-0 text-xs tabular-nums", style.text)} data-testid="today-course-learned">
@@ -209,7 +209,7 @@ function TaskRow({ course, task, onChanged }: { course: TodayCourse; task: Today
 					tone={TASK_TONE.exam}
 					icon={<DumbbellIcon className="size-4" />}
 					title="Exam practice"
-					detail={`The exam is ${daysLabel(task.daysLeft)} — try a practice quiz`}
+					detail={`${task.exam} is ${daysLabel(task.daysLeft)} — try a practice quiz`}
 				>
 					<Link href={`/quiz/new?course=${encodeURIComponent(course.id)}`} data-testid="task-exam-start" className={ACTION}>
 						Start quiz

@@ -7,6 +7,7 @@
 import type { ChatSummary, CreateJobSummary, LectureSource } from "../core/contracts.ts";
 import { courseColor } from "../core/course-color.ts";
 import { courseLectures } from "../core/library-course.ts";
+import { courseExamRows } from "../core/exams.ts";
 import { weakSpots } from "../core/study-link.ts";
 import { clockAt, groupReviews } from "../core/study-queue.ts";
 import { buildTodayPlan, courseLessons, todayCourse, type CoursePageData, type TodayPlan } from "../core/today.ts";
@@ -62,17 +63,19 @@ export function coursePage(courseId: string, now: Date = new Date(), deps: Today
 	const chats = deps.chats();
 	const jobs = deps.jobs();
 	const lectures = deps.lectures();
+	const today = clockAt(now).today;
 	return {
 		course: {
 			id: course.id,
 			name: course.name,
-			...(course.deadline ? { deadline: course.deadline } : {}),
-			bufferDays: course.bufferDays,
 			...(course.newPerDay !== undefined ? { newPerDay: course.newPerDay } : {}),
 			...(course.mixNew !== undefined ? { mixNew: course.mixNew } : {}),
 			...(course.mixLearning !== undefined ? { mixLearning: course.mixLearning } : {}),
 			color: courseColor(course, index),
 		},
+		exams: courseExamRows(course, deps.study.store.readCards(), { pdfs: lectures, lessons: chats.filter((c) => c.kind === "teach") }, today),
+		waiting: summary.waiting ?? 0,
+		...(summary.waitUntil ? { waitUntil: summary.waitUntil } : {}),
 		today: todayCourse(summary, { weak, chats, jobs, lectures }),
 		newQuota: summary.newQuota,
 		subdecks: summary.subdecks ?? [],

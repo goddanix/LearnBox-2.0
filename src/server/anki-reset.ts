@@ -386,7 +386,7 @@ export function runResetImport(o: ResetImportOptions): ResetImportReport {
 		.map((d) => ({ name: d.name, cards: d.cards }));
 	const hints = [...suggested.hints];
 	for (const c of plan.courses) {
-		if (keptIds.has(c.id)) hints.push(`${c.name}: a course with this id already exists and stays as it is (its deadline is not changed).`);
+		if (keptIds.has(c.id)) hints.push(`${c.name}: a course with this id already exists and stays as it is (its exams are not changed).`);
 	}
 	const skippedCards = Object.values(mapped.report.skippedCards.unsupportedNoteType).reduce((s, n) => s + n, 0) + mapped.report.skippedCards.noteMissing;
 
@@ -433,7 +433,7 @@ export function formatReport(r: ResetImportReport): string {
 	out.push("New structure:");
 	for (const c of r.courses) {
 		const meta = [
-			c.deadline ? `deadline ${c.deadline}` : "no deadline",
+			c.deadline ? `exam ${c.deadline}` : "no exam",
 			`buffer ${c.bufferDays}`,
 			c.newPerDay ? `${c.newPerDay} new/day` : "new/day automatic",
 		].join(", ");

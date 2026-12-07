@@ -37,6 +37,8 @@ const NOW = new Date(2026, 10, 5, 10, 0, 0);
 const TODAY = "2026-11-05";
 
 const course = (over: Partial<StudyCourse> = {}): StudyCourse => ({ id: "anat", name: "Anatomy", bufferDays: 5, createdAt: NOW.toISOString(), ...over });
+/** The course's one exam on `date` (2026-12: courses have exams, not a date). */
+const examOn = (date: string) => [{ id: "e1", name: "Anatomy exam", date, bufferDays: 5, createdAt: NOW.toISOString() }];
 
 function card(id: string, over: Partial<StudyCard> = {}): StudyCard {
 	return {
@@ -140,7 +142,7 @@ describe("the weak-spot list", () => {
 describe("the study-context marker", () => {
 	const data = (over: Partial<Parameters<typeof buildStudyContext>[0]> = {}): StudyContextData =>
 		buildStudyContext({
-			course: course({ topics: ["Arm", "Leg"], deadline: "2026-12-14" }),
+			course: course({ topics: ["Arm", "Leg"], exams: examOn("2026-12-14") }),
 			today: TODAY,
 			due: 143,
 			newToday: 12,
@@ -172,17 +174,18 @@ describe("the study-context marker", () => {
 		assert.match(text, /These cards show what the learner was asked to memorise, NOT what they understand — find out where it breaks down before teaching\.$/);
 	});
 
-	it("words a course-only lesson, no exam, a passed or a same-day exam, and strict topics", () => {
+	it("words a course-only lesson, no exam, a same-day exam, a course whose exams are all over, and strict topics", () => {
 		const bare = studyContextText(buildStudyContext({ course: course(), today: TODAY, due: 1, newToday: 0, weakAll: [], picked: [] }));
 		assert.match(bare, /^\[Session context\] — the course this session belongs to\./);
 		assert.match(bare, /Course: Anatomy — no exam date set\./);
 		assert.match(bare, /Study state: 1 card due, 0 new today\./);
 		assert.ok(!bare.includes("These cards show"), "no cards, nothing to caution about");
-		const at = (deadline: string, strictTopics = false) =>
-			studyContextText(buildStudyContext({ course: course({ deadline, topics: ["A"], strictTopics }), today: TODAY, due: 0, newToday: 0, weakAll: [], picked: [] }));
+		const at = (date: string, strictTopics = false) =>
+			studyContextText(buildStudyContext({ course: course({ exams: examOn(date), topics: ["A"], strictTopics }), today: TODAY, due: 0, newToday: 0, weakAll: [], picked: [] }));
 		assert.match(at("2026-11-06"), /exam on 2026-11-06 \(1 day left\)\./);
 		assert.match(at(TODAY), /the exam is today \(2026-11-05\)\./);
-		assert.match(at("2026-11-01"), /the exam was on 2026-11-01 \(passed\)\./);
+		// the marker names the nearest exam ahead: one that is over is not
+		assert.match(at("2026-11-01"), /Course: Anatomy — no exam date set\./);
 		assert.match(at("2026-12-01", true), /Topics: A \(only these topics count\)/);
 	});
 
@@ -267,9 +270,9 @@ after(() => {
 beforeEach(() => {
 	for (const sub of ["study", "chats", "graph"]) fs.rmSync(path.join(dir, sub), { recursive: true, force: true });
 	const s = stores.stores.studyStore;
-	s.upsertCourse({ id: "anat", name: "Anatomy", topics: ["Arm"], deadline: "2099-01-01", bufferDays: 5, createdAt: NOW.toISOString() });
+	s.upsertCourse({ id: "anat", name: "Anatomy", topics: ["Arm"], exams: examOn("2099-01-01"), bufferDays: 5, createdAt: NOW.toISOString() });
 	s.upsertCourse({ id: "bio", name: "Biology", bufferDays: 5, createdAt: NOW.toISOString() });
-	s.upsertCards([card("two"), card("three"), card("one"), card("new1"), card("bio1", { courseId: "bio" })]);
+	s.upsertCards([card("two"), card("three"), card("one"), card("new1"), card("bio1", { courseId: "bio" })].map((c) => (c.courseId === "anat" ? { ...c, exams: ["e1"] } : c)));
 	for (const r of [...reviewsWithLapses("two", 2), ...reviewsWithLapses("three", 3), ...reviewsWithLapses("one", 1), ...reviewsWithLapses("bio1", 4)]) s.appendReview(r);
 });
 
@@ -305,7 +308,7 @@ describe("a lesson limited to subdecks (Slice 10h)", () => {
 	const later = new Date(2027, 5, 1, 10, 0, 0); // long after the reviews: every reviewed card is due
 	beforeEach(() => {
 		const s = stores.stores.studyStore;
-		s.upsertCards([card("two", { topic: "W1" }), card("three", { topic: "W2" }), card("one"), card("new1", { topic: "W1" })]);
+		s.upsertCards([card("two", { topic: "W1" }), card("three", { topic: "W2" }), card("one"), card("new1", { topic: "W1" })].map((c) => ({ ...c, exams: ["e1"] })));
 	});
 
 	it("takes the state and the weak cards from those subdecks only, and says which they are", () => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { StudyCard, StudyCourse, StudyReview } from "../src/core/contracts/study.ts";
+import type { StudyCard, StudyCourse, StudyExam, StudyReview } from "../src/core/contracts/study.ts";
+import { cardFsrsOptions } from "../src/core/exams.ts";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { studyAnswer, studyNext } from "../src/core/study-engine.ts";
 import {
@@ -8,7 +9,6 @@ import {
 	addDays,
 	buildQueue,
 	clockAt,
-	courseFsrsOptions,
 	courseMix,
 	courseOverviews,
 	formatDelay,
@@ -27,6 +27,15 @@ const days = (n: number) => new Date(NOW.getTime() + n * 86_400_000);
 const course = (over: Partial<StudyCourse> = {}): StudyCourse => ({
 	id: "k1",
 	name: "Anatomie",
+	bufferDays: 5,
+	createdAt: "2026-10-01T00:00:00.000Z",
+	...over,
+});
+
+const exam = (id: string, date: string, over: Partial<StudyExam> = {}): StudyExam => ({
+	id,
+	name: `Exam ${id}`,
+	date,
 	bufferDays: 5,
 	createdAt: "2026-10-01T00:00:00.000Z",
 	...over,
@@ -118,7 +127,7 @@ describe("study queue", () => {
 		assert.equal(itemForCard(a, by, {}).bucket, "learning");
 	});
 
-	it("without a deadline: default quota, core first, only the course's live cards", () => {
+	it("without an exam: default quota, core first, only the course's live cards", () => {
 		const cards = [
 			...Array.from({ length: 30 }, () => card()),
 			card({ core: true }),
@@ -139,12 +148,13 @@ describe("study queue", () => {
 		assert.equal(q.new.length, 3);
 	});
 
-	it("deadline quota = ceil(remaining / (daysLeft - buffer)), fixed for the day", () => {
-		const cards = Array.from({ length: 100 }, () => card());
+	it("exam quota = ceil(remaining / (daysLeft - buffer)), fixed for the day", () => {
+		const cards = Array.from({ length: 100 }, () => card({ exams: ["e1"] }));
 		// 20 days left, 5 buffer → 15 days → ceil(100/15) = 7
-		const c = course({ deadline: "2026-11-24" });
+		const c = course({ exams: [exam("e1", "2026-11-24")] });
 		const q = queueOf(c, cards);
 		assert.equal(q.daysLeft, 20);
+		assert.deepEqual(q.nextExam, { id: "e1", name: "Exam e1", date: "2026-11-24", daysLeft: 20, bufferDays: 5 });
 		assert.equal(q.newQuota, 7);
 		// after introducing 3 today: remaining 97 + 3 introduced = 100 → quota unchanged, 4 left
 		const reviews = cards.slice(0, 3).map((x) => review(x.id, minutes(-30)));
@@ -154,43 +164,102 @@ describe("study queue", () => {
 		assert.equal(q2.new.length, 4);
 	});
 
-	it("an expired deadline (buffer included) falls back to the default quota", () => {
-		const q = queueOf(course({ deadline: "2026-10-20" }), Array.from({ length: 40 }, () => card()));
+	it("an exam that is over falls back to the default quota, and its cards are new cards like any other", () => {
+		const q = queueOf(course({ exams: [exam("e1", "2026-10-20")] }), Array.from({ length: 40 }, () => card({ exams: ["e1"] })));
 		assert.equal(q.daysLeft, null);
+		assert.equal(q.nextExam, null);
 		assert.equal(q.newQuota, DEFAULT_NEW_PER_DAY);
+		assert.equal(q.new.length, DEFAULT_NEW_PER_DAY);
+		assert.equal(q.waiting, 0);
 	});
 
-	it("a course with a deadline hands the exam day to the review fold, one without hands nothing", () => {
-		assert.deepEqual(courseFsrsOptions(course()), {});
-		assert.deepEqual(courseFsrsOptions(course({ deadline: "2027-03-01" })), { exam: "2027-03-01" });
-		// the options do not depend on today: an exam that is over still hands its day (earlier reviews keep their limits)
-		assert.deepEqual(courseFsrsOptions(course({ deadline: "2026-10-20" })), { exam: "2026-10-20" });
+	it("an exam is ahead on its own day, and an archived one is not ahead at all", () => {
+		const today = queueOf(course({ exams: [exam("e1", "2026-11-04")] }), [card({ exams: ["e1"] })]);
+		assert.equal(today.daysLeft, 0);
+		const archived = queueOf(course({ exams: [exam("e1", "2026-11-24", { archivedAt: "2026-11-01T00:00:00.000Z" })] }), [card({ exams: ["e1"] })]);
+		assert.equal(archived.nextExam, null);
+		assert.equal(archived.newQuota, DEFAULT_NEW_PER_DAY);
+	});
+
+	it("sums the quota of every exam ahead, each card counted for the nearest exam it belongs to", () => {
+		const c = course({ exams: [exam("far", "2026-12-24"), exam("near", "2026-11-14", { bufferDays: 0 })] });
+		// near: 10 days left, no buffer → 20 cards / 10 = 2 a day (the card of both exams counts here)
+		// far: 50 days left, 5 buffer → 45 days → ceil(90 / 45) = 2 a day
+		const cards = [
+			...Array.from({ length: 19 }, () => card({ exams: ["near"] })),
+			card({ exams: ["far"], inheritedExams: ["near"] }),
+			...Array.from({ length: 90 }, () => card({ exams: ["far"] })),
+		];
+		const q = queueOf(c, cards);
+		assert.equal(q.nextExam?.id, "near");
+		assert.equal(q.newQuota, 4);
+		// the nearest exam's cards come first
+		assert.ok(q.new.every((i) => i.card.exams?.includes("near") || i.card.inheritedExams?.includes("near")));
+	});
+
+	it("orders the new cards nearest exam first, core knowledge first within each", () => {
+		const c = course({ newPerDay: 4, exams: [exam("far", "2026-12-24"), exam("near", "2026-11-14")] });
+		const farCore = card({ exams: ["far"], core: true });
+		const near1 = card({ exams: ["near"] });
+		const nearCore = card({ exams: ["near"], core: true });
+		const far1 = card({ exams: ["far"] });
+		const q = queueOf(c, [farCore, near1, nearCore, far1]);
+		assert.deepEqual(
+			q.new.map((i) => i.card.id),
+			[nearCore.id, near1.id, farCore.id, far1.id],
+		);
+	});
+
+	it("while an exam is ahead, the new cards without one wait until after the last exam", () => {
+		const c = course({ exams: [exam("a", "2026-11-14", { bufferDays: 0 }), exam("b", "2026-11-24", { bufferDays: 0 }), exam("old", "2026-10-01")] });
+		const free = Array.from({ length: 6 }, () => card());
+		const pastOnly = card({ exams: ["old"] });
+		const forA = card({ exams: ["a"] });
+		const q = queueOf(c, [...free, pastOnly, forA]);
+		assert.deepEqual(
+			q.new.map((i) => i.card.id),
+			[forA.id],
+		);
+		assert.equal(q.waiting, 7);
+		assert.equal(q.waitUntil?.id, "b");
+		// a number of its own does not let them in either
+		const own = queueOf({ ...c, newPerDay: 50 }, [...free, forA]);
+		assert.deepEqual(
+			own.new.map((i) => i.card.id),
+			[forA.id],
+		);
+		// with no exam ahead they start: the default quota
+		const after = buildQueue(c, [...free, forA], groupReviews([]), clockAt(new Date(2026, 10, 25, 10)));
+		assert.equal(after.waiting, 0);
+		assert.equal(after.waitUntil, null);
+		assert.equal(after.new.length, 7);
 	});
 
 	it("a card's schedule is fixed by its ledger: the same on every later day, and the button showed the real interval", () => {
-		const a = card();
-		const c = course({ deadline: "2026-12-04" }); // 30 days after NOW
+		const a = card({ exams: ["e1"] });
+		const c = course({ exams: [exam("e1", "2026-12-04")] }); // 30 days after NOW
 		// learned on the intervals the buttons showed: now, 10 minutes later, 2 days later
 		const ledger = [review(a.id, NOW), review(a.id, minutes(10)), review(a.id, days(2))];
 		const dueOn = (offsetDays: number) => {
 			const now = days(offsetDays);
 			const q = buildQueue(c, [a], groupReviews(ledger), clockAt(now));
-			return itemForCard(a, groupReviews(ledger), q.fsrs).state!.due;
+			return itemForCard(a, groupReviews(ledger), q.fsrsFor(a)).state!.due;
 		};
 		assert.equal(dueOn(2), dueOn(6));
 		assert.equal(dueOn(2), dueOn(10));
 	});
 
 	it("the Good label under the answer buttons is the interval the card gets after answering Good", () => {
-		const a = card();
-		const c = course({ deadline: "2026-12-04" });
+		const a = card({ exams: ["e1"] });
+		const c = course({ exams: [exam("e1", "2026-12-04")] });
 		const ledger = [review(a.id, NOW), review(a.id, minutes(10))];
 		const at = days(2);
 		const q = buildQueue(c, [a], groupReviews(ledger), clockAt(at));
-		const item = itemForCard(a, groupReviews(ledger), q.fsrs);
+		const item = itemForCard(a, groupReviews(ledger), q.fsrsFor(a));
 		const label = previewIntervals(item, q, at)[3];
 		const answered = [...ledger, review(a.id, at, 3)];
-		const after = itemForCard(a, groupReviews(answered), courseFsrsOptions(c));
+		assert.deepEqual(q.fsrsFor(a), { exams: ["2026-12-04"] });
+		const after = itemForCard(a, groupReviews(answered), cardFsrsOptions(a, c));
 		assert.equal(label, formatDelay(Date.parse(after.state!.due) - at.getTime()));
 	});
 

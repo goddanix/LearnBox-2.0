@@ -68,8 +68,8 @@ describe("the queue with a subdeck switched off", () => {
 	});
 
 	it("makes the new-cards plan count only what is on", () => {
-		const big = [...Array.from({ length: 6 }, () => card("Bones")), ...Array.from({ length: 6 }, () => card("1 Upper limb"))];
-		const exam = { deadline: "2026-11-12", bufferDays: 0 }; // 3 days left, all of them for new cards
+		const big = [...Array.from({ length: 6 }, () => card("Bones", { exams: ["e1"] })), ...Array.from({ length: 6 }, () => card("1 Upper limb", { exams: ["e1"] }))];
+		const exam = { exams: [{ id: "e1", name: "Anatomy exam", date: "2026-11-12", bufferDays: 0, createdAt: "2026-10-01T00:00:00.000Z" }] }; // 3 days left, all of them for new cards
 		const full = buildQueue(course(exam), big, new Map(), clock);
 		const part = buildQueue(course({ ...exam, inactiveTopics: ["1 Upper limb"] }), big, new Map(), clock);
 		assert.equal(full.newQuota, Math.ceil(12 / 3));
@@ -180,17 +180,17 @@ describe("subdeck names", () => {
 
 describe("the phone", () => {
 	it("never gets the Mac's course colour either: forPhone drops it too", () => {
-		const sent = forPhone(course({ color: "violet", deadline: "2026-11-12" }));
+		const sent = forPhone(course({ color: "violet", exams: [{ id: "e1", name: "Anatomy exam", date: "2026-11-12", bufferDays: 0, createdAt: "2026-10-01T00:00:00.000Z" }] }));
 		assert.equal("color" in sent, false);
-		assert.deepEqual(sent, { id: "anatomy", name: "Anatomy", bufferDays: 3, createdAt: "2026-11-06T00:00:00.000Z", deadline: "2026-11-12" });
+		assert.deepEqual(sent, { id: "anatomy", name: "Anatomy", bufferDays: 3, createdAt: "2026-11-06T00:00:00.000Z", exams: [{ id: "e1", name: "Anatomy exam", date: "2026-11-12", bufferDays: 0, createdAt: "2026-10-01T00:00:00.000Z" }] });
 	});
 
 	it("never gets the Mac's switches: forPhone drops both fields and keeps the rest", () => {
-		const c = course({ inactiveTopics: ["Bones"], subdecks: ["New"], deadline: "2026-11-12", topics: ["T"] });
+		const c = course({ inactiveTopics: ["Bones"], subdecks: ["New"], exams: [{ id: "e1", name: "Anatomy exam", date: "2026-11-12", bufferDays: 0, createdAt: "2026-10-01T00:00:00.000Z" }], topics: ["T"] });
 		const sent = forPhone(c);
 		assert.equal("inactiveTopics" in sent, false);
 		assert.equal("subdecks" in sent, false);
-		assert.deepEqual(sent, { id: "anatomy", name: "Anatomy", bufferDays: 3, createdAt: "2026-11-06T00:00:00.000Z", deadline: "2026-11-12", topics: ["T"] });
+		assert.deepEqual(sent, { id: "anatomy", name: "Anatomy", bufferDays: 3, createdAt: "2026-11-06T00:00:00.000Z", exams: [{ id: "e1", name: "Anatomy exam", date: "2026-11-12", bufferDays: 0, createdAt: "2026-10-01T00:00:00.000Z" }], topics: ["T"] });
 	});
 
 	it("a deck built for the phone carries every card of a switched-off subdeck and no switch", () => {

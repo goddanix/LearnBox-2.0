@@ -425,7 +425,6 @@ export interface CreateCourse {
 	topics: string[];
 	/** Only these topics: the PDFs made for the subject skip pages about anything else. */
 	strict: boolean;
-	deadline?: string;
 	/** Cards jobs (PDFs) made for the subject, and the drafts (not deleted) they hold now. */
 	jobs: number;
 	drafts: number;

@@ -55,10 +55,10 @@ const card = (courseId: string, over: Partial<StudyCard> = {}): StudyCard => ({
 const review = (cardId: string, at: Date, grade: 1 | 2 | 3 | 4 = 3): StudyReview => ({ cardId, at: at.toISOString(), grade });
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000);
 
-/** A data folder with two courses: Anatomie (deadline in 20 days; reviewed + new cards) and Physiologie (all new). */
+/** A data folder with two courses: Anatomie (an exam in 20 days; reviewed + new cards) and Physiologie (all new). */
 function seed(dir: string) {
 	const store = createStudyStore(studyFilesIn(dir));
-	store.upsertCourse(course({ deadline: "2026-11-24" }));
+	store.upsertCourse(course({ exams: [{ id: "e1", name: "Anatomie exam", date: "2026-11-24", bufferDays: 5, createdAt: "2026-10-01T00:00:00.000Z" }] }));
 	store.upsertCourse(course({ id: "physio", name: "Physiologie", createdAt: "2026-10-02T00:00:00.000Z" }));
 	store.upsertCourse(course({ id: "leer", name: "Leer", createdAt: "2026-10-03T00:00:00.000Z" }));
 	const seen = [card("anatomie"), card("anatomie"), card("anatomie")];
@@ -93,6 +93,7 @@ describe("widgetSnapshot", () => {
 		assert.equal(snap.version, 1);
 		assert.equal(snap.generatedAt, NOW.toISOString());
 		assert.equal(snap.courses.find((x) => x.id === "anatomie")!.deadline, "2026-11-24");
+		assert.equal(snap.courses.find((x) => x.id === "anatomie")!.exam, "Anatomie exam");
 		assert.equal(snap.courses.find((x) => x.id === "physio")!.deadline, undefined);
 	});
 

@@ -24,7 +24,7 @@ export interface StudyContextCourse {
 	topics: string[];
 	/** Only these topics count for the course. */
 	strictTopics?: boolean;
-	/** Exam day "YYYY-MM-DD". */
+	/** The day "YYYY-MM-DD" of the course's nearest exam ahead (the field keeps its name from the time courses had one date). */
 	deadline?: string;
 	/** Days from today to the exam day (0 = today, negative = passed); null without a deadline. */
 	daysToExam: number | null;

@@ -42,6 +42,8 @@ export interface ChatRecord {
 	/** The subdeck of the course the lesson is about (Learnbox 2.0, 2026-11): chosen when the lesson starts, an existing one or a new one.
 	 *  The cards made from the lesson go into it. Absent = none chosen. */
 	subdeck?: string;
+	/** The exams of the course the lesson is for (2026-12); the cards made from it belong to them too (StudyCard.inheritedExams). Absent = none. */
+	exams?: string[];
 	/** The flashcards the lesson started from (ids; the marker carries their text). */
 	cardIds?: string[];
 	/** The flashcards made from this lesson's statements (Create → lesson cards, Slice 9c): the way back from a card to its lesson. */
@@ -301,6 +303,8 @@ export interface ChatSummary {
 	courseId?: string;
 	cardIds?: string[];
 	madeCardIds?: string[];
+	/** The exams the lesson is for (record field, see ChatRecord). */
+	exams?: string[];
 	/** The learner's "done" tick (record field, see ChatRecord). */
 	doneAt?: string;
 	/** When the lesson went into the archive (record field, see ChatRecord). */

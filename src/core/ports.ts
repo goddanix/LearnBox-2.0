@@ -72,6 +72,8 @@ export interface ChatStore {
 	/** Set (or clear, with null) the study course a session belongs to. Like a
 	 *  rename it is NOT conversation activity: updatedAt stays put. */
 	setChatCourse(id: string, courseId: string | null): ChatRecord;
+	/** Set the exams the lesson is for (2026-12; an empty list clears them). Not conversation activity: updatedAt stays put. */
+	setChatExams(id: string, exams: readonly string[]): ChatRecord;
 	/** Set or take back the learner's "done" tick on a lesson (it leaves the Today plan). Not conversation activity: updatedAt stays put. */
 	setChatDone(id: string, done: boolean): ChatRecord;
 	/** Put a lesson in the archive, or take it back out (Learnbox 2.0, 2026-11). Not conversation activity: updatedAt stays put. */

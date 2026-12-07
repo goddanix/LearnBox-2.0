@@ -42,9 +42,10 @@ const card = (id: string, topic: string | undefined, courseId = "anat"): StudyCa
 beforeEach(() => {
 	for (const sub of ["study", "chats", "graph", "create"]) fs.rmSync(path.join(dir, sub), { recursive: true, force: true });
 	const s = stores.stores.studyStore;
-	s.upsertCourse({ id: "anat", name: "Anatomy", deadline: "2026-11-12", bufferDays: 0, createdAt: NOW.toISOString() });
+	const examOn = (id: string, date: string, bufferDays: number) => [{ id, name: `${id} exam`, date, bufferDays, createdAt: NOW.toISOString() }];
+	s.upsertCourse({ id: "anat", name: "Anatomy", exams: examOn("ea", "2026-11-12", 0), bufferDays: 0, createdAt: NOW.toISOString() });
 	s.upsertCourse({ id: "bio", name: "Biology", bufferDays: 5, createdAt: NOW.toISOString() });
-	s.upsertCourse({ id: "phys", name: "Biophysics", deadline: "2027-01-04", bufferDays: 5, color: "red", createdAt: NOW.toISOString() });
+	s.upsertCourse({ id: "phys", name: "Biophysics", exams: examOn("ep", "2027-01-04", 5), bufferDays: 5, color: "red", createdAt: NOW.toISOString() });
 	s.upsertCards([card("b1", "Bones"), card("b2", "Bones"), card("u1", "Upper limb"), card("g1", "Genes", "bio")]);
 });
 
@@ -103,7 +104,10 @@ describe("coursePage", () => {
 		const id = lesson("Bones", "anat", ["a"]);
 		lesson("Genes", "bio");
 		const page = today.coursePage("anat", NOW);
-		assert.deepEqual(page.course, { id: "anat", name: "Anatomy", deadline: "2026-11-12", bufferDays: 0, color: "orange" });
+		assert.deepEqual(page.course, { id: "anat", name: "Anatomy", color: "orange" });
+		assert.deepEqual(page.exams, [{ id: "ea", name: "ea exam", date: "2026-11-12", daysLeft: 2, bufferDays: 0, cards: 0, pdfs: 0, lessons: 0 }]);
+		assert.equal(page.waiting, 3, "the course's cards belong to no exam: they wait until after it");
+		assert.equal(page.waitUntil?.id, "ea");
 		assert.equal(page.today.id, "anat");
 		assert.deepEqual(page.subdecks.map((s) => s.name).sort(), ["Bones", "Upper limb"]);
 		assert.deepEqual(page.lessons.map((l) => [l.id, l.open, l.done]), [[id, true, false]]);
@@ -124,7 +128,7 @@ const patch = async (id: string, body: unknown) => {
 const course = (id: string) => stores.stores.studyStore.readCourses().find((c) => c.id === id)!;
 
 describe("PATCH /api/study/courses/[id] — settings", () => {
-	it("changes name, exam, buffer, new per day and colour, and keeps the id", async () => {
+	it("changes name, new per day and colour, and keeps the id; a date is not a course setting any more", async () => {
 		const res = await patch("bio", { name: "  Cell   biology ", deadline: "2026-12-19", bufferDays: 3, newPerDay: 15, color: "green" });
 		assert.equal(res.status, 200);
 		const body = (await res.json()) as { course: { id: string }; subdecks: unknown[] };
@@ -132,17 +136,17 @@ describe("PATCH /api/study/courses/[id] — settings", () => {
 		assert.ok(Array.isArray(body.subdecks));
 		assert.deepEqual(
 			{ id: course("bio").id, name: course("bio").name, deadline: course("bio").deadline, bufferDays: course("bio").bufferDays, newPerDay: course("bio").newPerDay, color: course("bio").color },
-			{ id: "bio", name: "Cell biology", deadline: "2026-12-19", bufferDays: 3, newPerDay: 15, color: "green" },
+			{ id: "bio", name: "Cell biology", deadline: undefined, bufferDays: 5, newPerDay: 15, color: "green" },
 		);
 	});
 
-	it("clears the exam, the daily quota and the colour with null", async () => {
+	it("clears the daily quota and the colour with null", async () => {
 		await patch("phys", { newPerDay: 9 });
 		assert.equal(course("phys").newPerDay, 9);
-		const res = await patch("phys", { deadline: null, newPerDay: null, color: null });
+		const res = await patch("phys", { newPerDay: null, color: null });
 		assert.equal(res.status, 200);
 		const c = course("phys");
-		assert.equal(c.deadline, undefined);
+		assert.equal(c.exams?.length, 1, "the exams are not settings of the course");
 		assert.equal(c.newPerDay, undefined);
 		assert.equal(c.color, undefined);
 		assert.equal("color" in c, false);
@@ -166,19 +170,12 @@ describe("PATCH /api/study/courses/[id] — settings", () => {
 		assert.equal("mixNew" in (await page()).course, false);
 	});
 
-	it("leaves untouched what the body does not mention, subdeck switches included", async () => {
+	it("leaves untouched what the body does not mention, subdeck switches and exams included", async () => {
 		await patch("anat", { inactiveTopics: ["Bones"] });
-		await patch("anat", { bufferDays: 2 });
+		await patch("anat", { newPerDay: 4 });
 		assert.deepEqual(course("anat").inactiveTopics, ["Bones"]);
-		assert.equal(course("anat").deadline, "2026-11-12");
-		assert.equal(course("anat").bufferDays, 2);
-	});
-
-	it("clamps the buffer to 0–60", async () => {
-		await patch("bio", { bufferDays: 999 });
-		assert.equal(course("bio").bufferDays, 60);
-		await patch("bio", { bufferDays: -4 });
-		assert.equal(course("bio").bufferDays, 0);
+		assert.equal(course("anat").exams?.[0]?.date, "2026-11-12");
+		assert.equal(course("anat").newPerDay, 4);
 	});
 
 	it("refuses bad input with a 400 and changes nothing", async () => {
@@ -187,9 +184,6 @@ describe("PATCH /api/study/courses/[id] — settings", () => {
 			{ name: "" },
 			{ name: "x".repeat(81) },
 			{ name: "anatomy" }, // taken by another course, any letter case
-			{ deadline: "2026-02-30" },
-			{ deadline: "tomorrow" },
-			{ bufferDays: "3" },
 			{ newPerDay: 0 },
 			{ newPerDay: "many" },
 			{ color: "pink" },

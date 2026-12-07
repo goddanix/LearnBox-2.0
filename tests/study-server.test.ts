@@ -289,15 +289,16 @@ describe("adding a course", () => {
 		assert.ok(studyCourses(NOW, deps).some((c) => c.id === "medical-biology" && c.total === 0));
 	});
 
-	it("takes a real deadline and a buffer within bounds", () => {
+	it("has no date of its own: a date in the request is not taken (its exams are added on its page)", () => {
 		const { deps } = setup();
-		const course = createStudyCourse({ name: "Physics", deadline: "2026-12-20", bufferDays: 99 }, NOW, deps);
-		assert.equal(course.deadline, "2026-12-20");
-		assert.equal(course.bufferDays, 60);
-		assert.equal(createStudyCourse({ name: "Chemistry", deadline: "" }, NOW, deps).deadline, undefined);
+		const body: Record<string, unknown> = { name: "Physics", deadline: "2026-12-20", bufferDays: 99 };
+		const course = createStudyCourse(body, NOW, deps);
+		assert.equal(course.deadline, undefined);
+		assert.equal(course.exams, undefined);
+		assert.equal(course.bufferDays, 5);
 	});
 
-	it("refuses an empty or long name, a taken name (any case) and a deadline that is no date", () => {
+	it("refuses an empty or long name and a taken name (any case)", () => {
 		const { deps } = setup();
 		const refused = (input: object) => () => createStudyCourse(input, NOW, deps);
 		const bad = (e: unknown) => e instanceof StudyInputError && e.status === 400;
@@ -305,8 +306,6 @@ describe("adding a course", () => {
 		assert.throws(refused({}), bad);
 		assert.throws(refused({ name: "x".repeat(81) }), bad);
 		assert.throws(refused({ name: "ANATOMIE" }), bad);
-		assert.throws(refused({ name: "A", deadline: "2026-02-30" }), bad);
-		assert.throws(refused({ name: "A", deadline: "soon" }), bad);
 		assert.equal(deps.store.readCourses().length, 2, "nothing was added");
 	});
 });

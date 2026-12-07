@@ -23,7 +23,8 @@ import { siblingsOf } from "./study-engine.ts";
 import { declaredSubdecks } from "./subdecks.ts";
 import { cardFaces, plainText } from "./study-link.ts";
 import { renderFace, type MediaResolver } from "./study-render.ts";
-import { clockAt, courseFsrsOptions, endOfStudyDay, groupReviews } from "./study-queue.ts";
+import { cardFsrsOptions } from "./exams.ts";
+import { clockAt, endOfStudyDay, groupReviews } from "./study-queue.ts";
 
 /** Longest question / answer text a row carries. */
 export const ROW_TEXT_CAP = 160;
@@ -51,16 +52,11 @@ export function buildFacts(src: BrowseSource): CardFacts[] {
 	const clock = clockAt(src.now);
 	const courses = new Map(src.courses.map((c) => [c.id, c]));
 	const reviews = groupReviews(src.reviews);
-	const options = new Map<string, FsrsOptions>();
 	const nowMs = src.now.getTime();
 	const dayEnd = endOfStudyDay(src.now).getTime();
 	return src.cards.map((card): CardFacts => {
 		const course = courses.get(card.courseId);
-		let opts = options.get(card.courseId);
-		if (!opts) {
-			opts = course ? courseFsrsOptions(course) : {};
-			options.set(card.courseId, opts);
-		}
+		const opts: FsrsOptions = course ? cardFsrsOptions(card, course) : {};
 		const list = reviews.get(card.id);
 		const state = list && list.length > 0 ? replay(card.id, list, opts) : null;
 		const paused = card.suspended === true;

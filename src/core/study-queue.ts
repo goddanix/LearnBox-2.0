@@ -8,11 +8,13 @@
  *
  * Rules, ported from the Anki add-ons the user ran:
  *  - one course per session, courses are never mixed;
- *  - Deadline Scheduler: with an active deadline the new cards per day are
- *    ceil(remaining / (daysLeft - buffer)), recomputed from what is still
- *    unlearned (the day's quota is fixed at day start: remaining + introduced
- *    today); core-knowledge cards are introduced before the rest; the longest review
- *    interval shrinks with the days left (a quarter of them) and never reaches past the exam, retention is boosted shortly before it;
+ *  - Deadline Scheduler, per exam (2026-12: a course has exams, a card belongs to some, core/exams.ts): each unseen card counts
+ *    for the nearest exam ahead it belongs to; per exam the new cards per day are ceil(remaining / (daysLeft - buffer)),
+ *    recomputed from what is still unlearned (the day's quota is fixed at day start: remaining + introduced today), and the
+ *    course's quota is their sum. While an exam of the course is ahead, cards without one wait; with none ahead the course
+ *    takes its own number (or DEFAULT_NEW_PER_DAY). A manual number replaces the automatic one either way. New cards come
+ *    nearest exam first, core knowledge first within it; the longest review interval shrinks with the days left to the card's
+ *    exam (a quarter of them) and never reaches past it, retention is boosted shortly before it;
  *  - the order (2026-11-30): `mixNew` cards of the mix, then `mixLearning` learning cards that are due (oldest first),
  *    over and over; each course sets the two numbers, 1 and 2 when it does not. The mix is today's new cards and due
  *    reviews as ONE, spread in proportion as Anki's "mix with reviews" does it; its place is read from today's answers.
@@ -24,10 +26,12 @@ import type {
 	StudyCardState,
 	StudyCourse,
 	StudyGrade,
+	StudyNextExam,
 	StudyQueueCounts,
 	StudyReview,
 	StudySubdeck,
 } from "./contracts/study.ts";
+import { cardFsrsOptions, examView, governingExam, upcomingExams } from "./exams.ts";
 import { daysUntil, effectiveQuota, newCardsPerDay } from "./deadline.ts";
 import { isArchived } from "./card-archive.ts";
 import { effectiveReviews, previewGrades, replay, type FsrsOptions } from "./fsrs.ts";
@@ -37,7 +41,7 @@ import { courseSubdecks, isDeactivated } from "./subdecks.ts";
 // the study-day helpers live in study-day.ts (fsrs.ts needs them too); the rest of the app keeps importing them from here
 export { addDays, DAY_ROLLOVER_HOUR, endOfStudyDay, localDay };
 
-/** New cards per day for a course without an (active) deadline or override. */
+/** New cards per day for a course without an exam ahead or a number of its own. */
 export const DEFAULT_NEW_PER_DAY = 20;
 /** A card in learning that is due within this many minutes may be shown early when nothing else is left. */
 export const LEARN_AHEAD_MINUTES = 20;
@@ -96,9 +100,14 @@ export interface CourseQueue {
 	total: number;
 	/** Unseen cards in total (not just today's share). */
 	unseen: number;
-	/** Days to the deadline when one is active, else null. */
+	/** The course's nearest exam ahead (today's included), else null; `daysLeft` is its days left. */
+	nextExam: StudyNextExam | null;
 	daysLeft: number | null;
-	fsrs: FsrsOptions;
+	/** Unseen cards without an exam ahead that wait while an exam of the course is ahead, and the last such exam (after it they start). */
+	waiting: number;
+	waitUntil: StudyNextExam | null;
+	/** The FSRS options of a card of the course (its exam days, core/exams.ts). */
+	fsrsFor(card: StudyCard): FsrsOptions;
 }
 
 /** Reviews by card, undo pairs already cancelled (see effectiveReviews). */
@@ -120,30 +129,22 @@ function answeredDueReview(cardId: string, reviews: readonly StudyReview[], toda
 	return state !== null && state.phase === 2 && Date.parse(state.due) <= dayEnd;
 }
 
-/** Days left while the deadline (buffer included) has not passed; null otherwise. */
-function activeDaysLeft(course: StudyCourse, today: string): number | null {
-	if (!course.deadline) return null;
-	const left = daysUntil(course.deadline, today);
-	return left < -course.bufferDays ? null : left;
-}
-
 /**
- * FSRS options of a course. With a deadline they carry the exam day, and every review is limited by the days left on ITS OWN day
- * (fsrs.ts): a card's schedule is a fixed function of its ledger, the button labels are the real intervals, and nothing drifts
- * from day to day. From the day after the exam on there is no limit. Without a deadline: nothing changes.
+ * Build one course's queue from the full ledgers (cards of other courses are ignored). Every review of a card is limited by the
+ * days left on ITS OWN day to the card's exam (fsrs.ts, core/exams.ts cardFsrsOptions): a card's schedule is a fixed function of
+ * its ledger, the button labels are the real intervals, and nothing drifts from day to day.
  */
-export function courseFsrsOptions(course: StudyCourse): FsrsOptions {
-	return course.deadline ? { exam: course.deadline } : {};
-}
-
-/** Build one course's queue from the full ledgers (cards of other courses are ignored). */
 export function buildQueue(
 	course: StudyCourse,
 	cards: readonly StudyCard[],
 	reviewsByCard: ReadonlyMap<string, readonly StudyReview[]>,
 	clock: QueueClock,
 ): CourseQueue {
-	const fsrsOpts = courseFsrsOptions(course);
+	const fsrsFor = (card: StudyCard) => cardFsrsOptions(card, course);
+	const upcoming = upcomingExams(course, clock.today);
+	/** The exam ahead each unseen or newly started card is learned for (null = none ahead). */
+	const examOf = (card: StudyCard) => governingExam(card, upcoming);
+	const introducedFor = new Map<string, number>();
 	const dueNow = clock.now.getTime();
 	const aheadUntil = dueNow + LEARN_AHEAD_MINUTES * 60_000;
 	const dayEnd = endOfStudyDay(clock.now).getTime();
@@ -161,14 +162,18 @@ export function buildQueue(
 		if (card.courseId !== course.id || card.suspended || isArchived(card) || isDeactivated(course, card)) continue;
 		total++;
 		const reviews = reviewsByCard.get(card.id);
+		const fsrsOpts = fsrsFor(card);
 		const state = reviews && reviews.length > 0 ? replay(card.id, reviews, fsrsOpts) : null;
 		if (!state) {
 			unseenCards.push(card);
 			continue;
 		}
 		const first = reviews!.reduce((min, r) => (r.at < min ? r.at : min), reviews![0]!.at);
-		if (localDay(new Date(first)) === clock.today) introducedToday++;
-		else if (answeredDueReview(card.id, reviews!, clock.today, dayEnd, fsrsOpts)) reviewedToday++;
+		if (localDay(new Date(first)) === clock.today) {
+			introducedToday++;
+			const exam = examOf(card);
+			if (exam) introducedFor.set(exam.id, (introducedFor.get(exam.id) ?? 0) + 1);
+		} else if (answeredDueReview(card.id, reviews!, clock.today, dayEnd, fsrsOpts)) reviewedToday++;
 		// a buried card is counted but not offered until its day
 		if (card.buriedUntil && card.buriedUntil > clock.today) continue;
 		const due = Date.parse(state.due);
@@ -185,19 +190,39 @@ export function buildQueue(
 	learnAhead.sort(byDue);
 	review.sort(byDue);
 
-	const left = activeDaysLeft(course, clock.today);
 	const unseen = unseenCards.length;
+	const nextExam = upcoming[0] ? examView(upcoming[0], clock.today) : null;
+	// the unseen cards each exam ahead is learned for; while an exam is ahead, the cards without one wait
+	const rank = new Map(upcoming.map((e, i) => [e.id, i]));
+	const unseenFor = new Map<string, number>();
+	let waiting = 0;
+	for (const card of unseenCards) {
+		const exam = examOf(card);
+		if (exam) unseenFor.set(exam.id, (unseenFor.get(exam.id) ?? 0) + 1);
+		else if (nextExam) waiting++;
+	}
+	const examQuota = (e: (typeof upcoming)[number]) =>
+		newCardsPerDay((unseenFor.get(e.id) ?? 0) + (introducedFor.get(e.id) ?? 0), daysUntil(e.date, clock.today), e.bufferDays);
 	const newQuota =
-		left === null
+		nextExam === null
 			? (course.newPerDay ?? DEFAULT_NEW_PER_DAY)
-			: effectiveQuota(newCardsPerDay(unseen + introducedToday, left, course.bufferDays), course.newPerDay);
+			: effectiveQuota(
+					upcoming.reduce((sum, e) => sum + examQuota(e), 0),
+					course.newPerDay,
+				);
 	const todaysNew = Math.max(0, newQuota - introducedToday);
-	// core knowledge first; Array#sort is stable, so card order holds within each group
+	// nearest exam first, then core knowledge first; Array#sort is stable, so card order holds within each group
+	const examRank = (card: StudyCard) => {
+		const exam = examOf(card);
+		return exam ? rank.get(exam.id)! : upcoming.length;
+	};
 	const newItems = unseenCards
 		.filter((card) => !(card.buriedUntil && card.buriedUntil > clock.today))
+		.filter((card) => nextExam === null || examOf(card) !== null)
 		.map((card): QueueItem => ({ card, state: null, bucket: "new" }))
-		.sort((a, b) => Number(b.card.core) - Number(a.card.core))
+		.sort((a, b) => examRank(a.card) - examRank(b.card) || Number(b.card.core) - Number(a.card.core))
 		.slice(0, todaysNew);
+	const last = upcoming.at(-1);
 
 	return {
 		course,
@@ -215,8 +240,11 @@ export function buildQueue(
 		reviewedToday,
 		total,
 		unseen,
-		daysLeft: left,
-		fsrs: fsrsOpts,
+		nextExam,
+		daysLeft: nextExam ? nextExam.daysLeft : null,
+		waiting,
+		waitUntil: waiting > 0 && last ? examView(last, clock.today) : null,
+		fsrsFor,
 	};
 }
 
@@ -258,7 +286,10 @@ export interface CourseOverview {
 	counts: QueueCounts;
 	total: number;
 	newQuota: number;
+	nextExam: StudyNextExam | null;
 	daysLeft: number | null;
+	waiting: number;
+	waitUntil: StudyNextExam | null;
 	/** Of `total`, the cards never answered. */
 	unseen: number;
 	/** Every subdeck of the course with its card counts, the switched-off ones too. */
@@ -275,7 +306,18 @@ export function courseOverviews(
 	const byCard = groupReviews(reviews);
 	return courses.map((course) => {
 		const q = buildQueue(course, cards, byCard, clock);
-		return { course, counts: q.counts, total: q.total, newQuota: q.newQuota, daysLeft: q.daysLeft, unseen: q.unseen, subdecks: courseSubdecks(course, cards, byCard) };
+		return {
+			course,
+			counts: q.counts,
+			total: q.total,
+			newQuota: q.newQuota,
+			nextExam: q.nextExam,
+			daysLeft: q.daysLeft,
+			waiting: q.waiting,
+			waitUntil: q.waitUntil,
+			unseen: q.unseen,
+			subdecks: courseSubdecks(course, cards, byCard),
+		};
 	});
 }
 
@@ -297,7 +339,7 @@ export function formatDelay(ms: number): string {
 
 /** Label per grade for a card shown now. */
 export function previewIntervals(item: QueueItem, queue: CourseQueue, now: Date): Record<StudyGrade, string> {
-	const states = previewGrades(item.card.id, item.state, now, queue.fsrs);
+	const states = previewGrades(item.card.id, item.state, now, queue.fsrsFor(item.card));
 	const label = (g: StudyGrade) => formatDelay(Date.parse(states[g].due) - now.getTime());
 	return { 1: label(1), 2: label(2), 3: label(3), 4: label(4) };
 }

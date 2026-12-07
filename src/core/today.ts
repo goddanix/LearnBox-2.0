@@ -15,7 +15,7 @@ import type { ChatSummary } from "./contracts/chat.ts";
 import type { CreateJobSummary } from "./contracts/create.ts";
 import type { QuizRunSummary } from "./contracts/create-quiz.ts";
 import type { LectureSource } from "./contracts/library.ts";
-import type { StudyCourseSummary, StudySubdeck } from "./contracts/study.ts";
+import type { StudyCourseSummary, StudyNextExam, StudySubdeck } from "./contracts/study.ts";
 import { LESSON_CARDS_MAX, type StudyLinkCard } from "./contracts/study-link.ts";
 import { isCourseColor, type CourseColor } from "./course-color.ts";
 import { courseLectures, type CourseLecture } from "./library-course.ts";
@@ -32,8 +32,8 @@ export const TODAY_DRAFTS_MAX = 3;
 export type TodayTask =
 	/** The course's flashcards for today: `due` are the reviews and the cards in learning, `fresh` the new ones. Always the first task. */
 	| { kind: "cards"; due: number; fresh: number }
-	/** Exam practice: the exam is within the course's review-only buffer days (`daysLeft` 0 = today), so a practice quiz is offered. */
-	| { kind: "exam"; daysLeft: number }
+	/** Exam practice: the course's nearest exam is within its review-only buffer days (`daysLeft` 0 = today), so a practice quiz is offered. */
+	| { kind: "exam"; daysLeft: number; exam: string }
 	/** A lesson that is not through: its plan has steps left (or it has none yet), or a question waits for the learner. */
 	| { kind: "lesson"; chatId: string; title: string; plan?: { reached: number; total: number }; waiting: boolean }
 	/** Weak spots no lesson covers yet: `cardIds` are the ones a lesson would start from (most lapses first, at most LESSON_CARDS_MAX). */
@@ -47,8 +47,9 @@ export interface TodayCourse {
 	id: string;
 	name: string;
 	color: CourseColor;
-	deadline?: string;
-	/** Days to the exam while it is ahead, else null. */
+	/** The course's nearest exam ahead (today's included); absent = none. */
+	nextExam?: StudyNextExam;
+	/** Days to that exam, else null. */
 	daysLeft: number | null;
 	/** Live cards of the subdecks that are on, and how many of them were answered at least once. */
 	total: number;
@@ -73,10 +74,29 @@ export interface CourseLesson {
 	cardIds?: string[];
 }
 
+/** One exam on the course page, with what belongs to it. */
+export interface CourseExam {
+	id: string;
+	name: string;
+	date: string;
+	bufferDays: number;
+	/** Days to the exam on today (0 = today, negative = over). */
+	daysLeft: number;
+	/** Live cards of the course that belong to it (own or from their PDF or lesson), and the PDFs and lessons that are for it. */
+	cards: number;
+	pdfs: number;
+	lessons: number;
+}
+
 /** Everything the course page shows (GET /api/study/courses/[id]). */
 export interface CoursePageData {
 	/** The course's own settings, editable on the page. `newPerDay` absent = automatic; `mixNew` / `mixLearning` absent = the default order. */
-	course: { id: string; name: string; deadline?: string; bufferDays: number; newPerDay?: number; mixNew?: number; mixLearning?: number; color: CourseColor };
+	course: { id: string; name: string; newPerDay?: number; mixNew?: number; mixLearning?: number; color: CourseColor };
+	/** The course's exams that are not archived, nearest first (past ones too, until they are archived). */
+	exams: CourseExam[];
+	/** Unseen cards without an exam ahead that wait while an exam is ahead, and the last such exam (after it they start). */
+	waiting: number;
+	waitUntil?: StudyNextExam;
 	/** The course as the Today plan shows it: progress and today's tasks. */
 	today: TodayCourse;
 	/** New cards per day the plan works with today. */
@@ -125,9 +145,10 @@ export function courseTasks(course: StudyCourseSummary, input: Omit<TodayInput, 
 	const tasks: TodayTask[] = [{ kind: "cards", due: course.counts.learning + course.counts.review, fresh: course.counts.new }];
 	let more = 0;
 
-	// In the buffer days before the exam (no new cards then) the plan offers a practice quiz, right after the cards.
-	if (course.daysLeft !== null && course.daysLeft >= 0 && course.bufferDays !== undefined && course.total > 0 && course.daysLeft <= course.bufferDays) {
-		tasks.push({ kind: "exam", daysLeft: course.daysLeft });
+	// In the buffer days before the nearest exam (no new cards for it then) the plan offers a practice quiz, right after the cards.
+	const exam = course.nextExam;
+	if (exam && course.total > 0 && exam.daysLeft <= exam.bufferDays) {
+		tasks.push({ kind: "exam", daysLeft: exam.daysLeft, exam: exam.name });
 	}
 
 	const lessons = input.chats.filter((c) => c.courseId === course.id && lessonIsOpen(c));
@@ -161,7 +182,7 @@ export function todayCourse(course: StudyCourseSummary, input: Omit<TodayInput, 
 		id: course.id,
 		name: course.name,
 		color: isCourseColor(course.color) ? course.color : "orange",
-		...(course.deadline ? { deadline: course.deadline } : {}),
+		...(course.nextExam ? { nextExam: course.nextExam } : {}),
 		daysLeft: course.daysLeft,
 		total: course.total,
 		learned: Math.max(0, course.total - unseen),

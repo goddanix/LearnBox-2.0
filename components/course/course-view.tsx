@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BookOpenIcon, CheckIcon, DumbbellIcon, FileUpIcon, GraduationCapIcon, LayersIcon, PencilIcon, SparklesIcon } from "lucide-react";
 import { CourseAudio } from "@/components/create/course-audio";
+import { CourseExams } from "@/components/course/course-exams";
 import { CourseNotes } from "@/components/create/course-notes";
 import { SidebarToggle, timeAgo } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
@@ -12,7 +13,7 @@ import { Runs } from "@/components/quiz/quiz-start";
 import { SubdeckTools } from "@/components/course/subdeck-tools";
 import { SubdeckList } from "@/components/study/subdeck-list";
 import { WeakSpots } from "@/components/study/study-view";
-import { COURSE_STYLE, TASK_TONE, daysLabel } from "@/components/today/course-style";
+import { COURSE_STYLE, TASK_TONE, daysLabel, examLabel } from "@/components/today/course-style";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/create/confirm-dialog";
@@ -21,7 +22,7 @@ import type { CourseColor, CourseLecture, CourseLesson, CoursePageData, CreateCo
 
 /**
  * The page of one course (Learnbox 2.0, 2026-11): everything that belongs to it in one place — a coloured head with the
- * course's settings (name, exam date, buffer, new cards a day, colour), the buttons to learn, the subdecks, the material,
+ * course's settings (name, new cards a day, the study order, colour), the buttons to learn, its exams (2026-12), the subdecks, the material,
  * the lessons, the weak spots, and the notes and audio summary. The Today plan links here from every course card.
  */
 
@@ -72,6 +73,7 @@ export function CourseView({ courseId }: { courseId: string }) {
 						<>
 							<Head page={page} onChanged={() => void load()} />
 							<Actions page={page} onChanged={() => void load()} />
+							<CourseExams page={page} onChanged={() => void load()} />
 							<section className="overflow-hidden rounded-xl border bg-card" aria-label="Subdecks" data-testid="course-subdecks">
 								<SubdeckList courseId={page.course.id} subdecks={page.subdecks} onChanged={() => void load()} defaultOpen withLessons />
 							</section>
@@ -176,20 +178,14 @@ function Head({ page, onChanged }: { page: CoursePageData; onChanged: () => void
 					)}
 				</div>
 				<div className="flex flex-wrap items-end gap-x-5 gap-y-3 text-xs text-muted-foreground">
-					<label className="flex flex-col gap-1">
-						Exam date
-						<span className="flex items-center gap-2">
-							<Input
-								type="date"
-								value={course.deadline ?? ""}
-								onChange={(e) => void save({ deadline: e.target.value || null })}
-								className="h-8 w-40 text-sm"
-								data-testid="course-deadline"
-							/>
-							{course.deadline && today.daysLeft !== null && <span className={style.text}>{daysLabel(today.daysLeft)}</span>}
+					{today.nextExam && (
+						<span className="flex flex-col gap-1" data-testid="course-next-exam">
+							Next exam
+							<span className="flex h-8 items-center text-sm text-foreground">
+								{today.nextExam.name} · {examLabel(today.nextExam.date)} · <span className={cn("ml-1", style.text)}>{daysLabel(today.nextExam.daysLeft)}</span>
+							</span>
 						</span>
-					</label>
-					<NumberSetting label="Buffer days" value={course.bufferDays} min={0} max={60} testid="course-buffer" hint="Days before the exam to keep free of new cards" onSave={(v) => save({ bufferDays: v ?? 0 })} />
+					)}
 					<NumberSetting
 						label="New cards a day"
 						value={course.newPerDay}
@@ -197,7 +193,7 @@ function Head({ page, onChanged }: { page: CoursePageData; onChanged: () => void
 						max={500}
 						placeholder={`auto (${page.newQuota})`}
 						testid="course-new-per-day"
-						hint="Empty = spread the new cards evenly up to the exam"
+						hint="Empty = spread the new cards of each exam evenly up to it"
 						onSave={(v) => save({ newPerDay: v ?? null })}
 					/>
 					{/* the two numbers of the study order stay side by side when the row wraps */}

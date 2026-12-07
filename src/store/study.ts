@@ -69,6 +69,17 @@ const isNumber = (v: unknown): v is number => typeof v === "number" && Number.is
 
 // ─── shape guards ────────────────────────────────────────────────────────────
 
+const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
+
+const isExam = (v: unknown): boolean =>
+	isRecord(v) &&
+	isString(v.id) &&
+	isString(v.name) &&
+	isString(v.date) &&
+	isNumber(v.bufferDays) &&
+	isString(v.createdAt) &&
+	(v.archivedAt === undefined || isString(v.archivedAt));
+
 const isTombstone = (v: unknown): v is Tombstone =>
 	isRecord(v) && isString(v.id) && v.deleted === true;
 
@@ -87,7 +98,8 @@ const isCourse = (v: unknown): v is StudyCourse =>
 	(v.inactiveTopics === undefined || (Array.isArray(v.inactiveTopics) && v.inactiveTopics.every(isString))) &&
 	(v.subdecks === undefined || (Array.isArray(v.subdecks) && v.subdecks.every(isString))) &&
 	(v.color === undefined || isString(v.color)) &&
-	(v.vaultKey === undefined || isString(v.vaultKey));
+	(v.vaultKey === undefined || isString(v.vaultKey)) &&
+	(v.exams === undefined || (Array.isArray(v.exams) && v.exams.every(isExam)));
 
 const CARD_KINDS = new Set(["basic", "cloze", "occlusion", "mcq"]);
 
@@ -124,7 +136,9 @@ const isCard = (v: unknown): v is StudyCard =>
 	(v.topic === undefined || isString(v.topic)) &&
 	(v.variant === undefined || isNumber(v.variant)) &&
 	(v.suspended === undefined || typeof v.suspended === "boolean") &&
-	(v.buriedUntil === undefined || isString(v.buriedUntil));
+	(v.buriedUntil === undefined || isString(v.buriedUntil)) &&
+	(v.exams === undefined || isStringList(v.exams)) &&
+	(v.inheritedExams === undefined || isStringList(v.inheritedExams));
 
 const isReview = (v: unknown): v is StudyReview =>
 	isRecord(v) &&

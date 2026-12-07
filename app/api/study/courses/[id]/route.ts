@@ -20,7 +20,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
 /**
  * PATCH /api/study/courses/[id] — change the course. The body may carry:
- *  - the course's own settings { name?, deadline?: string | null, bufferDays?, newPerDay?: number | null, color?: string | null },
+ *  - the course's own settings { name?, newPerDay?: number | null, mixNew?, mixLearning?, color?: string | null } (its exams: ./exams),
  *  - and/or subdeck changes { inactiveTopics?: string[]; addSubdeck?: string; renameSubdeck?: { from, to }; deleteSubdeck?: string }
  *    (`inactiveTopics` lists the ones that are OFF; every other subdeck is on; `addSubdeck` creates a subdeck ahead of its first
  *    card; `renameSubdeck` moves the cards, the switch and the PDF drafts with it and refuses a name another subdeck has;

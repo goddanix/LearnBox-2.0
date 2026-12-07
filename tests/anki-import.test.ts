@@ -293,6 +293,25 @@ describe("anki-import against a real Anki collection", () => {
 		assert.deepEqual(store.readCards().find((c) => c.id === "anki_1793808385423")?.tags, ["mine"]);
 	});
 
+	it("turns a new course's date into its exam '<course> exam', with every card imported into the course", () => {
+		const { store, mediaDest } = fresh();
+		const { suggestedPlan } = inspectAnki(FIXTURE);
+		assert.ok(suggestedPlan.courses.some((c) => c.id === "physiologie"), "the fixture has a course physiologie");
+		const plan = { ...suggestedPlan, courses: suggestedPlan.courses.map((c) => (c.id === "physiologie" ? { ...c, deadline: "2026-12-24", bufferDays: 4 } : c)) };
+		runAnkiImport(FIXTURE, plan, { store, mediaDest });
+		const physio = store.readCourses().find((c) => c.id === "physiologie")!;
+		assert.equal(physio.deadline, undefined, "the course keeps no date of its own");
+		assert.equal(physio.exams?.length, 1);
+		const exam = physio.exams![0]!;
+		assert.deepEqual({ name: exam.name, date: exam.date, bufferDays: exam.bufferDays }, { name: `${physio.name} exam`, date: "2026-12-24", bufferDays: 4 });
+		const cards = store.readCards();
+		const mine = cards.filter((c) => c.courseId === "physiologie");
+		assert.ok(mine.length > 0);
+		assert.ok(mine.every((c) => c.exams?.length === 1 && c.exams[0] === exam.id), "every card of the course belongs to it");
+		assert.ok(cards.filter((c) => c.courseId !== "physiologie").every((c) => c.exams === undefined), "cards of other courses do not");
+		assert.ok(store.readCourses().filter((c) => c.id !== "physiologie").every((c) => c.exams === undefined), "a course without a date gets no exam");
+	});
+
 	it("skips decks the owner did not map", () => {
 		const { store, mediaDest } = fresh();
 		const { suggestedPlan } = inspectAnki(FIXTURE);

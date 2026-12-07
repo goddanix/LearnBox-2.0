@@ -14,7 +14,7 @@
  *    over from a foreign Anki type) are folded into Extra / Explanation, never dropped.
  *  - Kernwissen: a `core` card gets the tag `MedAnki::Kernwissen` (the Deadline Scheduler's marker) if it lacks it.
  *  - progress OFF: every card arrives as a NEW card (only "suspended" is kept). progress ON: the review history goes
- *    into `revlog`, and the card's schedule as Learnbox shows it today (FSRS replay, the same `courseFsrsOptions` the
+ *    into `revlog`, and the card's schedule as Learnbox shows it today (FSRS replay, the same `cardFsrsOptions` the
  *    queue uses) into the card row — due date, interval, lapses and, in `data`, FSRS stability/difficulty.
  *    A card buried until tomorrow is exported unburied (Anki unburies at the day change anyway).
  *
@@ -25,7 +25,8 @@ import { mediaRefs } from "./anki-import.ts";
 import { ALL_MODELS, APKG_CSS, LATEX_POST, LATEX_PRE, MODEL_OF_KIND, type ApkgModel } from "./apkg-models.ts";
 import type { StudyCard, StudyCardState, StudyCourse, StudyReview } from "./contracts/study.ts";
 import { applyReview, type FsrsOptions } from "./fsrs.ts";
-import { DAY_ROLLOVER_HOUR, addDays, courseFsrsOptions, groupReviews, localDay } from "./study-queue.ts";
+import { cardFsrsOptions } from "./exams.ts";
+import { DAY_ROLLOVER_HOUR, addDays, groupReviews, localDay } from "./study-queue.ts";
 
 export const CORE_TAG = "MedAnki::Kernwissen";
 
@@ -366,7 +367,7 @@ export function planApkg(input: ApkgInput): ApkgPlan {
 			const reviews = reviewsByCard.get(card.id) ?? [];
 			if (reviews.length === 0) continue;
 			const course = courseById.get(card.courseId)!;
-			const fsrsOpts = courseFsrsOptions(course);
+			const fsrsOpts = cardFsrsOptions(card, course);
 			const states: StudyCardState[] = [];
 			let prev: StudyCardState | null = null;
 			for (const r of reviews) {
@@ -413,7 +414,7 @@ export function planApkg(input: ApkgInput): ApkgPlan {
 			const walk = walks.get(card.id);
 			let schedule: CardSchedule = NEW_SCHEDULE(positionOf.get(g)!);
 			if (walk) {
-				schedule = scheduleOf(walk.states[walk.states.length - 1]!, crtDay, courseFsrsOptions(course));
+				schedule = scheduleOf(walk.states[walk.states.length - 1]!, crtDay, cardFsrsOptions(card, course));
 				walk.reviews.forEach((r, i) => {
 					const next = walk.states[i]!;
 					const before: StudyCardState | null = i > 0 ? walk.states[i - 1]! : null;

@@ -18,7 +18,7 @@ import { applyStudyCardChange, StudyInputError } from "../core/study-engine.ts";
 import { DUPLICATE_DEFAULT_THRESHOLD, DUPLICATE_MIN_THRESHOLD, findStudyDuplicates } from "../core/study-dedupe.ts";
 import { clockAt, groupReviews } from "../core/study-queue.ts";
 import { createStore } from "../store/create.ts";
-import { studyStore } from "../store/study.ts";
+import { stores } from "./stores.ts";
 import { mediaResolver, resolveSubdeck, type StudyDeps } from "./study.ts";
 
 export interface BrowseDeps extends StudyDeps {
@@ -27,7 +27,7 @@ export interface BrowseDeps extends StudyDeps {
 }
 
 export const defaultBrowseDeps = (): BrowseDeps => ({
-	store: studyStore,
+	store: stores.studyStore,
 	mediaDir: PATHS.studyMedia,
 	jobNames: () => new Map(createStore.list().map((j) => [j.id, j.name])),
 });
