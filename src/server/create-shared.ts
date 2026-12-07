@@ -5,7 +5,8 @@
  * runner (create.ts) and the card runner (create-cards.ts) both build on it.
  */
 
-import { ClaudeAskError, askClaude, type AskClaude } from "../agent/claude-ask.ts";
+import { ClaudeAskError, type AskClaude } from "../agent/claude-ask.ts";
+import { askAgyThenClaude } from "../agent/agy-ask.ts";
 import { repairSuffix } from "../agent/create/mcq-prompts.ts";
 import { getHeadless } from "../agent/subagents/headless.ts";
 import { pdfExtract, pdfPageLines, type PdfTextLine } from "../agent/subagents/pdf-ops.ts";
@@ -39,7 +40,7 @@ export const defaultCreateDeps = (): CreateDeps => ({
 	library: stores.libraryStore,
 	study: stores.studyStore,
 	deletions: stores.deletionLog,
-	ask: askClaude,
+	ask: askAgyThenClaude,
 	renderPage: async (pdfPath, page) => {
 		const [rendered] = await getHeadless().renderPdfPages(pdfPath, [page], { dpi: 150 });
 		if (!rendered) throw new Error(`page ${page} could not be rendered`);

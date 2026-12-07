@@ -54,7 +54,7 @@ import { clockAt, groupReviews } from "../core/study-queue.ts";
 import { lapsesOf, linkCard } from "../core/study-link.ts";
 import { isDeactivated } from "../core/subdecks.ts";
 import { quizStore, type QuizStore } from "../store/quizzes.ts";
-import { askClaude } from "../agent/claude-ask.ts";
+import { askAgyThenClaude } from "../agent/agy-ask.ts";
 import { askJson, errorText, RunBlocked, pool } from "./create-shared.ts";
 import { stores } from "./stores.ts";
 
@@ -83,7 +83,7 @@ export const defaultQuizDeps = (): QuizDeps => ({
 	quizzes: quizStore,
 	study: stores.studyStore,
 	create: stores.createStore,
-	ask: askClaude,
+	ask: askAgyThenClaude,
 	now: () => new Date(),
 	retryDelayMs: 3000,
 	rng: Math.random,
