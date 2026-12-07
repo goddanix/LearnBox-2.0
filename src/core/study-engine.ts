@@ -15,6 +15,7 @@ import type { StudyCard, StudyCardView, StudyCourseSummary, StudyGrade, StudyNex
 import type { StudyStore } from "./ports.ts";
 import { cardArchived, cardRestored, isArchived } from "./card-archive.ts";
 import { courseColor } from "./course-color.ts";
+import { overExams } from "./exam-archive.ts";
 import { examChoices } from "./exams.ts";
 import { effectiveReviews } from "./fsrs.ts";
 import {
@@ -50,27 +51,27 @@ export interface StudyEngineDeps {
 
 /** Courses with their queue counts, for the "which course?" screen. */
 export function studyCourses(now: Date, deps: StudyEngineDeps): StudyCourseSummary[] {
-	const overviews = courseOverviews(
-		deps.store.readCourses(),
-		deps.store.readCards(),
-		deps.store.readReviews(),
-		clockAt(now),
-	);
-	return overviews.map((o, index) => ({
-		id: o.course.id,
-		name: o.course.name,
-		exams: examChoices(o.course),
-		...(o.nextExam ? { nextExam: o.nextExam } : {}),
-		daysLeft: o.daysLeft,
-		waiting: o.waiting,
-		...(o.waitUntil ? { waitUntil: o.waitUntil } : {}),
-		total: o.total,
-		counts: o.counts,
-		newQuota: o.newQuota,
-		subdecks: o.subdecks,
-		unseen: o.unseen,
-		color: courseColor(o.course, index),
-	}));
+	const clock = clockAt(now);
+	const overviews = courseOverviews(deps.store.readCourses(), deps.store.readCards(), deps.store.readReviews(), clock);
+	return overviews.map((o, index) => {
+		const over = overExams(o.course, clock.today);
+		return {
+			id: o.course.id,
+			name: o.course.name,
+			exams: examChoices(o.course),
+			...(o.nextExam ? { nextExam: o.nextExam } : {}),
+			...(over.length > 0 ? { overExams: over } : {}),
+			daysLeft: o.daysLeft,
+			waiting: o.waiting,
+			...(o.waitUntil ? { waitUntil: o.waitUntil } : {}),
+			total: o.total,
+			counts: o.counts,
+			newQuota: o.newQuota,
+			subdecks: o.subdecks,
+			unseen: o.unseen,
+			color: courseColor(o.course, index),
+		};
+	});
 }
 
 /** Cards of the same note (other than `card` itself): an Anki note, or the cards of one PDF / lesson

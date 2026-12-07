@@ -35,7 +35,8 @@ export const defaultTodayDeps = (): TodayDeps => ({
 	// archived lessons (2026-11) are out of the plan and the course pages
 	chats: () => stores.chatStore.listChats().filter((c) => !c.archivedAt),
 	jobs: () => listCreateJobs(),
-	lectures: () => listLecturesWithCourses(),
+	// archived PDFs (2026-12) are out of the plan and the course pages too
+	lectures: () => listLecturesWithCourses().filter((l) => !l.archivedAt),
 	quizzes: (courseId) => quizRuns(courseId, { quizzes: quizStore }),
 });
 

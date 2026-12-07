@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileUpIcon, SparklesIcon, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, FileUpIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import { CardsJobDetail } from "@/components/create/cards-job-detail";
 import { ConfirmDialog } from "@/components/create/confirm-dialog";
 import { JobDetail } from "@/components/create/job-detail";
@@ -79,6 +79,18 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 			setError(e instanceof Error ? e.message : String(e));
 		}
 	}, []);
+	/** A PDF into the archive (2026-12): it leaves the library; the cards made from it are learned on. */
+	const archiveLecture = useCallback(
+		async (id: string) => {
+			try {
+				await api(`/api/library/${encodeURIComponent(id)}/archive`, { ...postJson({ archived: true }), method: "PUT" });
+				await loadLectures();
+			} catch (e) {
+				setError(e instanceof Error ? e.message : String(e));
+			}
+		},
+		[loadLectures],
+	);
 	const loadCourses = useCallback(async () => {
 		try {
 			setCourses((await api<{ courses: CreateCourse[] }>("/api/create/courses")).courses);
@@ -287,6 +299,9 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 									</Button>
 									<Button variant="outline" size="sm" onClick={() => setNewFor({ lecture: l, kind: "mcq" })} data-testid="create-mcq">
 										Multiple-choice test
+									</Button>
+									<Button variant="ghost" size="sm" onClick={() => void archiveLecture(l.id)} title="Put the PDF into the archive; its cards are learned on" data-testid="create-lecture-archive">
+										<ArchiveIcon /> Archive
 									</Button>
 								</div>
 							))}

@@ -59,6 +59,11 @@ export interface LectureSource {
 	subdeck?: string;
 	/** The exams of that course the PDF is for (2026-12); the cards made from it belong to them too (StudyCard.inheritedExams). Absent = none. */
 	exams?: string[];
+	/** When the PDF went into the archive (2026-12): by hand, or with the last of its exams. It is out of the library lists, the course page
+	 *  and the Today plan until it is restored; nothing of it is deleted, and the cards made from it are not touched by this. Absent = not archived. */
+	archivedAt?: string;
+	/** The exam whose archiving put the PDF away: restoring that exam brings it back. Absent = put away by hand (or not archived). */
+	archivedByExam?: string;
 }
 
 export type LibraryErrorCode = "empty" | "not_pdf" | "too_large" | "unreadable";

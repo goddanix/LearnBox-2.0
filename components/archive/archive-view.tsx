@@ -6,35 +6,50 @@ import { ArchiveRestoreIcon } from "lucide-react";
 import { SidebarToggle } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section";
 import { postJson, studyApi } from "@/components/study/api";
+import { examLabel } from "@/components/today/course-style";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { ArchivedCardRow, ArchivedCards, ChatListItem, StudyCourseSummary } from "@/src/core";
+import type { ArchivedCardRow, ArchivedCards, ArchivedExamRow, ArchivedExams, ChatListItem, LectureSource, StudyCourseSummary } from "@/src/core";
 
-type Tab = "lessons" | "cards";
+type Tab = "exams" | "lessons" | "pdfs" | "cards";
+const TABS: ReadonlyArray<readonly [Tab, string]> = [
+	["exams", "Exams"],
+	["lessons", "Lessons"],
+	["pdfs", "PDFs"],
+	["cards", "Cards"],
+];
+const noun = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 const day = (iso: string | undefined) => (iso ? new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" }) : "");
 
 /**
- * The Archive screen: what the learner put away, in two tabs — lessons and cards — each newest first with the course, the day it went in
- * and "Restore". A lesson can also be opened. Nothing is deleted from here (that is the sidebar's and the Cards screen's job).
+ * The Archive screen: what the learner put away, in tabs — exams, lessons, PDFs and cards — each newest first with the course, the day it
+ * went in and "Restore". An exam comes back with exactly what went with it (2026-12). A lesson can also be opened. Nothing is deleted from
+ * here (that is the sidebar's and the Cards screen's job).
  */
 export function ArchiveView() {
 	const [tab, setTab] = useState<Tab>("lessons");
 	const [lessons, setLessons] = useState<ChatListItem[] | null>(null);
 	const [cards, setCards] = useState<ArchivedCardRow[] | null>(null);
+	const [exams, setExams] = useState<ArchivedExamRow[] | null>(null);
+	const [pdfs, setPdfs] = useState<LectureSource[] | null>(null);
 	const [courses, setCourses] = useState<StudyCourseSummary[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [busyId, setBusyId] = useState<string | null>(null);
 
 	const load = useCallback(async () => {
 		try {
-			const [chatList, cardList, courseList] = await Promise.all([
+			const [chatList, cardList, courseList, examList, pdfList] = await Promise.all([
 				studyApi<{ chats?: ChatListItem[] }>("/api/chats?archived=only"),
 				studyApi<ArchivedCards>("/api/archive/cards"),
 				studyApi<{ courses?: StudyCourseSummary[] }>("/api/study/courses"),
+				studyApi<ArchivedExams>("/api/archive/exams"),
+				studyApi<{ sources: LectureSource[] }>("/api/archive/pdfs"),
 			]);
 			setLessons([...(chatList.chats ?? [])].sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? "")));
 			setCards(cardList.cards);
+			setExams(examList.exams);
+			setPdfs(pdfList.sources);
 			setCourses(courseList.courses ?? []);
 			setError(null);
 		} catch (e) {
@@ -63,6 +78,12 @@ export function ArchiveView() {
 	const restoreLesson = (chat: ChatListItem) =>
 		restore(chat.id, () => studyApi(`/api/chats/${encodeURIComponent(chat.id)}/archive`, { ...postJson({ archived: false }), method: "PUT" }));
 	const restoreCard = (card: ArchivedCardRow) => restore(card.id, () => studyApi("/api/cards/bulk", postJson({ action: "unarchive", ids: [card.id] })));
+	const restoreExam = (exam: ArchivedExamRow) =>
+		restore(exam.id, () =>
+			studyApi(`/api/study/courses/${encodeURIComponent(exam.courseId)}/exams/${encodeURIComponent(exam.id)}/archive`, { ...postJson({ archived: false }), method: "PUT" }),
+		);
+	const restorePdf = (pdf: LectureSource) => restore(pdf.id, () => studyApi(`/api/library/${encodeURIComponent(pdf.id)}/archive`, { ...postJson({ archived: false }), method: "PUT" }));
+	const counts: Record<Tab, number | undefined> = { exams: exams?.length, lessons: lessons?.length, pdfs: pdfs?.length, cards: cards?.length };
 
 	return (
 		<div className="flex h-dvh flex-col" data-testid="archive-view">
@@ -70,8 +91,8 @@ export function ArchiveView() {
 				<SidebarToggle />
 				<h1 className="shrink-0 text-sm font-medium uppercase tracking-widest">Archive</h1>
 				<div role="tablist" aria-label="What is in the archive" className="ml-4 flex gap-1">
-					{(["lessons", "cards"] as const).map((t) => {
-						const count = (t === "lessons" ? lessons : cards)?.length;
+					{TABS.map(([t, label]) => {
+						const count = counts[t];
 						return (
 							<button
 								key={t}
@@ -85,7 +106,7 @@ export function ArchiveView() {
 									tab === t ? "bg-accent text-foreground" : "text-muted-foreground",
 								)}
 							>
-								{t === "lessons" ? "Lessons" : "Cards"}
+								{label}
 								{count !== undefined && <span className="ml-1.5 tabular-nums text-muted-foreground/70">{count}</span>}
 							</button>
 						);
@@ -98,7 +119,64 @@ export function ArchiveView() {
 				</p>
 			)}
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				{tab === "lessons" ? (
+				{tab === "exams" ? (
+					exams === null ? (
+						<p className="p-6 text-sm text-muted-foreground">Loading…</p>
+					) : exams.length === 0 ? (
+						<p className="p-6 text-sm text-muted-foreground" data-testid="archive-empty-exams">
+							No exams in the archive. From the day after an exam, Today asks whether to archive it; the course page can archive one earlier.
+						</p>
+					) : (
+						<ul className="divide-y" data-testid="archive-exams">
+							{exams.map((exam) => (
+								<li key={exam.id} data-testid="archive-exam" className="flex items-center gap-3 px-4 py-2.5">
+									<div className="min-w-0 flex-1">
+										<div className="truncate text-sm" data-testid="archive-exam-name">
+											{exam.name}
+										</div>
+										<div className="truncate text-xs text-muted-foreground" data-testid="archive-exam-detail">
+											{[
+												exam.course,
+												examLabel(exam.date),
+												`Archived ${day(exam.archivedAt)}`,
+												`with ${noun(exam.cards, "card", "cards")}, ${noun(exam.lessons, "lesson", "lessons")} and ${noun(exam.pdfs, "PDF", "PDFs")}`,
+											].join(" · ")}
+										</div>
+									</div>
+									<Button variant="outline" size="sm" disabled={busyId !== null} onClick={() => void restoreExam(exam)} data-testid="archive-exam-restore">
+										<ArchiveRestoreIcon className="size-4" /> Restore
+									</Button>
+								</li>
+							))}
+						</ul>
+					)
+				) : tab === "pdfs" ? (
+					pdfs === null ? (
+						<p className="p-6 text-sm text-muted-foreground">Loading…</p>
+					) : pdfs.length === 0 ? (
+						<p className="p-6 text-sm text-muted-foreground" data-testid="archive-empty-pdfs">
+							No PDFs in the archive. Choose Archive on a PDF in the Library or on its course page to put it away without deleting it.
+						</p>
+					) : (
+						<ul className="divide-y" data-testid="archive-pdfs">
+							{pdfs.map((pdf) => (
+								<li key={pdf.id} data-testid="archive-pdf" className="flex items-center gap-3 px-4 py-2.5">
+									<div className="min-w-0 flex-1">
+										<div className="truncate text-sm" data-testid="archive-pdf-title">
+											{pdf.title}
+										</div>
+										<div className="truncate text-xs text-muted-foreground">
+											{[pdf.courseId ? (courseNames.get(pdf.courseId) ?? pdf.courseId) : "", `Archived ${day(pdf.archivedAt)}`].filter(Boolean).join(" · ")}
+										</div>
+									</div>
+									<Button variant="outline" size="sm" disabled={busyId !== null} onClick={() => void restorePdf(pdf)} data-testid="archive-pdf-restore">
+										<ArchiveRestoreIcon className="size-4" /> Restore
+									</Button>
+								</li>
+							))}
+						</ul>
+					)
+				) : tab === "lessons" ? (
 					lessons === null ? (
 						<p className="p-6 text-sm text-muted-foreground">Loading…</p>
 					) : lessons.length === 0 ? (

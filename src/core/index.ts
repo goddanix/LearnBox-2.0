@@ -71,6 +71,7 @@ export * from "./cost-summary.ts";
 export * from "./fuzzy.ts";
 export * from "./deadline.ts"; // study: deadline math (ported Deadline Scheduler)
 export * from "./exams.ts"; // study: the exams of a course (2026-12)
+export * from "./exam-archive.ts"; // study: an exam into the archive, with what belongs only to it (2026-12)
 export * from "./fsrs.ts"; // study: FSRS review-ledger fold
 export * from "./study-queue.ts"; // study: next-card queue (Deadline Scheduler rules, new cards mixed into the learning pile)
 export * from "./study-render.ts"; // study: card → script-free HTML for the review screen

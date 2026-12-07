@@ -13,7 +13,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { ArchiveView } from "../components/archive/archive-view.tsx";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { studyCourses } from "../src/core/study-engine.ts";
-import type { ChatListItem } from "../src/core/index.ts";
+import type { ArchivedExamRow, ChatListItem, LectureSource } from "../src/core/index.ts";
 import { archivedCards } from "../src/server/archive.ts";
 import { bulkCards, type BrowseDeps } from "../src/server/cards.ts";
 import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS } from "./helpers/card-fixtures.ts";
@@ -23,6 +23,8 @@ let root: Root | undefined;
 let host: HTMLDivElement | undefined;
 let deps: BrowseDeps;
 let lessons: ChatListItem[];
+let examRows: ArchivedExamRow[];
+let pdfRows: LectureSource[];
 let calls: string[];
 let studyEvents = 0;
 let failNext: string | null = null;
@@ -43,6 +45,20 @@ const lesson = (id: string, title: string, over: Partial<ChatListItem> = {}): Ch
 	...over,
 });
 
+const pdf = (id: string, title: string, over: Partial<LectureSource> = {}): LectureSource => ({
+	v: 1,
+	id,
+	title,
+	fileName: `${title}.pdf`,
+	bytes: 100,
+	sha256: `sha-${id}`,
+	pages: 3,
+	addedAt: "2026-11-01T10:00:00.000Z",
+	status: "ready",
+	archivedAt: "2026-11-10T10:00:00.000Z",
+	...over,
+});
+
 const onStudyChanged = () => void studyEvents++;
 
 beforeEach(() => {
@@ -55,6 +71,11 @@ beforeEach(() => {
 		lesson("l2", "Kidney basics", { courseId: "physio", archivedAt: "2026-11-12T10:00:00.000Z" }),
 		lesson("l3", "Still in the sidebar"),
 	];
+	examRows = [
+		{ id: "e1", courseId: "anatomy", course: "Anatomy", name: "Anatomy exam", date: "2026-12-11", archivedAt: "2026-12-12T10:00:00.000Z", cards: 1, lessons: 2, pdfs: 3 },
+		{ id: "e2", courseId: "physio", course: "Physiology", name: "Quiz", date: "2026-11-20", archivedAt: "2026-11-21T10:00:00.000Z", cards: 0, lessons: 0, pdfs: 0 },
+	];
+	pdfRows = [pdf("p1", "Heart notes", { courseId: "anatomy" }), pdf("p2", "Loose PDF", { archivedAt: "2026-11-12T10:00:00.000Z" })];
 	window.addEventListener("lh:study-changed", onStudyChanged);
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input), "http://test");
@@ -73,6 +94,18 @@ beforeEach(() => {
 			if (body.archived) at.archivedAt = NOW.toISOString();
 			else at.archivedAt = undefined;
 			return json({ archived: body.archived });
+		}
+		if (url.pathname === "/api/archive/exams") return json({ exams: examRows });
+		if (url.pathname === "/api/archive/pdfs") return json({ sources: pdfRows });
+		const putExam = /^\/api\/study\/courses\/([^/]+)\/exams\/([^/]+)\/archive$/.exec(url.pathname);
+		if (putExam && init?.method === "PUT") {
+			examRows = examRows.filter((e) => e.id !== putExam[2]);
+			return json({ cards: 0, lessons: 0, pdfs: 0 });
+		}
+		const putPdf = /^\/api\/library\/([^/]+)\/archive$/.exec(url.pathname);
+		if (putPdf && init?.method === "PUT") {
+			pdfRows = pdfRows.filter((p) => p.id !== putPdf[1]);
+			return json({ source: {} });
 		}
 		if (url.pathname === "/api/archive/cards") return json(archivedCards(NOW, deps));
 		if (url.pathname === "/api/cards/bulk" && init?.method === "POST") return json(bulkCards(JSON.parse(String(init.body)), NOW, deps));
@@ -179,6 +212,83 @@ describe("the Archive screen: cards", () => {
 		await mount();
 		assert.match($("archive-tab-lessons")!.textContent!, /2/);
 		assert.match($("archive-tab-cards")!.textContent!, /3/);
+	});
+});
+
+describe("the Archive screen: exams", () => {
+	it("lists the exams newest archived first, with the course, the exam day and what went with each", async () => {
+		await mount();
+		assert.match($("archive-tab-exams")!.textContent!, /2/);
+		await click($("archive-tab-exams"));
+		assert.equal($("archive-tab-exams")!.getAttribute("aria-selected"), "true");
+		assert.deepEqual($$("archive-exam-name").map((n) => n.textContent), ["Anatomy exam", "Quiz"]);
+		const detail = $$("archive-exam-detail")[0]!.textContent!;
+		assert.match(detail, /^Anatomy · /);
+		assert.match(detail, /Archived /);
+		assert.match(detail, /with 1 card, 2 lessons and 3 PDFs$/);
+		assert.match($$("archive-exam-detail")[1]!.textContent!, /with 0 cards, 0 lessons and 0 PDFs$/);
+		assert.equal($("archive-lessons") === null, true, "the lessons list is not shown");
+	});
+
+	it("Restore sends PUT archived:false for that exam, the list is read again and the other screens hear of it", async () => {
+		const bodies: string[] = [];
+		const inner = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (init?.method === "PUT" && String(input).includes("/exams/")) bodies.push(String(init.body));
+			return inner(input, init);
+		}) as typeof fetch;
+		await mount();
+		await click($("archive-tab-exams"));
+		await click($$("archive-exam-restore")[0]);
+		assert.ok(calls.includes("PUT /api/study/courses/anatomy/exams/e1/archive"));
+		assert.deepEqual(bodies.map((b) => JSON.parse(b)), [{ archived: false }]);
+		assert.deepEqual($$("archive-exam-name").map((n) => n.textContent), ["Quiz"]);
+		assert.equal(studyEvents, 1);
+	});
+
+	it("says what to do when no exam is archived", async () => {
+		examRows = [];
+		await mount();
+		await click($("archive-tab-exams"));
+		assert.match($("archive-empty-exams")!.textContent!, /No exams in the archive/);
+		assert.equal($("archive-exams") === null, true);
+	});
+});
+
+describe("the Archive screen: PDFs", () => {
+	it("lists the archived PDFs with the course name where there is one", async () => {
+		await mount();
+		assert.match($("archive-tab-pdfs")!.textContent!, /2/);
+		await click($("archive-tab-pdfs"));
+		assert.deepEqual($$("archive-pdf-title").map((n) => n.textContent), ["Heart notes", "Loose PDF"]);
+		const first = $$("archive-pdf")[0]!.textContent!;
+		assert.match(first, /Anatomy/);
+		assert.match(first, /Archived/);
+		assert.equal(/Anatomy/.test($$("archive-pdf")[1]!.textContent!), false);
+	});
+
+	it("Restore sends PUT /api/library/:id/archive with archived:false and the PDF leaves the list", async () => {
+		const bodies: string[] = [];
+		const inner = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (init?.method === "PUT" && String(input).startsWith("/api/library/")) bodies.push(String(init.body));
+			return inner(input, init);
+		}) as typeof fetch;
+		await mount();
+		await click($("archive-tab-pdfs"));
+		await click($$("archive-pdf-restore")[0]);
+		assert.ok(calls.includes("PUT /api/library/p1/archive"));
+		assert.deepEqual(bodies.map((b) => JSON.parse(b)), [{ archived: false }]);
+		assert.deepEqual($$("archive-pdf-title").map((n) => n.textContent), ["Loose PDF"]);
+		assert.equal(studyEvents, 1);
+	});
+
+	it("says what to do when no PDF is archived", async () => {
+		pdfRows = [];
+		await mount();
+		await click($("archive-tab-pdfs"));
+		assert.equal($("archive-empty-pdfs") === null, false);
+		assert.equal($("archive-pdfs") === null, true);
 	});
 });
 

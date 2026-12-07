@@ -316,3 +316,27 @@ export interface ArchivedCardRow {
 export interface ArchivedCards {
 	cards: ArchivedCardRow[];
 }
+
+/** What goes into the archive with an exam (or came back with it): the cards, lessons and PDFs whose exams are then all archived. */
+export interface ExamArchiveCounts {
+	cards: number;
+	lessons: number;
+	pdfs: number;
+}
+
+/** One archived exam on the Archive screen (2026-12), with what is still in the archive because of it. */
+export interface ArchivedExamRow extends ExamArchiveCounts {
+	id: string;
+	courseId: string;
+	/** The course's name. */
+	course: string;
+	name: string;
+	/** The exam day, "YYYY-MM-DD". */
+	date: string;
+	/** When it was put in the archive (ISO). */
+	archivedAt: string;
+}
+
+export interface ArchivedExams {
+	exams: ArchivedExamRow[];
+}

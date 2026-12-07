@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CheckIcon, DumbbellIcon, FileTextIcon, GraduationCapIcon, LayersIcon, SparklesIcon, TargetIcon, WaypointsIcon } from "lucide-react";
+import { ArchiveIcon, CheckIcon, DumbbellIcon, FileTextIcon, GraduationCapIcon, LayersIcon, SparklesIcon, TargetIcon, WaypointsIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { useNotifyHub } from "@/components/server-events";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
 import { SidebarToggle } from "@/components/sidebar";
 import { NewCourseForm } from "@/components/study/new-course-form";
-import { studyApi as api } from "@/components/study/api";
+import { postJson, studyApi as api } from "@/components/study/api";
 import { COURSE_STYLE, TASK_TONE, daysLabel, examLabel } from "@/components/today/course-style";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -166,7 +166,8 @@ function CourseCard({ course: c, onChanged }: { course: TodayCourse; onChanged: 
 	);
 }
 
-const taskKey = (t: TodayTask, i: number) => (t.kind === "lesson" ? `lesson-${t.chatId}` : t.kind === "drafts" ? `drafts-${t.jobId}` : t.kind === "makecards" ? `makecards-${t.lectureId}` : `${t.kind}-${i}`);
+const taskKey = (t: TodayTask, i: number) =>
+	t.kind === "lesson" ? `lesson-${t.chatId}` : t.kind === "drafts" ? `drafts-${t.jobId}` : t.kind === "makecards" ? `makecards-${t.lectureId}` : t.kind === "examover" ? `examover-${t.examId}` : `${t.kind}-${i}`;
 
 /** The tasks' shared look: a coloured icon, a title with a line under it, and the action on the right. */
 function TaskShell({ kind, tone, icon, title, detail, children }: { kind: TodayTask["kind"]; tone: string; icon: React.ReactNode; title: string; detail: string; children: React.ReactNode }) {
@@ -186,6 +187,8 @@ const ACTION = "rounded-md border px-2.5 py-1 text-xs transition-colors hover:bg
 
 function TaskRow({ course, task, onChanged }: { course: TodayCourse; task: TodayTask; onChanged: () => void }) {
 	switch (task.kind) {
+		case "examover":
+			return <ExamOverTask course={course} task={task} />;
 		case "cards": {
 			const none = task.due + task.fresh === 0;
 			return (
@@ -259,6 +262,32 @@ function TaskRow({ course, task, onChanged }: { course: TodayCourse; task: Today
 				</TaskShell>
 			);
 	}
+}
+
+/** An exam of the course is over (2026-12): "Archive" puts it into the archive with what belongs only to it; until then all of it is learned on. */
+function ExamOverTask({ course, task }: { course: TodayCourse; task: Extract<TodayTask, { kind: "examover" }> }) {
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	async function archive() {
+		setBusy(true);
+		try {
+			await api(`/api/study/courses/${encodeURIComponent(course.id)}/exams/${encodeURIComponent(task.examId)}/archive`, { ...postJson({ archived: true }), method: "PUT" });
+			setError(null);
+			// the page (and the sidebar) read the plan again on this
+			window.dispatchEvent(new Event(STUDY_CHANGED));
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(false);
+		}
+	}
+	return (
+		<TaskShell kind="examover" tone={TASK_TONE.exam} icon={<ArchiveIcon className="size-4" />} title={`${task.exam} is over.`} detail={error ?? "Archive it?"}>
+			<button type="button" data-testid="task-examover-archive" disabled={busy} onClick={() => void archive()} className={cn(ACTION, "disabled:opacity-50")}>
+				{busy ? "Archiving…" : "Archive"}
+			</button>
+		</TaskShell>
+	);
 }
 
 function LessonTask({ task, onChanged }: { task: Extract<TodayTask, { kind: "lesson" }>; onChanged: () => void }) {

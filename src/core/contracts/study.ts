@@ -124,6 +124,8 @@ export interface StudyCard {
 	/** When the learner put the card in the archive (Learnbox 2.0, 2026-11): it is out of studying, of the counts, of the Cards list, of the phone's deck and of
 	 *  exports until it is restored. Its review history stays. Absent = not archived. */
 	archivedAt?: string;
+	/** The exam whose archiving put the card away (2026-12): restoring that exam brings it back. Absent = put away by hand (or not archived). */
+	archivedByExam?: string;
 	/** The exams (ids of the course's `exams`) the card itself was given (2026-12). Absent = none of its own. */
 	exams?: string[];
 	/** The exams of the PDF or lesson the card was made from (2026-12): a card always belongs to them as well. A copy the Mac keeps in step
@@ -196,6 +198,8 @@ export interface StudyCourseSummary {
 	exams?: StudyExamChoice[];
 	/** The course's nearest exam that is not over (today's included) and not archived; absent = none. Today suggests a practice quiz in its buffer days. */
 	nextExam?: StudyNextExam;
+	/** The course's exams that are over (their day is before today) and not archived yet, oldest first: Today asks to archive each. Absent = none. */
+	overExams?: StudyExamChoice[];
 	/** Days to that exam, else null. */
 	daysLeft: number | null;
 	/** Unseen cards without an exam ahead that wait while an exam of the course is ahead (the Mac engine always sends it). */

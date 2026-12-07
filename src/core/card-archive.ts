@@ -16,8 +16,14 @@ export function cardArchived(card: StudyCard, now: Date): StudyCard {
 	return { ...card, archivedAt: card.archivedAt ?? at, editedAt: at };
 }
 
+/** The card in the archive because its exam went there (2026-12): stamped with the exam, so restoring the exam brings it back. */
+export function cardArchivedByExam(card: StudyCard, examId: string, now: Date): StudyCard {
+	const at = now.toISOString();
+	return { ...card, archivedAt: card.archivedAt ?? at, archivedByExam: examId, editedAt: at };
+}
+
 /** The card brought back: everything as it was, studied again from the next session on. */
 export function cardRestored(card: StudyCard, now: Date): StudyCard {
-	const { archivedAt: _drop, ...rest } = card;
+	const { archivedAt: _drop, archivedByExam: _exam, ...rest } = card;
 	return { ...rest, editedAt: now.toISOString() };
 }

@@ -96,13 +96,18 @@ describe("labels", () => {
 });
 
 describe("TodayView", () => {
+	let archiveError: string | null = null;
 	function fakeToday(plan: TodayPlan) {
+		archiveError = null;
 		const calls: Array<{ url: string; method: string; body?: unknown }> = [];
 		globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 			const url = String(input);
 			calls.push({ url, method: init?.method ?? "GET", ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
 			if (url === "/api/today") return json(plan);
 			if (url.endsWith("/done")) return json({ done: true });
+			if (/^\/api\/study\/courses\/[^/]+\/exams\/[^/]+\/archive$/.test(url) && init?.method === "PUT") {
+				return archiveError ? json({ error: archiveError }, 400) : json({ cards: 3, lessons: 1, pdfs: 0 });
+			}
 			return json({ error: `unexpected ${url}` }, 404);
 		}) as typeof fetch;
 		return calls;
@@ -196,6 +201,43 @@ describe("TodayView", () => {
 		assert.equal($("task-exam-start", rows[1]!)!.getAttribute("href"), "/quiz/new?course=anat");
 	});
 
+	it("asks to archive an exam that is over, first in the course card; Archive sends the PUT and reads the plan again", async () => {
+		const calls = fakeToday({
+			courses: [course({ tasks: [{ kind: "examover", examId: "e0", exam: "Anatomy midterm", date: "2026-11-01" }, { kind: "cards", due: 4, fresh: 0 }] })],
+		});
+		await mount(<TodayView rendering={false} />);
+		const rows = $$("today-task");
+		assert.deepEqual(rows.map((r) => r.getAttribute("data-kind")), ["examover", "cards"]);
+		assert.match(rows[0]!.textContent!, /Anatomy midterm is over\./);
+		assert.match(rows[0]!.textContent!, /Archive it\?/);
+		assert.equal($("task-examover-archive", rows[0]!)!.textContent, "Archive");
+		let events = 0;
+		const onChanged = () => void events++;
+		window.addEventListener("lh:study-changed", onChanged);
+		try {
+			await click($("task-examover-archive")!);
+		} finally {
+			window.removeEventListener("lh:study-changed", onChanged);
+		}
+		const put = calls.find((c) => c.method === "PUT");
+		assert.equal(put?.url, "/api/study/courses/anat/exams/e0/archive");
+		assert.deepEqual(put?.body, { archived: true });
+		// read again (the page listens to the study-changed event AND onChanged runs, so twice: harmless double reload)
+		assert.ok(calls.filter((c) => c.url === "/api/today").length >= 2, "the plan is read again");
+		assert.equal(events, 1, "the other screens hear of it");
+	});
+
+	it("shows the server's message in the detail line when archiving the exam fails", async () => {
+		const calls = fakeToday({ courses: [course({ tasks: [{ kind: "examover", examId: "e0", exam: "Anatomy midterm", date: "2026-11-01" }] })] });
+		archiveError = "Anatomy midterm is in the archive already";
+		await mount(<TodayView rendering={false} />);
+		await click($("task-examover-archive")!);
+		assert.match($("today-task")!.textContent!, /in the archive already/);
+		assert.doesNotMatch($("today-task")!.textContent!, /Archive it\?/);
+		assert.equal(calls.filter((c) => c.url === "/api/today").length, 1, "no reload after a failure");
+		assert.equal(($("task-examover-archive") as HTMLButtonElement).disabled, false, "the button is usable again");
+	});
+
 	it("marks a lesson as done and reads the plan again", async () => {
 		const calls = fakeToday({ courses: [course({ tasks: [{ kind: "cards", due: 1, fresh: 0 }, { kind: "lesson", chatId: "c1", title: "Hip", waiting: false }] })] });
 		await mount(<TodayView rendering={false} />);
@@ -258,6 +300,8 @@ describe("CourseView", () => {
 		const dones: Array<{ url: string; done: boolean }> = [];
 		const examCalls: Array<{ method: string; url: string; body?: unknown }> = [];
 		const libraryPatches: Array<{ url: string; body: unknown }> = [];
+		const archiveCalls: Array<{ method: string; url: string; body?: unknown }> = [];
+		let preview = { cards: 12, lessons: 1, pdfs: 2 };
 		let failWith: string | null = null;
 		globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 			const url = String(input);
@@ -288,6 +332,18 @@ describe("CourseView", () => {
 				};
 				return json(init.method === "DELETE" ? { ok: true } : { exam: data.exams.find((e) => e.id === examUrl[1]) });
 			}
+			if (/^\/api\/study\/courses\/anat\/exams\/[^/]+\/archive$/.test(url)) {
+				archiveCalls.push({ method: init?.method ?? "GET", url, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+				if (failWith) return json({ error: failWith }, 400);
+				return json(preview);
+			}
+			if (/^\/api\/library\/[^/]+\/archive$/.test(url) && init?.method === "PUT") {
+				archiveCalls.push({ method: "PUT", url, body: JSON.parse(String(init.body)) });
+				if (failWith) return json({ error: failWith }, 400);
+				const id = decodeURIComponent(url.split("/")[3]!);
+				data = { ...data, lectures: data.lectures.filter((l) => l.id !== id) };
+				return json({ source: {} });
+			}
 			if (url === "/api/study/courses/anat") return json(data);
 			if (url.startsWith("/api/library/") && init?.method === "PATCH") {
 				libraryPatches.push({ url, body: JSON.parse(String(init.body)) });
@@ -303,7 +359,7 @@ describe("CourseView", () => {
 			}
 			return json({ error: `unexpected ${url}` }, 404);
 		}) as typeof fetch;
-		return { patches, dones, examCalls, libraryPatches, fail: (m: string | null) => (failWith = m) };
+		return { patches, dones, examCalls, libraryPatches, archiveCalls, setPreview: (p: typeof preview) => (preview = p), fail: (m: string | null) => (failWith = m) };
 	}
 
 	it("shows the head with name, exam, progress and the buttons to learn", async () => {
@@ -395,6 +451,61 @@ describe("CourseView", () => {
 		assert.deepEqual(server.examCalls.at(-1)?.body, { name: "Anatomy final" });
 	});
 
+	it("archives an exam that is over at once, without asking", async () => {
+		const server = fakeCourse(page({ exams: [{ id: "e1", name: "Anatomy exam", date: "2026-11-01", bufferDays: 0, daysLeft: -3, cards: 5, pdfs: 0, lessons: 0 }] }));
+		await mount(<CourseView courseId="anat" />);
+		await click($("course-exam-archive")!);
+		assert.deepEqual(server.archiveCalls, [{ method: "PUT", url: "/api/study/courses/anat/exams/e1/archive", body: { archived: true } }]);
+		assert.equal($("exam-archive-dialog") === null, true, "no dialog for an exam that is over");
+	});
+
+	it("asks before archiving an exam that is not over yet, saying how many cards, lessons and PDFs leave studying", async () => {
+		const server = fakeCourse(page());
+		server.setPreview({ cards: 12, lessons: 1, pdfs: 2 });
+		await mount(<CourseView courseId="anat" />);
+		await click($("course-exam-archive")!);
+		assert.deepEqual(server.archiveCalls, [{ method: "GET", url: "/api/study/courses/anat/exams/e1/archive" }], "only the preview is asked for");
+		assert.equal($("exam-archive-title")!.textContent, "Archive Anatomy exam?");
+		assert.equal($("exam-archive-counts")!.textContent, "12 cards, 1 lesson and 2 PDFs leave studying. You can restore it from the Archive.");
+	});
+
+	it("uses the singular for one card and one PDF and the plural for none", async () => {
+		const server = fakeCourse(page());
+		server.setPreview({ cards: 1, lessons: 0, pdfs: 1 });
+		await mount(<CourseView courseId="anat" />);
+		await click($("course-exam-archive")!);
+		assert.match($("exam-archive-counts")!.textContent!, /^1 card, 0 lessons and 1 PDF leave studying\./);
+	});
+
+	it("sends the PUT when the dialog is confirmed, and closes it", async () => {
+		const server = fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		await click($("course-exam-archive")!);
+		await click($("exam-archive-confirm")!);
+		assert.deepEqual(server.archiveCalls.at(-1), { method: "PUT", url: "/api/study/courses/anat/exams/e1/archive", body: { archived: true } });
+		assert.equal(server.archiveCalls.filter((c) => c.method === "PUT").length, 1);
+		assert.equal($("exam-archive-dialog") === null, true);
+	});
+
+	it("sends nothing when the dialog is cancelled", async () => {
+		const server = fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		await click($("course-exam-archive")!);
+		assert.equal($("exam-archive-dialog") === null, false);
+		await click($("exam-archive-cancel")!);
+		assert.equal($("exam-archive-dialog") === null, true);
+		assert.equal(server.archiveCalls.filter((c) => c.method === "PUT").length, 0);
+	});
+
+	it("shows the error and opens no dialog when the preview cannot be read", async () => {
+		const server = fakeCourse(page());
+		await mount(<CourseView courseId="anat" />);
+		server.fail("Unknown exam");
+		await click($("course-exam-archive")!);
+		assert.match($("course-exams-error")!.textContent!, /Unknown exam/);
+		assert.equal($("exam-archive-dialog") === null, true);
+	});
+
 	it("deletes an exam only after asking, saying that nothing else goes", async () => {
 		const server = fakeCourse(page());
 		await mount(<CourseView courseId="anat" />);
@@ -456,6 +567,23 @@ describe("CourseView", () => {
 		assert.equal($("course-lecture-cards", rows[0]!)!.getAttribute("href"), "/create?lecture=lec1&course=anat");
 		assert.equal($("course-lecture-cards", rows[1]!)!.textContent, "Make more cards");
 		assert.equal($("course-lecture-cards", rows[1]!)!.getAttribute("href"), "/create?lecture=lec%202&course=anat");
+	});
+
+	it("archives a PDF from the course page: the PUT goes out and the PDF leaves the list", async () => {
+		const server = fakeCourse(
+			page({
+				lectures: [
+					{ id: "lec1", title: "Slides 4", pages: 30, needsCards: true, exams: [] },
+					{ id: "lec 2", title: "Slides 5", pages: null, needsCards: false, exams: [] },
+				],
+			}),
+		);
+		await mount(<CourseView courseId="anat" />);
+		const rows = $$("course-lecture");
+		assert.equal($("course-lecture-archive", rows[1]!)!.textContent, "Archive");
+		await click($("course-lecture-archive", rows[1]!)!);
+		assert.deepEqual(server.archiveCalls, [{ method: "PUT", url: "/api/library/lec%202/archive", body: { archived: true } }]);
+		assert.deepEqual($$("course-lecture").map((r) => r.textContent!.includes("Slides 4")), [true], "only the other PDF is left");
 	});
 
 	it("shows which exams each PDF is for and saves a change, so its cards follow", async () => {

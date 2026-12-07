@@ -209,3 +209,49 @@ describe("Delete selected — the Create page's draft list", () => {
 		assert.equal(boxes()[0]!.checked, false);
 	});
 });
+
+describe("Archive — a PDF in the Create page's library", () => {
+	const COURSES = [{ id: "anat", name: "Anatomy", topics: [], strict: false, jobs: 0, drafts: 0 }];
+	const pdf = (id: string, title: string) => ({ id, title, pages: 3, courseId: null, needsCards: true });
+	function world(state: { sources: ReturnType<typeof pdf>[] }, put: (s: Sent) => unknown = () => ({ source: {} })) {
+		return fakeServer([
+			[
+				/^\/api\/library\/[^/]+\/archive$/,
+				(s) => {
+					const out = put(s);
+					if (!(out instanceof Response)) {
+						const id = decodeURIComponent(s.url.split("/")[3]!);
+						state.sources = state.sources.filter((p) => p.id !== id);
+					}
+					return out;
+				},
+			],
+			[/^\/api\/library$/, () => ({ sources: state.sources })],
+			[/^\/api\/create\/courses$/, () => ({ courses: COURSES })],
+			[/^\/api\/create\/jobs$/, () => ({ jobs: [] })],
+		]);
+	}
+
+	it("Archive sends PUT archived:true for that PDF, and the list is read again without it", async () => {
+		const state = { sources: [pdf("lec1", "Slides 4"), pdf("lec 2", "Slides 5")] };
+		const sent = world(state);
+		await mount(<CreateView />);
+		assert.equal($$("create-lecture").length, 2);
+		await click($$("create-lecture-archive")[1]!);
+		const put = sent.find((s) => s.method === "PUT")!;
+		assert.equal(put.url, "/api/library/lec%202/archive");
+		assert.deepEqual(put.body, { archived: true });
+		assert.equal(sent.filter((s) => s.method === "GET" && s.url === "/api/library").length >= 2, true, "the library is read again");
+		assert.equal($$("create-lecture").length, 1);
+		assert.match($("create-lecture")!.textContent ?? "", /Slides 4/);
+	});
+
+	it("shows the server's message and keeps the PDF in the list when archiving fails", async () => {
+		const state = { sources: [pdf("lec1", "Slides 4")] };
+		world(state, () => json({ error: "Unknown PDF" }, 404));
+		await mount(<CreateView />);
+		await click($("create-lecture-archive"));
+		assert.equal($$("create-lecture").length, 1);
+		assert.match(document.body.textContent ?? "", /Unknown PDF/);
+	});
+});

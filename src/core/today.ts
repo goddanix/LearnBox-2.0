@@ -30,7 +30,9 @@ export const TODAY_MAKECARDS_MAX = 3;
 export const TODAY_DRAFTS_MAX = 3;
 
 export type TodayTask =
-	/** The course's flashcards for today: `due` are the reviews and the cards in learning, `fresh` the new ones. Always the first task. */
+	/** An exam of the course is over and not archived yet (2026-12): "<exam> is over. Archive it?". Stands before everything else, one per exam. */
+	| { kind: "examover"; examId: string; exam: string; date: string }
+	/** The course's flashcards for today: `due` are the reviews and the cards in learning, `fresh` the new ones. Always the first task after those. */
 	| { kind: "cards"; due: number; fresh: number }
 	/** Exam practice: the course's nearest exam is within its review-only buffer days (`daysLeft` 0 = today), so a practice quiz is offered. */
 	| { kind: "exam"; daysLeft: number; exam: string }
@@ -144,7 +146,10 @@ export interface TodayInput {
 
 /** The tasks of one course, in the order they are shown. `more` counts what the caps left out. */
 export function courseTasks(course: StudyCourseSummary, input: Omit<TodayInput, "courses">): { tasks: TodayTask[]; more: number } {
-	const tasks: TodayTask[] = [{ kind: "cards", due: course.counts.learning + course.counts.review, fresh: course.counts.new }];
+	const tasks: TodayTask[] = [
+		...(course.overExams ?? []).map((e): TodayTask => ({ kind: "examover", examId: e.id, exam: e.name, date: e.date })),
+		{ kind: "cards", due: course.counts.learning + course.counts.review, fresh: course.counts.new },
+	];
 	let more = 0;
 
 	// In the buffer days before the nearest exam (no new cards for it then) the plan offers a practice quiz, right after the cards.

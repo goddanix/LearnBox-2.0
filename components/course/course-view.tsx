@@ -8,7 +8,7 @@ import { CourseExams } from "@/components/course/course-exams";
 import { CourseNotes } from "@/components/create/course-notes";
 import { SidebarToggle, timeAgo } from "@/components/sidebar";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
-import { patchJson, studyApi as api } from "@/components/study/api";
+import { patchJson, postJson, studyApi as api } from "@/components/study/api";
 import { ExamPicks } from "@/components/study/exam-picks";
 import { Runs } from "@/components/quiz/quiz-start";
 import { SubdeckTools } from "@/components/course/subdeck-tools";
@@ -405,6 +405,19 @@ function Actions({ page, onChanged }: { page: CoursePageData; onChanged: () => v
 function Material({ courseId, jobs, lectures, exams, onChanged }: { courseId: string; jobs: CreateJobSummary[]; lectures: CourseLecture[]; exams: CourseExam[]; onChanged: () => void }) {
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	/** A PDF into the archive (2026-12): it leaves the lists; the cards made from it are learned on. */
+	async function archive(lectureId: string) {
+		setBusy(lectureId);
+		setError(null);
+		try {
+			await api(`/api/library/${encodeURIComponent(lectureId)}/archive`, { ...postJson({ archived: true }), method: "PUT" });
+			onChanged();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(null);
+		}
+	}
 	/** Which exams a PDF is for (2026-12): its cards follow at once. */
 	async function saveExams(lectureId: string, ids: string[]) {
 		setBusy(lectureId);
@@ -441,6 +454,16 @@ function Material({ courseId, jobs, lectures, exams, onChanged }: { courseId: st
 					>
 						{l.needsCards ? "Make cards" : "Make more cards"}
 					</Link>
+					<button
+						type="button"
+						disabled={busy === l.id}
+						onClick={() => void archive(l.id)}
+						title="Put the PDF into the archive; its cards are learned on"
+						data-testid="course-lecture-archive"
+						className="shrink-0 rounded-md border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+					>
+						Archive
+					</button>
 				</div>
 			))}
 			{error && (

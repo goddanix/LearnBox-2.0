@@ -1,18 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CalendarIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, CalendarIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { ConfirmDialog } from "@/components/create/confirm-dialog";
 import { STUDY_CHANGED } from "@/components/settings/study-section.tsx";
 import { patchJson, postJson, studyApi as api } from "@/components/study/api";
 import { daysLabel, examLabel } from "@/components/today/course-style";
 import { Input } from "@/components/ui/input";
 import { DEFAULT_EXAM_BUFFER_DAYS, EXAM_BUFFER_MAX } from "@/src/core";
-import type { CourseExam, CoursePageData } from "@/src/core";
+import type { CourseExam, CoursePageData, ExamArchiveCounts } from "@/src/core";
 
 /**
  * The exams of a course (Learnbox 2.0, 2026-12), on the course page: each with its day, its buffer days and what belongs to it, and a
  * form to add one. Courses have no date of their own any more: the new cards are spread over the days up to each exam.
+ * "Archive" puts an exam into the archive with what belongs only to it; before its day is over the page asks first.
  */
 
 const noun = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -21,7 +22,24 @@ export function CourseExams({ page, onChanged }: { page: CoursePageData; onChang
 	const base = `/api/study/courses/${encodeURIComponent(page.course.id)}/exams`;
 	const [error, setError] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<CourseExam | null>(null);
+	/** An exam to archive early, with what would go with it (the page asks first). */
+	const [archiving, setArchiving] = useState<{ exam: CourseExam; counts: ExamArchiveCounts } | null>(null);
 	const [busy, setBusy] = useState(false);
+	const archiveUrl = (e: CourseExam) => `${base}/${encodeURIComponent(e.id)}/archive`;
+
+	/** An exam that is over goes at once; one that is not over yet first says what would leave studying. */
+	async function askArchive(e: CourseExam) {
+		if (e.daysLeft < 0) {
+			await call(archiveUrl(e), { ...postJson({ archived: true }), method: "PUT" });
+			return;
+		}
+		try {
+			setArchiving({ exam: e, counts: await api<ExamArchiveCounts>(archiveUrl(e)) });
+			setError(null);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+		}
+	}
 
 	async function call(url: string, init: RequestInit): Promise<boolean> {
 		try {
@@ -47,7 +65,13 @@ export function CourseExams({ page, onChanged }: { page: CoursePageData; onChang
 				</p>
 			)}
 			{page.exams.map((e) => (
-				<ExamRow key={e.id} exam={e} onSave={(patch) => call(`${base}/${encodeURIComponent(e.id)}`, patchJson(patch))} onDelete={() => setDeleting(e)} />
+				<ExamRow
+					key={e.id}
+					exam={e}
+					onSave={(patch) => call(`${base}/${encodeURIComponent(e.id)}`, patchJson(patch))}
+					onArchive={() => void askArchive(e)}
+					onDelete={() => setDeleting(e)}
+				/>
 			))}
 			{page.waiting > 0 && page.waitUntil && (
 				<p className="text-xs text-muted-foreground" data-testid="course-exams-waiting">
@@ -80,12 +104,44 @@ export function CourseExams({ page, onChanged }: { page: CoursePageData; onChang
 					<p>The cards, PDFs and lessons stay as they are; they just no longer belong to this exam.</p>
 				</ConfirmDialog>
 			)}
+			{archiving && (
+				<ConfirmDialog
+					testid="exam-archive"
+					title={`Archive ${archiving.exam.name}?`}
+					confirmLabel="Archive"
+					busyLabel="Archiving…"
+					busy={busy}
+					onClose={() => setArchiving(null)}
+					onConfirm={() => {
+						setBusy(true);
+						void call(archiveUrl(archiving.exam), { ...postJson({ archived: true }), method: "PUT" }).finally(() => {
+							setBusy(false);
+							setArchiving(null);
+						});
+					}}
+				>
+					<p data-testid="exam-archive-counts">
+						{noun(archiving.counts.cards, "card", "cards")}, {noun(archiving.counts.lessons, "lesson", "lessons")} and {noun(archiving.counts.pdfs, "PDF", "PDFs")} leave studying. You
+						can restore it from the Archive.
+					</p>
+				</ConfirmDialog>
+			)}
 		</section>
 	);
 }
 
 /** One exam: the name, the day and the buffer save when their field is left; the counts say what belongs to it. */
-function ExamRow({ exam, onSave, onDelete }: { exam: CourseExam; onSave: (patch: Record<string, unknown>) => Promise<boolean>; onDelete: () => void }) {
+function ExamRow({
+	exam,
+	onSave,
+	onArchive,
+	onDelete,
+}: {
+	exam: CourseExam;
+	onSave: (patch: Record<string, unknown>) => Promise<boolean>;
+	onArchive: () => void;
+	onDelete: () => void;
+}) {
 	const [name, setName] = useState(exam.name);
 	const [buffer, setBuffer] = useState(String(exam.bufferDays));
 	useEffect(() => setName(exam.name), [exam.name]);
@@ -147,6 +203,16 @@ function ExamRow({ exam, onSave, onDelete }: { exam: CourseExam; onSave: (patch:
 						data-testid="course-exam-buffer"
 					/>
 				</label>
+				<button
+					type="button"
+					aria-label={`Archive ${exam.name}`}
+					title="Put the exam into the archive, with what belongs only to it"
+					data-testid="course-exam-archive"
+					onClick={onArchive}
+					className="mb-1 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+				>
+					<ArchiveIcon className="size-4" />
+				</button>
 				<button
 					type="button"
 					aria-label={`Delete ${exam.name}`}
