@@ -18,6 +18,7 @@ import { CreateInputError } from "../core/contracts.ts";
 import {
 	QUIZ_SCHEMA,
 	type QuizQuestion,
+	type ArchivedQuizRow,
 	type QuizRun,
 	type QuizRunSummary,
 	type QuizScope,
@@ -180,13 +181,43 @@ export function quizStartInfo(courseId: string, deps: QuizDeps = defaultQuizDeps
 	};
 }
 
-/** The runs of a course for its page, newest first. */
+/** The runs of a course for its page, newest first; the ones in the archive or in Deleted are not listed. */
 export function quizRuns(courseId: string, deps: Pick<QuizDeps, "quizzes">): QuizRunSummary[] {
 	return deps.quizzes
 		.list()
-		.filter((r) => r.courseId === courseId)
+		.filter((r) => r.courseId === courseId && !r.archivedAt && !r.deletedAt)
 		.slice(0, RUNS_LISTED)
 		.map((r) => summarizeRun(reconciled(r, deps)));
+}
+
+/** The runs in the archive (not the deleted ones), the one put away last first. */
+export function archivedQuizzes(deps: Pick<QuizDeps, "quizzes"> = defaultQuizDeps()): ArchivedQuizRow[] {
+	return deps.quizzes
+		.list()
+		.filter((r) => r.archivedAt && !r.deletedAt)
+		.map((r) => ({ ...summarizeRun(reconciled(r, deps)), courseId: r.courseId, archivedAt: r.archivedAt! }))
+		.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt) || a.id.localeCompare(b.id));
+}
+
+/**
+ * A run that may be archived or deleted: one that exists and whose questions are not being written any more (409 "The quiz is still being
+ * written."). A run that lost its process is settled first, as everywhere else.
+ */
+export function requireSettledQuiz(id: string, deps: Pick<QuizDeps, "quizzes">): QuizRun {
+	const run = reconciled(requireRun(id, deps), deps);
+	if (run.state === "writing") throw new CreateInputError("The quiz is still being written.", 409);
+	return run;
+}
+
+/** Put a run in the archive, or bring it back. Nothing of it changes; the cards adopted from it are not touched. Archiving twice keeps the first stamp. */
+export function setQuizArchived(id: string, archived: boolean, deps: Pick<QuizDeps, "quizzes" | "now"> = defaultQuizDeps()): { archived: boolean } {
+	const run = requireSettledQuiz(id, deps);
+	if (archived === Boolean(run.archivedAt)) return { archived };
+	deps.quizzes.update(id, (r) => {
+		if (archived) r.archivedAt = deps.now().toISOString();
+		else delete r.archivedAt;
+	});
+	return { archived };
 }
 
 /** A run as the quiz screen reads it. */

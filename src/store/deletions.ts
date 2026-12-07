@@ -44,22 +44,24 @@ const uniqueRefs = (refs: readonly DeletedRef[] | undefined): DeletedRef[] => {
 };
 
 export function createDeletionLog(file: string): DeletionLog {
-	const takeOff = (kind: "restored" | "purged", items: { cards?: readonly string[]; lessons?: readonly string[]; pdfs?: readonly string[] }, now: Date) => {
+	const takeOff = (kind: "restored" | "purged", items: { cards?: readonly string[]; lessons?: readonly string[]; pdfs?: readonly string[]; quizzes?: readonly string[] }, now: Date) => {
 		const cards = unique(items.cards);
 		const lessons = unique(items.lessons);
 		const pdfs = unique(items.pdfs);
-		if (!cards && !lessons && !pdfs) return;
-		append(file, { v: 1, kind, at: now.toISOString(), ...(cards ? { cards } : {}), ...(lessons ? { lessons } : {}), ...(pdfs ? { pdfs } : {}) });
+		const quizzes = unique(items.quizzes);
+		if (!cards && !lessons && !pdfs && !quizzes) return;
+		append(file, { v: 1, kind, at: now.toISOString(), ...(cards ? { cards } : {}), ...(lessons ? { lessons } : {}), ...(pdfs ? { pdfs } : {}), ...(quizzes ? { quizzes } : {}) });
 	};
 	return {
 		logDeleted(input, now = new Date()) {
 			const cards = uniqueRefs(input.cards);
 			const lessons = uniqueRefs(input.lessons);
 			const pdfs = uniqueRefs(input.pdfs);
-			if (cards.length + lessons.length + pdfs.length === 0) return null;
-			const line: DeletionLine = { v: 1, kind: "deleted", id: `del_${now.getTime().toString(36)}_${crypto.randomUUID().slice(0, 8)}`, at: now.toISOString(), cause: input.cause, cards, lessons, pdfs };
+			const quizzes = uniqueRefs(input.quizzes);
+			if (cards.length + lessons.length + pdfs.length + quizzes.length === 0) return null;
+			const line: DeletionLine = { v: 1, kind: "deleted", id: `del_${now.getTime().toString(36)}_${crypto.randomUUID().slice(0, 8)}`, at: now.toISOString(), cause: input.cause, cards, lessons, pdfs, quizzes };
 			append(file, line);
-			return { id: line.id, at: line.at, cause: line.cause, cards, lessons, pdfs };
+			return { id: line.id, at: line.at, cause: line.cause, cards, lessons, pdfs, quizzes };
 		},
 		logRestored: (items, now = new Date()) => takeOff("restored", items, now),
 		logPurged: (items, now = new Date()) => takeOff("purged", items, now),

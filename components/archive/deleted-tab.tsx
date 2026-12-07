@@ -32,18 +32,19 @@ const whatOf = ({ group: g, cards, partial }: DeletedItem): string =>
 	[
 		g.cards.length > 0 ? (partial ? matchOf(cards.length, g.cards.length) : noun(g.cards.length, "card", "cards")) : "",
 		...g.lessons.map((l) => l.title),
+		...g.quizzes.map((q) => q.title),
 		...g.pdfs.map((p) => p.title),
 	]
 		.filter(Boolean)
 		.join(", ");
 
-/** What "Delete for good" is about to remove: cards or one PDF. */
-type Purge = { cards: DeletedCard[]; pdf?: { id: string; title: string } };
+/** What "Delete for good" is about to remove: cards, one PDF or one practice quiz. */
+type Purge = { cards: DeletedCard[]; pdf?: { id: string; title: string }; quiz?: { id: string; title: string } };
 
 /**
- * The deleted things of one course in the Archive (2026-12): cards, lessons and PDFs the learner deleted, one row per deletion — when, what,
+ * The deleted things of one course in the Archive (2026-12): cards, lessons, PDFs and practice quizzes the learner deleted, one row per deletion — when, what,
  * and why — the newest first. Each can be restored or deleted for good. Cards are restored together or one by one (Show cards); a lesson is
- * deleted for good through the usual delete dialog (it asks what happens to its knowledge in the graph); a PDF's cards stay.
+ * deleted for good through the usual delete dialog (it asks what happens to its knowledge in the graph); a PDF's cards stay; so do the cards adopted from a practice quiz.
  * `onChanged` reads the lists again; the other screens hear of every change through the study-changed event.
  */
 export function DeletedGroups({ items, onChanged }: { items: readonly DeletedItem[]; onChanged: () => Promise<void> | void }) {
@@ -70,8 +71,8 @@ export function DeletedGroups({ items, onChanged }: { items: readonly DeletedIte
 			setPurge(null);
 		}
 	};
-	const restore = (body: { cards?: string[]; lessons?: string[]; pdfs?: string[] }) => act(() => studyApi("/api/deleted/restore", postJson(body)));
-	const purgeNow = (p: Purge) => act(() => studyApi("/api/deleted/purge", postJson(p.pdf ? { pdfs: [p.pdf.id] } : { cards: p.cards.map((c) => c.id) })));
+	const restore = (body: { cards?: string[]; lessons?: string[]; pdfs?: string[]; quizzes?: string[] }) => act(() => studyApi("/api/deleted/restore", postJson(body)));
+	const purgeNow = (p: Purge) => act(() => studyApi("/api/deleted/purge", postJson(p.pdf ? { pdfs: [p.pdf.id] } : p.quiz ? { quizzes: [p.quiz.id] } : { cards: p.cards.map((c) => c.id) })));
 	const key = (g: DeletedGroup) => `${g.deletionId}|${g.courseId ?? ""}`;
 	const toggle = (g: DeletedGroup) =>
 		setShown((was) => {
@@ -124,6 +125,16 @@ export function DeletedGroups({ items, onChanged }: { items: readonly DeletedIte
 									</Button>
 								</span>
 							))}
+							{g.quizzes.map((q) => (
+								<span key={q.id} className="flex shrink-0 items-center gap-2" data-testid="deleted-quiz">
+									<Button variant="outline" size="sm" disabled={busy} onClick={() => void restore({ quizzes: [q.id] })} data-testid="deleted-quiz-restore">
+										<ArchiveRestoreIcon className="size-4" /> Restore
+									</Button>
+									<Button variant="ghost" size="sm" disabled={busy} onClick={() => setPurge({ cards: [], quiz: q })} data-testid="deleted-quiz-purge">
+										<Trash2Icon className="size-4" /> Delete for good
+									</Button>
+								</span>
+							))}
 							{g.pdfs.map((p) => (
 								<span key={p.id} className="flex shrink-0 items-center gap-2" data-testid="deleted-pdf">
 									<Button variant="outline" size="sm" disabled={busy} onClick={() => void restore({ pdfs: [p.id] })} data-testid="deleted-pdf-restore">
@@ -164,7 +175,9 @@ export function DeletedGroups({ items, onChanged }: { items: readonly DeletedIte
 					onConfirm={() => void purgeNow(purge)}
 				>
 					<p data-testid="deleted-purge-text">
-						{purge.pdf
+						{purge.quiz
+							? "Delete this practice quiz for good? Its questions and answers are removed; cards you adopted from it stay."
+							: purge.pdf
 							? `Delete ${purge.pdf.title} for good? The PDF and its pages are removed; its cards stay.`
 							: purge.cards.length === 1
 								? "Delete this card for good? It cannot be brought back in the app."

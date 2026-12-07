@@ -35,6 +35,7 @@ const group = (over: Partial<DeletedGroup> & { deletionId: string }): DeletedGro
 	cards: [],
 	lessons: [],
 	pdfs: [],
+	quizzes: [],
 	...over,
 });
 const cardsOf = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `c${i + 1}`, question: `Question ${i + 1}` }));
@@ -66,10 +67,10 @@ beforeEach(() => {
 		}
 		if (url.pathname === "/api/deleted") return json({ groups });
 		if (url.pathname === "/api/deleted/restore" || url.pathname === "/api/deleted/purge") {
-			const gone = new Set([...((body?.cards as string[] | undefined) ?? []), ...((body?.lessons as string[] | undefined) ?? []), ...((body?.pdfs as string[] | undefined) ?? [])]);
+			const gone = new Set([...((body?.cards as string[] | undefined) ?? []), ...((body?.lessons as string[] | undefined) ?? []), ...((body?.pdfs as string[] | undefined) ?? []), ...((body?.quizzes as string[] | undefined) ?? [])]);
 			groups = groups
-				.map((g) => ({ ...g, cards: g.cards.filter((c) => !gone.has(c.id)), lessons: g.lessons.filter((l) => !gone.has(l.id)), pdfs: g.pdfs.filter((p) => !gone.has(p.id)) }))
-				.filter((g) => g.cards.length + g.lessons.length + g.pdfs.length > 0);
+				.map((g) => ({ ...g, cards: g.cards.filter((c) => !gone.has(c.id)), lessons: g.lessons.filter((l) => !gone.has(l.id)), pdfs: g.pdfs.filter((p) => !gone.has(p.id)), quizzes: g.quizzes.filter((q) => !gone.has(q.id)) }))
+				.filter((g) => g.cards.length + g.lessons.length + g.pdfs.length + g.quizzes.length > 0);
 			return json({ ok: true });
 		}
 		const del = /^\/api\/chats\/([^/]+)$/.exec(url.pathname);
@@ -80,6 +81,7 @@ beforeEach(() => {
 		if (url.pathname === "/api/chats") return json({ chats: [] });
 		if (url.pathname === "/api/archive/cards") return json({ cards: [] });
 		if (url.pathname === "/api/archive/exams") return json({ exams: [] });
+		if (url.pathname === "/api/archive/quizzes") return json({ quizzes: [] });
 		if (url.pathname === "/api/archive/pdfs") return json({ sources: [] });
 		if (url.pathname === "/api/study/courses") return json({ courses: [] });
 		if (url.pathname === "/api/archive/courses") return json({ courses: [] });
@@ -248,6 +250,35 @@ describe("Deleted in the Archive's course blocks", () => {
 		await reopen();
 		await click($("deleted-pdf-restore"));
 		assert.deepEqual(posted("/api/deleted/restore").at(-1), { pdfs: ["lec_2"] });
+	});
+
+	it("a practice quiz: its title, the cause, Restore, and Delete for good confirms with the quiz text (its adopted cards stay)", async () => {
+		groups = [group({ deletionId: "d5", cause: "quiz", causeLabel: "Practice quiz deleted", quizzes: [{ id: "qz_1", title: "Weak spots · Dec 3, 2026" }] })];
+		await openDeleted();
+		assert.equal($("deleted-group-title")!.textContent, `${day("2026-12-03T10:00:00.000Z")} · Weak spots · Dec 3, 2026`);
+		assert.equal($("deleted-group-cause")!.textContent, "Practice quiz deleted");
+		assert.equal($$("deleted-restore-all").length, 0, "no card buttons");
+		await click($("deleted-quiz-purge"));
+		assert.equal($("deleted-purge-text")!.textContent, "Delete this practice quiz for good? Its questions and answers are removed; cards you adopted from it stay.");
+		await click($("deleted-purge-confirm-cancel"));
+		assert.deepEqual(posted("/api/deleted/purge"), []);
+		await click($("deleted-quiz-restore"));
+		assert.deepEqual(posted("/api/deleted/restore"), [{ quizzes: ["qz_1"] }]);
+		assert.equal($("deleted-quiz"), null);
+		groups = [group({ deletionId: "d5", cause: "quiz", causeLabel: "Practice quiz deleted", quizzes: [{ id: "qz_2", title: "Whole course · Dec 3, 2026" }] })];
+		await reopen();
+		await click($("deleted-quiz-purge"));
+		await click($("deleted-purge-confirm-confirm"));
+		assert.deepEqual(posted("/api/deleted/purge"), [{ quizzes: ["qz_2"] }]);
+		assert.equal($("deleted-quiz"), null);
+	});
+
+	it("the Archive search finds a deleted quiz by its title", async () => {
+		groups = [group({ deletionId: "d5", cause: "quiz", causeLabel: "Practice quiz deleted", quizzes: [{ id: "qz_1", title: "Subdeck: Bones · Dec 3, 2026" }] }), ...groups];
+		await openDeleted();
+		await typeSearch("bones");
+		assert.deepEqual(blocks(), [["Anatomy", [`${day("2026-12-03T10:00:00.000Z")} · Subdeck: Bones · Dec 3, 2026`]]]);
+		assert.match($("archive-summary")!.textContent!, /deleted item/);
 	});
 
 	it("shows the server's message when a restore fails and keeps the list", async () => {

@@ -48,6 +48,11 @@ export function scopeLabel(scope: QuizScope): string {
 	return scope.kind === "weak" ? "Weak spots" : scope.kind === "course" ? "Whole course" : `Subdeck: ${scope.subdeck}`;
 }
 
+/** A run's name in the Archive and in Deleted (and what their searches match): its scope as the lists name it, and the day it was made. */
+export function quizTitle(scope: QuizScope, createdAt: string): string {
+	return `${scopeLabel(scope)} · ${new Date(createdAt).toLocaleDateString(undefined, { dateStyle: "medium" })}`;
+}
+
 // ─── which cards, in which batches ───────────────────────────────────────────
 
 /** A card the questions may be written from. */
@@ -233,7 +238,12 @@ export function quizProgress(run: Pick<QuizRun, "questions" | "state" | "planned
 
 export function summarizeRun(run: QuizRun): QuizRunSummary {
 	const p = quizProgress(run);
-	return { id: run.id, createdAt: run.createdAt, scope: run.scope, state: run.state, asked: p.asked, answered: p.answered, points: p.points, maxPoints: p.maxPoints, finished: p.finished };
+	return { id: run.id, createdAt: run.createdAt, scope: run.scope, state: run.state, asked: p.asked, answered: p.answered, points: p.points, maxPoints: p.maxPoints, finished: p.finished, ...(run.archivedAt ? { archivedAt: run.archivedAt } : {}) };
+}
+
+/** Where a run stands, in words, for the lists of runs: its points when finished, else how many questions are answered. */
+export function runScoreText(r: Pick<QuizRunSummary, "state" | "asked" | "answered" | "points" | "maxPoints" | "finished">): string {
+	return r.state === "failed" ? "failed" : r.state === "writing" && r.asked === 0 ? "writing…" : r.finished ? `${r.points} of ${r.maxPoints} points` : `${r.answered} of ${r.asked} answered`;
 }
 
 /** The topics the learner got wrong most, for the end screen: subdeck and how many wrong answers, most first (at most five). */
