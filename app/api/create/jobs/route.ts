@@ -3,9 +3,13 @@ import { createCardsJob, createLessonJob, createMcqJob, listCreateJobs } from "@
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/create/jobs — every Create job, newest first (the page polls this for progress). */
-export async function GET() {
-	return Response.json({ jobs: listCreateJobs() });
+/**
+ * GET /api/create/jobs — every Create job, newest first (the page polls this for progress). `?archived=exclude` (the Library) leaves out
+ * the jobs of a course that is in the archive; without it every job is listed.
+ */
+export async function GET(req?: Request) {
+	const hideArchivedCourses = new URL(req?.url ?? "http://x").searchParams.get("archived") === "exclude";
+	return Response.json({ jobs: listCreateJobs(undefined, { hideArchivedCourses }) });
 }
 
 /**

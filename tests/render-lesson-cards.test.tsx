@@ -209,7 +209,7 @@ describe("the form", () => {
 	});
 
 	it("starts the job for exactly the ticked statements, the course and the settings", async () => {
-		const sent = fakeServer([[/^\/api\/create\/jobs$/, () => ({ job: JOB })]]);
+		const sent = fakeServer([[/^\/api\/create\/jobs(\?archived=exclude)?$/, () => ({ job: JOB })]]);
 		const { node, created } = form();
 		await mount(node);
 		await toggle($$("lesson-statement")[1]!.querySelector("input")); // also tick the one with cards
@@ -375,8 +375,8 @@ describe("the Create page", () => {
 	const world = (made: { jobs: CreateJobSummary[] }) =>
 		[
 			[/^\/api\/library$/, () => ({ sources: [] })],
-			[/^\/api\/create\/jobs$/, (s: Sent) => (s.method === "POST" ? (made.jobs.push(JOB), { job: JOB }) : { jobs: made.jobs })],
-			[/^\/api\/create\/courses$/, () => ({ courses: CREATE_COURSES })],
+			[/^\/api\/create\/jobs(\?archived=exclude)?$/, (s: Sent) => (s.method === "POST" ? (made.jobs.push(JOB), { job: JOB }) : { jobs: made.jobs })],
+			[/^\/api\/create\/courses(\?archived=include)?$/, () => ({ courses: CREATE_COURSES })],
 			[/^\/api\/create\/lesson-source\?chat=c1$/, () => SOURCE],
 			[/^\/api\/create\/lesson-source\?nodes=n_a%2Cn_b$/, () => ({ ...SOURCE, chatId: undefined, title: "Graph selection" })],
 			[/^\/api\/create\/jobs\/crt_1$/, () => detailOf()],
