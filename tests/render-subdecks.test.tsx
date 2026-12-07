@@ -289,6 +289,14 @@ describe("LectureCourse (the course and subdeck of a library PDF)", () => {
 		assert.doesNotMatch(bio, /lecture-subdeck/, "Biology has none to choose from");
 	});
 
+	it("shows the NAME of an archived course (not its id) when the list that has it is given", () => {
+		const old: CreateCourse = { id: "old-1", name: "Old course", topics: [], strict: false, jobs: 0, drafts: 0 };
+		const named = renderToStaticMarkup(<LectureCourse lecture={lecture({ courseId: "old-1" })} courses={courses} allCourses={[...courses, old]} onChanged={() => {}} />);
+		assert.deepEqual(options(named), ["No course", "Anatomy", "Biology", "Old course"], "the pickers stay without it, the PDF's own course shows by name");
+		const bare = renderToStaticMarkup(<LectureCourse lecture={lecture({ courseId: "old-1" })} courses={courses} onChanged={() => {}} />);
+		assert.deepEqual(options(bare), ["No course", "Anatomy", "Biology", "old-1"], "without it the id is the last resort");
+	});
+
 	it("saves a course, 'no course' and a subdeck as one PATCH each, then asks the parent to reload", async () => {
 		const calls = stub();
 		let changed = 0;

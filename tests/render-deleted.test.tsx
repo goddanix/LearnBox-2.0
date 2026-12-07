@@ -353,8 +353,8 @@ describe("the Library's Delete on a PDF", () => {
 				return json({ source: {} });
 			}
 			if (url === "/api/library") return json({ sources });
-			if (url === "/api/create/courses") return json({ courses: [] });
-			if (url === "/api/create/jobs") return json({ jobs: [] });
+			if (url.startsWith("/api/create/courses")) return json({ courses: [] });
+			if (url.startsWith("/api/create/jobs?")) return json({ jobs: [] });
 			return json({ error: `unexpected ${url}` }, 404);
 		}) as typeof fetch;
 	};
