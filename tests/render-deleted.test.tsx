@@ -1,7 +1,8 @@
 /**
- * The Deleted tab of the Archive screen (2026-12), in a live linkedom page with the server's answers faked: the groups (day · course ·
- * what, then the cause), Restore all, Show cards with a single Restore, the confirm before Delete for good, lessons (their own delete
- * dialog) and PDFs. Also the Library's "Delete" on a PDF, the sidebar's short lesson confirm and the changed dialog texts.
+ * Deleted in the Archive screen (2026-12), in a live linkedom page with the server's answers faked: a "Deleted" section in each course's
+ * block (day · what, then the cause; "No course" last), Restore all, Show cards with a single Restore, the confirm before Delete for good,
+ * lessons (their own delete dialog), PDFs, and the search over deleted things. Also the Library's "Delete" on a PDF, the sidebar's short
+ * lesson confirm and the changed dialog texts.
  */
 import { dom } from "./helpers/linkedom-page.ts";
 import React, { act } from "react";
@@ -113,8 +114,19 @@ async function mount(node: React.ReactNode) {
 }
 const openDeleted = async () => {
 	await mount(<ArchiveView />);
-	await click($("archive-tab-deleted"));
 };
+const typeSearch = async (text: string) => {
+	const input = $("archive-search") as HTMLInputElement;
+	await act(async () => {
+		const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
+		setter.call(input, text);
+		input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	});
+	await settle(350);
+};
+/** The block names in screen order, and the titles of the deleted rows in each. */
+const blocks = () =>
+	$$("archive-block").map((b) => [b.querySelector('[data-testid="archive-block-name"]')!.textContent, [...b.querySelectorAll('[data-testid="deleted-group-title"]')].map((t) => t.textContent)]);
 /** Leaves the screen and opens it again (the list is read afresh). */
 const reopen = async () => {
 	await act(async () => root!.unmount());
@@ -123,36 +135,36 @@ const reopen = async () => {
 };
 const posted = (url: string) => calls.filter((c) => c.url === url && c.method === "POST").map((c) => c.body);
 
-describe("the Deleted tab", () => {
-	it("is the last tab, the screen still opens on Lessons, and the tab counts the groups", async () => {
-		await mount(<ArchiveView />);
-		const tabs = [...document.querySelectorAll('[role="tab"]')].map((t) => t.getAttribute("data-testid"));
-		assert.equal(tabs.at(-1), "archive-tab-deleted");
-		assert.equal($("archive-tab-lessons")!.getAttribute("aria-selected"), "true");
-		assert.match($("archive-tab-deleted")!.textContent!, /4/);
-		assert.equal($("deleted-group"), null, "not shown until the tab is chosen");
+describe("Deleted in the Archive's course blocks", () => {
+	it("puts each group into its course's block under Deleted, newest first, and the things of no course last", async () => {
+		await openDeleted();
+		assert.equal($("archive-tab-deleted"), null, "no tabs any more");
+		assert.deepEqual(blocks(), [
+			["Anatomy", [`${day("2026-12-03T10:00:00.000Z")} · 3 cards`, `${day("2026-12-02T10:00:00.000Z")} · The heart in one hour`]],
+			["Physiology", [`${day("2026-11-30T10:00:00.000Z")} · 1 card`]],
+			["No course", [`${day("2026-12-01T10:00:00.000Z")} · Heart notes`]],
+		]);
+		assert.deepEqual(
+			$$("archive-section").map((s) => s.getAttribute("data-kind")),
+			["deleted", "deleted", "deleted"],
+		);
 	});
 
-	it("lists the groups: day · course · what on the first line, the cause on the second", async () => {
+	it("lists the groups: day · what on the first line, the cause on the second", async () => {
 		await openDeleted();
 		assert.equal($$("deleted-group").length, 4);
-		assert.deepEqual($$("deleted-group-title").map((t) => t.textContent), [
-			`${day("2026-12-03T10:00:00.000Z")} · Anatomy · 3 cards`,
-			`${day("2026-12-02T10:00:00.000Z")} · Anatomy · The heart in one hour`,
-			`${day("2026-12-01T10:00:00.000Z")} · No course · Heart notes`,
-			`${day("2026-11-30T10:00:00.000Z")} · Physiology · 1 card`,
-		]);
-		assert.deepEqual($$("deleted-group-cause").map((t) => t.textContent), ["Deleted on the Cards screen", "Lesson deleted", "PDF deleted", "Duplicates removed"]);
+		assert.deepEqual($$("deleted-group-cause").map((t) => t.textContent), ["Deleted on the Cards screen", "Lesson deleted", "Duplicates removed", "PDF deleted"]);
 		assert.equal($$("deleted-restore-all").length, 2, "card groups only");
 		assert.equal($$("deleted-lesson-restore").length, 1);
 		assert.equal($$("deleted-pdf-restore").length, 1);
 		assert.equal($("deleted-cards"), null, "the cards are folded until Show cards");
 	});
 
-	it("says what Deleted is for when it is empty", async () => {
+	it("with nothing deleted (and nothing archived) the screen says the archive is empty", async () => {
 		groups = [];
 		await openDeleted();
-		assert.equal($("archive-empty-deleted")!.textContent, "Nothing in Deleted. Deleted cards, lessons and PDFs wait here until you restore them or delete them for good.");
+		assert.equal($("deleted-group"), null);
+		assert.ok($("archive-empty"));
 	});
 
 	it("Restore all brings the group's cards back, the list is read again and the other screens hear of it", async () => {
@@ -161,7 +173,6 @@ describe("the Deleted tab", () => {
 		assert.deepEqual(posted("/api/deleted/restore"), [{ cards: ["c1", "c2", "c3"] }]);
 		assert.equal($$("deleted-group").length, 3);
 		assert.equal(studyEvents, 1);
-		assert.match($("archive-tab-deleted")!.textContent!, /3/);
 	});
 
 	it("Show cards lists the questions and a single Restore brings back just that card", async () => {
@@ -221,7 +232,7 @@ describe("the Deleted tab", () => {
 		assert.ok(calls.some((c) => c.method === "DELETE" && c.url === "/api/chats/chat_1?mode=preserve-graph"));
 		assert.equal($("delete-session-dialog"), null);
 		assert.equal($$("deleted-group").length, 0);
-		assert.ok($("archive-empty-deleted"));
+		assert.ok($("archive-empty"));
 		assert.equal(revision, 7);
 		assert.equal(studyEvents >= 1, true);
 	});
@@ -245,6 +256,38 @@ describe("the Deleted tab", () => {
 		await click($$("deleted-restore-all")[0]);
 		assert.match($("deleted-error")!.textContent!, /Something broke/);
 		assert.equal($$("deleted-group").length, 4);
+	});
+
+	it("the search keeps the deleted things whose title matches", async () => {
+		await openDeleted();
+		await typeSearch("heart");
+		assert.deepEqual(blocks(), [
+			["Anatomy", [`${day("2026-12-02T10:00:00.000Z")} · The heart in one hour`]],
+			["No course", [`${day("2026-12-01T10:00:00.000Z")} · Heart notes`]],
+		]);
+		assert.match($("archive-summary")!.textContent!, /2 deleted items/);
+	});
+
+	it("the search finds deleted cards by their question: 1 of 3 cards matches, and Restore 1 / Delete 1 for good act on that card only", async () => {
+		await openDeleted();
+		await typeSearch("question 2");
+		assert.deepEqual(blocks(), [["Anatomy", [`${day("2026-12-03T10:00:00.000Z")} · 1 of 3 cards matches`]]]);
+		assert.equal($("deleted-restore-all")!.textContent!.trim(), "Restore 1");
+		assert.equal($("deleted-purge")!.textContent!.trim(), "Delete 1 for good");
+		await click($("deleted-show-cards"));
+		assert.deepEqual($$("deleted-card-question").map((q) => q.textContent), ["Question 2"]);
+		await click($("deleted-purge"));
+		assert.equal($("deleted-purge-text")!.textContent, "Delete this card for good? It cannot be brought back in the app.");
+		await click($("deleted-purge-confirm-cancel"));
+		await click($("deleted-restore-all"));
+		assert.deepEqual(posted("/api/deleted/restore"), [{ cards: ["c2"] }]);
+	});
+
+	it("a course name in the search keeps its whole block, Deleted included", async () => {
+		await openDeleted();
+		await typeSearch("physio");
+		assert.deepEqual(blocks(), [["Physiology", [`${day("2026-11-30T10:00:00.000Z")} · 1 card`]]]);
+		assert.equal($("deleted-restore-all")!.textContent!.trim(), "Restore all");
 	});
 });
 

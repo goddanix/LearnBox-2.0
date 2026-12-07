@@ -88,6 +88,11 @@ export function CardsBulkBar({
 							<span className="flex-1">Archive</span>
 							<span className="text-xs text-muted-foreground">not deleted</span>
 						</MenuItem>
+						{/* cards found with is:archived (2026-12) come back from here */}
+						<MenuItem testid="cards-bulk-unarchive" onClick={() => { close(); onRun({ action: "unarchive" }); }}>
+							<span className="flex-1">Restore</span>
+							<span className="text-xs text-muted-foreground">from the archive</span>
+						</MenuItem>
 					</div>
 				)}
 			</Pop>

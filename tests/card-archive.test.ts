@@ -129,7 +129,8 @@ describe("the Cards screen and the export do not see archived cards", () => {
 		assert.equal(list.rows.length, before - 2);
 		assert.ok(!ids(list.rows).includes("c1") && !ids(list.rows).includes("c2"));
 		assert.equal(cardCounters(NOW, deps).courses.find((c) => c.id === "anatomy")!.total, countersBefore.courses.find((c) => c.id === "anatomy")!.total - 2);
-		assert.throws(() => readCard("c1", NOW, deps), (e) => e instanceof StudyInputError && e.status === 404);
+		// one card by id still opens (2026-12: a row of the Cards search `is:archived` opens the editor)
+		assert.equal(readCard("c1", NOW, deps).id, "c1");
 		const groups = findDuplicates({ course: "anatomy" }, NOW, deps).groups.flatMap((g) => g.cards.map((c) => c.id));
 		assert.ok(!groups.includes("c2") && !groups.includes("c3"), "the two gaps of one note are no duplicates of each other while archived");
 	});

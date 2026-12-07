@@ -315,6 +315,8 @@ export interface ArchivedCardRow {
 /** GET /api/archive/cards — the cards in the archive. */
 export interface ArchivedCards {
 	cards: ArchivedCardRow[];
+	/** With `?match=<text>` (the Archive screen's search, 2026-12): the ids of the cards whose fields hold the text, as the Cards search reads it. */
+	matches?: string[];
 }
 
 /** What goes into the archive with an exam (or came back with it): the cards, lessons and PDFs whose exams are then all archived. */

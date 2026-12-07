@@ -532,6 +532,7 @@ const HELP: ReadonlyArray<readonly [string, string]> = [
 	['exam:"Anatomy exam"', "cards of an exam, by name, also those from its PDFs and lessons"],
 	["kind:cloze", "basic, cloze, occlusion, mcq"],
 	["is:due", "new, learn, review, due, suspended, buried"],
+	["is:archived", "cards in the archive (only this shows them)"],
 	["origin:pdf", "pdf, anki, graph, manual"],
 	['pdf:"Lecture 1"', "cards of a PDF, by name"],
 	["page:4  page:3-7", "the PDF page of the card"],

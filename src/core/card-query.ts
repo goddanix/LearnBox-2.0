@@ -6,6 +6,8 @@
  *   Where:    deck:  course or course::subdeck (children included, `*` is a wildcard) · tag: (exact or children) · kind:
  *             exam:  the name of an exam the card belongs to, its own or its PDF's or lesson's (`*` is a wildcard; 2026-12)
  *   Progress: is:new|learn|review|due|suspended|buried   (relearning counts as learn AND review, like Anki)
+ *   Archive:  is:archived — the cards in the archive (2026-12). They are in no other search: a part of the line without it never
+ *             matches an archived card, so `is:archived OR heart` is the archive plus the hearts that are not archived.
  *   Source:   origin:pdf|anki|graph|manual · pdf:<part of the PDF's name> · page:N or page:A-B · tier:1|2|3|none · core
  *   Time:     added:N · edited:N (the last N study days; 1 = today)      Numbers: prop:reps|lapses|ivl <op> N  (= != < <= > >=)
  *
@@ -18,7 +20,7 @@ import { addDays, localDay } from "./study-queue.ts";
 
 export type CompareOp = "=" | "!=" | "<" | "<=" | ">" | ">=";
 export type CardProp = "reps" | "lapses" | "ivl";
-export const IS_VALUES = ["new", "learn", "review", "due", "suspended", "buried"] as const;
+export const IS_VALUES = ["new", "learn", "review", "due", "suspended", "buried", "archived"] as const;
 export type IsValue = (typeof IS_VALUES)[number];
 export type OriginValue = "pdf" | "anki" | "graph" | "manual";
 const ORIGINS: readonly OriginValue[] = ["pdf", "anki", "graph", "manual"];
@@ -311,6 +313,8 @@ function matchesTerm(term: QueryTerm, f: CardFacts, clock: QueryClock): boolean 
 					return f.paused;
 				case "buried":
 					return f.buried;
+				case "archived":
+					return Boolean(card.archivedAt);
 			}
 		case "origin": {
 			const kind = card.origin.kind;
@@ -337,13 +341,38 @@ function matchesTerm(term: QueryTerm, f: CardFacts, clock: QueryClock): boolean 
 	}
 }
 
-/** Does the card match the parsed search? An empty search matches every card. */
+/** Does a clause ask for the archive (`is:archived`, not negated)? Only such a clause can match an archived card. */
+const asksForArchive = (items: readonly QueryItem[]): boolean => items.some((i) => !i.negate && i.term.kind === "is" && i.term.value === "archived");
+
+/** Does the search reach into the archive at all? (The server then reads the archived cards too.) */
+export function queryAsksForArchive(query: Extract<ParsedQuery, { ok: true }>): boolean {
+	return query.clauses.some(asksForArchive);
+}
+
+/** Does the card match the parsed search? An empty search matches every card that is not archived; an archived one only `is:archived`. */
 export function matchesQuery(query: Extract<ParsedQuery, { ok: true }>, f: CardFacts, clock: QueryClock): boolean {
-	if (query.clauses.length === 0) return true;
-	return query.clauses.some((items) => items.every((item) => matchesTerm(item.term, f, clock) !== item.negate));
+	const archived = Boolean(f.card.archivedAt);
+	if (query.clauses.length === 0) return !archived;
+	return query.clauses.some((items) => (!archived || asksForArchive(items)) && items.every((item) => matchesTerm(item.term, f, clock) !== item.negate));
 }
 
 // ─── terms for the left pane ─────────────────────────────────────────────────
+
+/** Any text as ONE search term: always "a phrase" (never an operator, `OR` or `core`), quotes and backslashes escaped. */
+export function phraseTerm(text: string): string {
+	return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * The Cards search for the archived cards of one subdeck (the Archive screen's "Open in Cards", 2026-12): `is:archived`, the deck — a card
+ * with no subdeck is the course without its subdecks — and, while the Archive is searched, the same text as a phrase, so the Cards screen
+ * shows exactly the cards the Archive counted.
+ */
+export function archiveCardsQuery(course: string, subdeck: string, text = ""): string {
+	const deck = subdeck !== "" ? `deck:${quoteValue(`${course}::${subdeck}`)}` : `deck:${quoteValue(course)} -deck:${quoteValue(`${course}::*`)}`;
+	const t = text.trim();
+	return ["is:archived", deck, ...(t !== "" ? [phraseTerm(t)] : [])].join(" ");
+}
 
 /** A value as the search line needs it: in quotes when it has a space or a quote, or starts with a hyphen. */
 export function quoteValue(v: string): string {

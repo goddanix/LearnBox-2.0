@@ -5,11 +5,13 @@
 
 import { isArchived } from "../core/card-archive.ts";
 import { buildFacts, cardRow } from "../core/card-browse.ts";
+import { matchesQuery, parseCardQuery, phraseTerm } from "../core/card-query.ts";
+import { clockAt } from "../core/study-queue.ts";
 import type { ArchivedCardRow, ArchivedCards } from "../core/contracts/cards.ts";
 import { defaultBrowseDeps, type BrowseDeps } from "./cards.ts";
 
 /** The cards in the archive, the one put away last first. Reads only; the review history of a card is not touched. */
-export function archivedCards(now: Date = new Date(), deps: BrowseDeps = defaultBrowseDeps()): ArchivedCards {
+export function archivedCards(now: Date = new Date(), deps: BrowseDeps = defaultBrowseDeps(), match = ""): ArchivedCards {
 	const facts = buildFacts({
 		courses: deps.store.readCourses(),
 		cards: deps.store.readCards().filter(isArchived),
@@ -22,5 +24,11 @@ export function archivedCards(now: Date = new Date(), deps: BrowseDeps = default
 		return { id: row.id, courseId: row.courseId, course: row.course, subdeck: row.subdeck, question: row.question, archivedAt: f.card.archivedAt ?? "" };
 	});
 	cards.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt) || a.id.localeCompare(b.id));
-	return { cards };
+	// the Archive screen's search (2026-12): the text as one phrase of the Cards search, so "Open in Cards" finds the very same cards
+	const text = match.trim();
+	if (text === "") return { cards };
+	const query = parseCardQuery(`is:archived ${phraseTerm(text)}`);
+	const clock = clockAt(now);
+	const matches = query.ok ? facts.filter((f) => matchesQuery(query, f, clock)).map((f) => f.card.id) : [];
+	return { cards, matches };
 }

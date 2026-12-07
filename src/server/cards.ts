@@ -9,7 +9,7 @@ import * as crypto from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { buildFacts, cardDetail, cardFacets, cardRow, listCards } from "../core/card-browse.ts";
 import { isArchived } from "../core/card-archive.ts";
-import { parseCardQuery } from "../core/card-query.ts";
+import { parseCardQuery, queryAsksForArchive } from "../core/card-query.ts";
 import type { CardBulkResult, CardCreated, CardDetail, CardDuplicates, CardFacets, CardList, CardSortDir, CardSortKey } from "../core/contracts/cards.ts";
 import { CARD_SORT_KEYS } from "../core/contracts/cards.ts";
 import { BULK_MAX, bulkEdit, isBulkAction, isImportance, TAGS_MAX, tagList, withImportance, withOwnExams, withPlace, withTags, type BulkEdit, type Importance } from "../core/card-change.ts";
@@ -38,13 +38,14 @@ export const defaultBrowseDeps = (): BrowseDeps => ({
 	deletions: stores.deletionLog,
 });
 
-function facts(now: Date, deps: BrowseDeps, opts: { withArchivedCourses?: boolean } = {}) {
+function facts(now: Date, deps: BrowseDeps, opts: { withArchivedCourses?: boolean; withArchivedCards?: boolean } = {}) {
 	const courses = deps.store.readCourses();
 	const gone = new Set(opts.withArchivedCourses ? [] : courses.filter((c) => c.archivedAt).map((c) => c.id));
 	return buildFacts({
 		courses,
-		// archived cards are not in the Cards list (they have their own screen), nor are the cards of an archived course (2026-12)
-		cards: deps.store.readCards().filter((c) => !isArchived(c) && !gone.has(c.courseId)),
+		// archived cards are not in the Cards list (they have their own screen) unless the search asks for them (`is:archived`, 2026-12,
+		// whatever their course), nor are the cards of an archived course (2026-12)
+		cards: deps.store.readCards().filter((c) => (isArchived(c) ? opts.withArchivedCards === true : !gone.has(c.courseId))),
 		reviews: deps.store.readReviews(),
 		jobNames: deps.jobNames(),
 		now,
@@ -67,7 +68,7 @@ export function searchCards(
 	const query = parseCardQuery(input.q ?? "");
 	if (!query.ok) throw new StudyInputError(query.error, 400);
 	const { sort, dir } = readSort(input.sort ?? null, input.dir ?? null);
-	return listCards(facts(now, deps), query, sort, dir, clockAt(now));
+	return listCards(facts(now, deps, { withArchivedCards: queryAsksForArchive(query) }), query, sort, dir, clockAt(now));
 }
 
 /** The counters of the left pane. */
@@ -77,8 +78,8 @@ export function cardCounters(now: Date = new Date(), deps: BrowseDeps = defaultB
 
 /** One card whole: raw fields, both faces rendered (media inlined), schedule. Unknown id = 404. */
 export function readCard(id: string, now: Date = new Date(), deps: BrowseDeps = defaultBrowseDeps()): CardDetail {
-	// a lookup by id (the editor, a link from a lesson) still finds a card of an archived course
-	const all = facts(now, deps, { withArchivedCourses: true });
+	// a lookup by id (the editor, a link from a lesson, a row of `is:archived`) still finds a card of an archived course or in the archive
+	const all = facts(now, deps, { withArchivedCourses: true, withArchivedCards: true });
 	const found = all.find((f) => f.card.id === id);
 	if (!found) throw new StudyInputError("Unknown card", 404);
 	const history = groupReviews(deps.store.readReviews()).get(id) ?? [];

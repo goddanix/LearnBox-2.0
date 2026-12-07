@@ -583,6 +583,27 @@ describe("actions on many cards", () => {
 		assert.equal(live("c1")!.buriedUntil, undefined);
 	});
 
+	it("is:archived lists the archived cards (they are in no other search) and Status → Restore brings them back (2026-12)", async () => {
+		bulkCards({ action: "archive", ids: ["c1", "c5"] }, NOW, deps);
+		await mount();
+		assert.ok(!rowIds().includes("c1"), "an archived card is not in the plain list");
+		await act(async () => {
+			root!.unmount();
+		});
+		host!.remove();
+		await mount("is:archived");
+		assert.deepEqual(rowIds().sort(), ["c1", "c5"]);
+		await selectRows("c1", "c5");
+		await click($("cards-bulk-status"));
+		assert.match($("cards-bulk-unarchive")!.textContent!, /Restore.*from the archive/);
+		await click($("cards-bulk-unarchive"));
+		await settle(60);
+		assert.deepEqual(posts.at(-1), { action: "unarchive", ids: ["c1", "c5"] });
+		assert.equal(live("c1")!.archivedAt, undefined);
+		assert.match($("cards-notice")!.textContent!, /Brought back 2 cards from the archive/);
+		assert.deepEqual(rowIds(), [], "they leave the is:archived list");
+	});
+
 	it("sets the importance of the selection to one of the four", async () => {
 		await mount();
 		await selectRows("c1", "c5");
