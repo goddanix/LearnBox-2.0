@@ -4,10 +4,12 @@
  */
 
 import { cardArchivedByExam, cardRestored } from "../core/card-archive.ts";
-import type { ArchivedExamRow, ArchivedExams, ExamArchiveCounts } from "../core/contracts/cards.ts";
+import { cardStartedAsNew } from "../core/card-progress.ts";
+import type { ArchivedExamRow, ArchivedExams, ExamArchiveCounts, ExamRestoreResult, RestoreProgress } from "../core/contracts/cards.ts";
 import type { LectureSource } from "../core/contracts/library.ts";
 import type { StudyCourse, StudyExam } from "../core/contracts/study.ts";
 import { cameWithExam, examArchiveTargets } from "../core/exam-archive.ts";
+import { liveExams, restoredExamName } from "../core/exams.ts";
 import type { ChatStore, LibraryStore, StudyStore } from "../core/ports.ts";
 import { stores } from "./stores.ts";
 import { StudyInputError } from "./study.ts";
@@ -61,26 +63,30 @@ export function archiveExam(courseId: string, examId: string, now: Date = new Da
 
 /**
  * Bring an exam back from the archive, and exactly the cards, lessons and PDFs that went with it (those still in the archive); what the
- * learner put away by hand stays there. Returns how many of each came back. An exam that is not in the archive: 400.
+ * learner put away by hand stays there. Returns how many of each came back. An exam that is not in the archive: 400. With `progress: "reset"`
+ * the cards that come back start as new (core/card-progress.ts) and their ids are returned (`reset`), which the Undo needs.
  */
-export function restoreExam(courseId: string, examId: string, now: Date = new Date(), deps: ExamArchiveDeps = defaultExamArchiveDeps()): ExamArchiveCounts {
+export function restoreExam(courseId: string, examId: string, now: Date = new Date(), deps: ExamArchiveDeps = defaultExamArchiveDeps(), progress: RestoreProgress = "keep"): ExamRestoreResult {
 	const { course, exam } = courseAndExam(courseId, examId, deps);
 	if (!exam.archivedAt) throw new StudyInputError(`${exam.name} is not in the archive`, 400);
+	// a new exam may have taken this one's name while it was away: then its day is added ("Anatomy exam (Dec 11)")
+	const name = restoredExamName(exam.name, exam.date, liveExams(course).filter((e) => e.id !== examId).map((e) => e.name));
 	deps.study.upsertCourse({
 		...course,
 		exams: (course.exams ?? []).map((e) => {
 			if (e.id !== examId) return e;
 			const { archivedAt: _at, ...rest } = e;
-			return rest;
+			return { ...rest, name };
 		}),
 	});
 	const cards = deps.study.readCards().filter((c) => c.courseId === courseId && cameWithExam(c, examId));
-	if (cards.length > 0) deps.study.upsertCards(cards.map((c) => cardRestored(c, now)));
+	const asNew = progress === "reset";
+	if (cards.length > 0) deps.study.upsertCards(cards.map((c) => (asNew ? cardStartedAsNew(cardRestored(c, now), now) : cardRestored(c, now))));
 	const lessons = deps.chats.listChats().filter((l) => notDeleted(l) && cameWithExam(l, examId));
 	for (const lesson of lessons) deps.chats.setChatArchived(lesson.id, false);
 	const pdfs = deps.library.list().filter((p) => notDeleted(p) && cameWithExam(p, examId));
 	for (const pdf of pdfs) deps.library.update(pdf.id, { archivedAt: undefined, archivedByExam: undefined });
-	return { cards: cards.length, lessons: lessons.length, pdfs: pdfs.length };
+	return { cards: cards.length, lessons: lessons.length, pdfs: pdfs.length, ...(asNew && cards.length > 0 ? { reset: cards.map((c) => c.id) } : {}) };
 }
 
 /** The exams in the archive, the one put away last first, each with the cards, lessons and PDFs still in the archive because of it. */

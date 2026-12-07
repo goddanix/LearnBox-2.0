@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useId, useRef, useState } from "react";
-import { ChevronDownIcon, Trash2Icon } from "lucide-react";
+import { ArchiveRestoreIcon, ChevronDownIcon, Trash2Icon } from "lucide-react";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { Button } from "@/components/ui/button";
 import { examLabel } from "@/components/today/course-style";
@@ -52,6 +52,9 @@ export function CardsBulkBar({
 	busy,
 	onRun,
 	onDelete,
+	deletedCount = 0,
+	onRestoreDeleted,
+	onPurgeDeleted,
 }: {
 	count: number;
 	courses: readonly CardFacetCourse[];
@@ -62,8 +65,25 @@ export function CardsBulkBar({
 	busy: boolean;
 	onRun: (body: Record<string, unknown>) => void;
 	onDelete: () => void;
+	/** How many of the selected cards wait in Deleted (2026-12): with any, the bar offers only Restore and Delete for good, for those cards. */
+	deletedCount?: number;
+	onRestoreDeleted?: () => void;
+	onPurgeDeleted?: () => void;
 }) {
 	const off = busy || count === 0;
+	if (deletedCount > 0) {
+		return (
+			<div role="toolbar" aria-label="Actions on the selected cards" data-testid="cards-bulk" className="flex flex-wrap items-center gap-0.5 border-b px-2 py-1">
+				<span className="shrink-0 whitespace-nowrap px-1 text-xs text-muted-foreground">{deletedCount === 1 ? "1 card in Deleted:" : `${deletedCount} cards in Deleted:`}</span>
+				<Button variant="ghost" size="sm" disabled={busy} data-testid="cards-bulk-restore-deleted" onClick={onRestoreDeleted} className="h-7 gap-1 px-2 text-xs">
+					<ArchiveRestoreIcon className="size-3.5" /> Restore
+				</Button>
+				<Button variant="ghost" size="sm" disabled={busy} data-testid="cards-bulk-purge" onClick={onPurgeDeleted} className="ml-auto h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive">
+					<Trash2Icon className="size-3.5" /> Delete for good
+				</Button>
+			</div>
+		);
+	}
 	return (
 		<div role="toolbar" aria-label="Actions on the selected cards" data-testid="cards-bulk" className="flex flex-wrap items-center gap-0.5 border-b px-2 py-1">
 			<span className="shrink-0 whitespace-nowrap px-1 text-xs text-muted-foreground">{count === 0 ? "No cards selected" : count === 1 ? "1 card:" : `${count} cards:`}</span>

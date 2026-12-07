@@ -8,10 +8,11 @@ import type { CreateCourse, LectureSource } from "@/src/core";
 /**
  * The course (and optionally the subdeck) a library PDF belongs to (Learnbox 2.0, 2026-11): two small selects under the
  * PDF's title. A PDF with no course stays in the library only; with one, it shows on that course's page and in its Today plan
- * until flashcards were made from it. `courses` is the list view (each course carries its subdecks and exams). With a course that has
+ * until flashcards were made from it. `courses` is the list view (each course carries its subdecks and exams); `allCourses` also has the courses in the archive, so a PDF of an
+ * archived course shows that course's name, not its id (2026-12). With a course that has
  * exams, a checkbox per exam says which ones the PDF is for (2026-12): the cards made from it belong to them too.
  */
-export function LectureCourse({ lecture, courses, onChanged }: { lecture: LectureSource; courses: readonly CreateCourse[]; onChanged: () => void }) {
+export function LectureCourse({ lecture, courses, allCourses, onChanged }: { lecture: LectureSource; courses: readonly CreateCourse[]; allCourses?: readonly CreateCourse[]; onChanged: () => void }) {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const course = courses.find((c) => c.id === lecture.courseId);
@@ -41,7 +42,7 @@ export function LectureCourse({ lecture, courses, onChanged }: { lecture: Lectur
 					</option>
 				))}
 				{/* a PDF whose course is not in the pickers' list (it is in the archive) still shows it */}
-				{lecture.courseId && !course && <option value={lecture.courseId}>{lecture.courseId}</option>}
+				{lecture.courseId && !course && <option value={lecture.courseId}>{allCourses?.find((c) => c.id === lecture.courseId)?.name ?? lecture.courseId}</option>}
 			</select>
 			{course && subdecks.length > 0 && (
 				<select aria-label="Subdeck" data-testid="lecture-subdeck" value={lecture.subdeck ?? ""} disabled={busy} onChange={(e) => void save({ subdeck: e.target.value === "" ? null : e.target.value })} className={select}>

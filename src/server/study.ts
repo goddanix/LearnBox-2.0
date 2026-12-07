@@ -251,7 +251,8 @@ export function updateCourseSubdecks(
 		saveSubdeckFields(course, off, declaredSubdecks(course), deps);
 	}
 	const now = requireCourse(courseId, deps);
-	return courseSubdecks(now, deps.store.readCards(), groupReviews(deps.store.readReviews()));
+	const cards = deps.store.readCards();
+	return courseSubdecks(now, cards, groupReviews(deps.store.readReviews(), cards));
 }
 
 /** The course's subdeck called exactly `name`, or a 400 (a stale screen never silently changes nothing). */
@@ -280,7 +281,8 @@ export function renameSubdeck(courseId: string, from: string, rawTo: unknown, de
 		const swap = (names: readonly string[]) => names.map((n) => (n === from ? to : n));
 		saveSubdeckFields(course, swap(course.inactiveTopics ?? []), swap(declaredSubdecks(course)), deps);
 	}
-	return courseSubdecks(requireCourse(courseId, deps), deps.store.readCards(), groupReviews(deps.store.readReviews()));
+	const all = deps.store.readCards();
+	return courseSubdecks(requireCourse(courseId, deps), all, groupReviews(deps.store.readReviews(), all));
 }
 
 /** Delete a subdeck that has no cards (one made ahead of its first card, or emptied). One with cards is a 400: nothing is deleted. */
@@ -290,7 +292,8 @@ export function deleteSubdeck(courseId: string, name: string, deps: StudyDeps = 
 	if (found.total > 0) throw new StudyInputError(`"${name}" has ${found.total} card${found.total === 1 ? "" : "s"}; only an empty subdeck can be deleted`, 400);
 	const drop = (names: readonly string[]) => names.filter((n) => n !== name);
 	saveSubdeckFields(course, drop(course.inactiveTopics ?? []), drop(declaredSubdecks(course)), deps);
-	return courseSubdecks(requireCourse(courseId, deps), deps.store.readCards(), groupReviews(deps.store.readReviews()));
+	const all = deps.store.readCards();
+	return courseSubdecks(requireCourse(courseId, deps), all, groupReviews(deps.store.readReviews(), all));
 }
 
 const engine = (deps: StudyDeps): StudyEngineDeps => ({ store: deps.store, resolve: mediaResolver(deps.mediaDir) });

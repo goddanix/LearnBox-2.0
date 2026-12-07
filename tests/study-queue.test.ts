@@ -61,7 +61,7 @@ const review = (cardId: string, at: Date, grade: 1 | 2 | 3 | 4 = 3): StudyReview
 });
 
 const queueOf = (c: StudyCourse, cards: StudyCard[], reviews: StudyReview[] = []) =>
-	buildQueue(c, cards, groupReviews(reviews), clock);
+	buildQueue(c, cards, groupReviews(reviews, []), clock);
 
 describe("study queue", () => {
 	it("localDay formats the local calendar date", () => {
@@ -80,9 +80,9 @@ describe("study queue", () => {
 	it("a card first answered after midnight still counts against the previous day's new quota", () => {
 		const a = card();
 		const reviews = [review(a.id, new Date(2026, 10, 5, 1, 0))];
-		const lateNight = buildQueue(course(), [a], groupReviews(reviews), clockAt(new Date(2026, 10, 5, 2, 0)));
+		const lateNight = buildQueue(course(), [a], groupReviews(reviews, []), clockAt(new Date(2026, 10, 5, 2, 0)));
 		assert.equal(lateNight.introducedToday, 1);
-		const morning = buildQueue(course(), [a], groupReviews(reviews), clockAt(new Date(2026, 10, 5, 5, 0)));
+		const morning = buildQueue(course(), [a], groupReviews(reviews, []), clockAt(new Date(2026, 10, 5, 5, 0)));
 		assert.equal(morning.introducedToday, 0);
 	});
 
@@ -99,7 +99,7 @@ describe("study queue", () => {
 		const tomorrow = buildQueue(
 			course(),
 			[fresh, seen, other],
-			groupReviews(history),
+			groupReviews(history, []),
 			clockAt(new Date(2026, 10, 5, 10, 0)),
 		);
 		assert.equal(tomorrow.new.length, 2);
@@ -121,7 +121,7 @@ describe("study queue", () => {
 	it("itemForCard shows any card in the bucket it belongs to", () => {
 		const a = card();
 		const b = card();
-		const by = groupReviews([review(a.id, minutes(-5))]);
+		const by = groupReviews([review(a.id, minutes(-5))], []);
 		assert.equal(itemForCard(b, by, {}).bucket, "new");
 		assert.equal(itemForCard(b, by, {}).state, null);
 		assert.equal(itemForCard(a, by, {}).bucket, "learning");
@@ -229,7 +229,7 @@ describe("study queue", () => {
 			[forA.id],
 		);
 		// with no exam ahead they start: the default quota
-		const after = buildQueue(c, [...free, forA], groupReviews([]), clockAt(new Date(2026, 10, 25, 10)));
+		const after = buildQueue(c, [...free, forA], groupReviews([], []), clockAt(new Date(2026, 10, 25, 10)));
 		assert.equal(after.waiting, 0);
 		assert.equal(after.waitUntil, null);
 		assert.equal(after.new.length, 7);
@@ -242,8 +242,8 @@ describe("study queue", () => {
 		const ledger = [review(a.id, NOW), review(a.id, minutes(10)), review(a.id, days(2))];
 		const dueOn = (offsetDays: number) => {
 			const now = days(offsetDays);
-			const q = buildQueue(c, [a], groupReviews(ledger), clockAt(now));
-			return itemForCard(a, groupReviews(ledger), q.fsrsFor(a)).state!.due;
+			const q = buildQueue(c, [a], groupReviews(ledger, []), clockAt(now));
+			return itemForCard(a, groupReviews(ledger, []), q.fsrsFor(a)).state!.due;
 		};
 		assert.equal(dueOn(2), dueOn(6));
 		assert.equal(dueOn(2), dueOn(10));
@@ -254,12 +254,12 @@ describe("study queue", () => {
 		const c = course({ exams: [exam("e1", "2026-12-04")] });
 		const ledger = [review(a.id, NOW), review(a.id, minutes(10))];
 		const at = days(2);
-		const q = buildQueue(c, [a], groupReviews(ledger), clockAt(at));
-		const item = itemForCard(a, groupReviews(ledger), q.fsrsFor(a));
+		const q = buildQueue(c, [a], groupReviews(ledger, []), clockAt(at));
+		const item = itemForCard(a, groupReviews(ledger, []), q.fsrsFor(a));
 		const label = previewIntervals(item, q, at)[3];
 		const answered = [...ledger, review(a.id, at, 3)];
 		assert.deepEqual(q.fsrsFor(a), { exams: ["2026-12-04"] });
-		const after = itemForCard(a, groupReviews(answered), cardFsrsOptions(a, c));
+		const after = itemForCard(a, groupReviews(answered, []), cardFsrsOptions(a, c));
 		assert.equal(label, formatDelay(Date.parse(after.state!.due) - at.getTime()));
 	});
 

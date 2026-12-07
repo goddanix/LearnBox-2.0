@@ -1,9 +1,9 @@
 /**
- * "Deleted", the server side (Learnbox 2.0, 2026-12): the trash for cards, lessons and PDFs. A deleted card is a tombstone in the study
+ * "Deleted", the server side (Learnbox 2.0, 2026-12): the trash for cards, lessons, PDFs and practice quizzes. A deleted card is a tombstone in the study
  * ledger (src/store/study.ts), a deleted lesson or PDF keeps its record and carries `deletedAt` (and is hidden from every list); what the
  * learner deleted when, and why, is the log in data/study/deletions.jsonl (src/store/deletions.ts, folded by core/deletions.ts). Restoring
  * brings an item back; "delete for good" ends it: a card's tombstone stays but the app offers no restore afterwards, a lesson goes through
- * DELETE /api/chats/:id (graph question included), a PDF through DELETE /api/library/:id (its cards stay).
+ * DELETE /api/chats/:id (graph question included), a PDF through DELETE /api/library/:id (its cards stay), a practice quiz by removing its file (the cards adopted from it stay).
  *
  * Machine deletions (the gap editor, redraw, imports, undo internals) never come here: only the paths that name a cause are logged.
  */
@@ -14,6 +14,9 @@ import { DELETION_CAUSE_LABELS, type DeletedGroup, type DeletedList, type Delete
 import type { ChatStore, DeletionLog, LibraryStore, StudyStore } from "../core/ports.ts";
 import { StudyInputError } from "../core/study-engine.ts";
 import { cardFaces, plainText } from "../core/study-link.ts";
+import { quizTitle } from "../core/quiz.ts";
+import { quizStore, type QuizStore } from "../store/quizzes.ts";
+import { requireSettledQuiz } from "./create-quiz.ts";
 import { runningWorkBlocker, type ChatDeleteOutcome } from "./chats.ts";
 import { listLecturesWithCourses } from "./library-course.ts";
 import { removeLecture } from "./library.ts";
@@ -24,9 +27,10 @@ export interface DeletedDeps {
 	chats: Pick<ChatStore, "getChat" | "setChatDeleted">;
 	library: Pick<LibraryStore, "get" | "update">;
 	deletions: DeletionLog;
+	quizzes: QuizStore;
 }
 
-export const defaultDeletedDeps = (): DeletedDeps => ({ study: stores.studyStore, chats: stores.chatStore, library: stores.libraryStore, deletions: stores.deletionLog });
+export const defaultDeletedDeps = (): DeletedDeps => ({ study: stores.studyStore, chats: stores.chatStore, library: stores.libraryStore, deletions: stores.deletionLog, quizzes: quizStore });
 
 /** What PUT /api/chats/:id/deleted answers: the refusals carry the status the route sends. */
 export type LessonDeleteOutcome = { ok: true; deleted: boolean } | Exclude<Extract<ChatDeleteOutcome, { ok: false }>, { status: 503 }>;
@@ -66,6 +70,23 @@ export function setLectureDeleted(id: string, deleted: boolean, now: Date = new 
 	return saved;
 }
 
+/**
+ * Move a practice quiz to Deleted, or bring it back. A run still being written cannot be deleted (409). Nothing is removed and the cards
+ * adopted from it are not touched; a run that was in the archive keeps its stamp, so it comes back into the archive. Logs a `quiz` deletion
+ * with the run's course, or `restored`.
+ */
+export function setQuizDeleted(id: string, deleted: boolean, now: Date = new Date(), deps: DeletedDeps = defaultDeletedDeps()): { deleted: boolean } {
+	const run = requireSettledQuiz(id, deps);
+	if (deleted === Boolean(run.deletedAt)) return { deleted };
+	deps.quizzes.update(id, (r) => {
+		if (deleted) r.deletedAt = now.toISOString();
+		else delete r.deletedAt;
+	});
+	if (deleted) deps.deletions.logDeleted({ cause: "quiz", quizzes: [{ id, courseId: run.courseId }] }, now);
+	else deps.deletions.logRestored({ quizzes: [id] }, now);
+	return { deleted };
+}
+
 const NO_COURSE = "No course";
 
 /** The one-line question of a card, the way the Cards screen shows it. */
@@ -90,7 +111,7 @@ export function deletedList(deps: DeletedDeps = defaultDeletedDeps()): DeletedLi
 			const courseId = ref.courseId ?? null;
 			let g = byCourse.get(courseId);
 			if (!g) {
-				g = { deletionId: entry.id, at: entry.at, cause: entry.cause, causeLabel: DELETION_CAUSE_LABELS[entry.cause], courseId, course: courseId === null ? NO_COURSE : (courses.get(courseId) ?? courseId), cards: [], lessons: [], pdfs: [] };
+				g = { deletionId: entry.id, at: entry.at, cause: entry.cause, causeLabel: DELETION_CAUSE_LABELS[entry.cause], courseId, course: courseId === null ? NO_COURSE : (courses.get(courseId) ?? courseId), cards: [], lessons: [], pdfs: [], quizzes: [] };
 				byCourse.set(courseId, g);
 			}
 			return g;
@@ -106,6 +127,10 @@ export function deletedList(deps: DeletedDeps = defaultDeletedDeps()): DeletedLi
 		for (const ref of entry.pdfs) {
 			const pdf = deps.library.get(ref.id);
 			if (pdf?.deletedAt) group(ref).pdfs.push({ id: ref.id, title: pdf.title });
+		}
+		for (const ref of entry.quizzes) {
+			const run = deps.quizzes.read(ref.id);
+			if (run?.deletedAt) group(ref).quizzes.push({ id: ref.id, title: quizTitle(run.scope, run.createdAt) });
 		}
 		// a course's groups by name, "No course" last
 		groups.push(...[...byCourse.values()].sort((a, b) => (a.courseId === null ? 1 : 0) - (b.courseId === null ? 1 : 0) || a.course.localeCompare(b.course)));
@@ -124,39 +149,46 @@ export interface DeletedChanged {
 	cards: number;
 	lessons: number;
 	pdfs: number;
+	quizzes: number;
 }
 
 /**
- * Bring things back from Deleted: `{ cards?, lessons?, pdfs? }` (ids). A card comes back exactly as it was (its reviews never left), a lesson
- * or PDF loses its `deletedAt`. Ids that are not deleted are skipped. Returns how many of each came back; they leave the list.
+ * Bring things back from Deleted: `{ cards?, lessons?, pdfs?, quizzes? }` (ids). A card comes back exactly as it was (its reviews never left), a lesson,
+ * PDF or practice quiz loses its `deletedAt` (a quiz that was archived before comes back into the archive). Ids that are not deleted are skipped. Returns how many of each came back; they leave the list.
  */
 export function restoreDeleted(input: Record<string, unknown>, now: Date = new Date(), deps: DeletedDeps = defaultDeletedDeps()): DeletedChanged {
 	const cards = idList(input.cards, "cards");
 	const lessons = idList(input.lessons, "lessons");
 	const pdfs = idList(input.pdfs, "pdfs");
-	if (cards.length + lessons.length + pdfs.length === 0) throw new StudyInputError("Give cards, lessons and/or pdfs to restore", 400);
+	const quizzes = idList(input.quizzes, "quizzes");
+	if (cards.length + lessons.length + pdfs.length + quizzes.length === 0) throw new StudyInputError("Give cards, lessons, pdfs and/or quizzes to restore", 400);
 	const backCards = deps.study.restoreCards(cards);
 	const backLessons = lessons.filter((id) => deps.chats.getChat(id)?.deletedAt);
 	for (const id of backLessons) deps.chats.setChatDeleted(id, false);
 	const backPdfs = pdfs.filter((id) => deps.library.get(id)?.deletedAt);
 	for (const id of backPdfs) deps.library.update(id, { deletedAt: undefined });
-	deps.deletions.logRestored({ cards: backCards, lessons: backLessons, pdfs: backPdfs }, now);
-	return { cards: backCards.length, lessons: backLessons.length, pdfs: backPdfs.length };
+	const backQuizzes = quizzes.filter((id) => deps.quizzes.read(id)?.deletedAt);
+	for (const id of backQuizzes) deps.quizzes.update(id, (r) => void delete r.deletedAt);
+	deps.deletions.logRestored({ cards: backCards, lessons: backLessons, pdfs: backPdfs, quizzes: backQuizzes }, now);
+	return { cards: backCards.length, lessons: backLessons.length, pdfs: backPdfs.length, quizzes: backQuizzes.length };
 }
 
 /**
- * Delete cards and PDFs for good: `{ cards?, pdfs? }`. A card's tombstone stays in the ledger (its reviews stay too) but it leaves the list
- * and the app offers no restore afterwards; a PDF is removed with its pages (its cards stay). Only things that ARE in Deleted are touched —
- * a live card or PDF is skipped. Lessons are deleted for good only through DELETE /api/chats/:id (it asks what happens to their knowledge): 400 here.
+ * Delete cards, PDFs and practice quizzes for good: `{ cards?, pdfs?, quizzes? }`. A card's tombstone stays in the ledger (its reviews stay too) but it leaves the list
+ * and the app offers no restore afterwards; a PDF is removed with its pages (its cards stay); a quiz's file is removed with its questions and answers (the cards adopted from it stay). Only things that ARE in Deleted are touched —
+ * a live card, PDF or quiz is skipped. Lessons are deleted for good only through DELETE /api/chats/:id (it asks what happens to their knowledge): 400 here.
  */
-export function purgeDeleted(input: Record<string, unknown>, now: Date = new Date(), deps: DeletedDeps = defaultDeletedDeps()): { cards: number; pdfs: number } {
+export function purgeDeleted(input: Record<string, unknown>, now: Date = new Date(), deps: DeletedDeps = defaultDeletedDeps()): { cards: number; pdfs: number; quizzes: number } {
 	if (input.lessons !== undefined) throw new StudyInputError("Lessons are deleted for good through DELETE /api/chats/:id", 400);
 	const cards = idList(input.cards, "cards");
 	const pdfs = idList(input.pdfs, "pdfs");
-	if (cards.length + pdfs.length === 0) throw new StudyInputError("Give cards and/or pdfs to delete for good", 400);
+	const quizzes = idList(input.quizzes, "quizzes");
+	if (cards.length + pdfs.length + quizzes.length === 0) throw new StudyInputError("Give cards, pdfs and/or quizzes to delete for good", 400);
 	const gone = deps.study.readRemovedCards(cards).map((c) => c.id);
-	deps.deletions.logPurged({ cards: gone }, now);
+	const goneQuizzes = quizzes.filter((id) => deps.quizzes.read(id)?.deletedAt);
+	for (const id of goneQuizzes) deps.quizzes.remove(id);
+	deps.deletions.logPurged({ cards: gone, quizzes: goneQuizzes }, now);
 	const doomed = pdfs.filter((id) => deps.library.get(id)?.deletedAt);
 	for (const id of doomed) removeLecture(id); // logs the PDF as purged
-	return { cards: gone.length, pdfs: doomed.length };
+	return { cards: gone.length, pdfs: doomed.length, quizzes: goneQuizzes.length };
 }

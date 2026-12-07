@@ -114,7 +114,7 @@ describe("the weak-spot list", () => {
 		...reviewsWithLapses("none", 0),
 		...reviewsWithLapses("sus", 5),
 		...reviewsWithLapses("other", 5),
-	]);
+	], []);
 
 	it("lists the cards with at least two lapses, most first, without suspended cards, other courses or unreviewed cards", () => {
 		const weak = weakSpots(course(), cards, reviews, TODAY);
@@ -125,16 +125,16 @@ describe("the weak-spot list", () => {
 	it("honours the minimum and the limit, and breaks ties by difficulty then id", () => {
 		assert.deepEqual(weakSpots(course(), cards, reviews, TODAY, { minLapses: 1 }).map((c) => c.id), ["three", "two", "one"]);
 		assert.deepEqual(weakSpots(course(), cards, reviews, TODAY, { minLapses: 1, limit: 2 }).map((c) => c.id), ["three", "two"]);
-		const tie = groupReviews([...reviewsWithLapses("b", 2), ...reviewsWithLapses("a", 2)]);
+		const tie = groupReviews([...reviewsWithLapses("b", 2), ...reviewsWithLapses("a", 2)], []);
 		assert.deepEqual(weakSpots(course(), [card("b"), card("a")], tie, TODAY).map((c) => c.id), ["a", "b"]);
 	});
 
 	it("counts a taken-back review as if it never happened", () => {
 		const own = reviewsWithLapses("two", 2);
 		const last = own.at(-1)!;
-		const undone = groupReviews([...own, { cardId: "two", at: new Date(Date.parse(last.at) + 1000).toISOString(), grade: 3, undo: true }]);
+		const undone = groupReviews([...own, { cardId: "two", at: new Date(Date.parse(last.at) + 1000).toISOString(), grade: 3, undo: true }], []);
 		assert.equal(weakSpots(course(), [card("two")], undone, TODAY).length, 1, "undoing the last Good keeps both lapses");
-		const undoneAgain = groupReviews(reviewsWithLapses("two", 2).slice(0, -3));
+		const undoneAgain = groupReviews(reviewsWithLapses("two", 2).slice(0, -3), []);
 		assert.equal(weakSpots(course(), [card("two")], undoneAgain, TODAY).length, 0, "without the second Again only one lapse is left");
 	});
 });

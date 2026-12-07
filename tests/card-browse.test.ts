@@ -236,7 +236,7 @@ describe("counters of the left pane", () => {
 describe("card detail", () => {
 	const resolve = (name: string) => (name === "q.png" ? "data:image/png;base64,QQ==" : name === "a.png" ? "data:image/png;base64,QQ==" : null);
 	const byId = (id: string) => facts.find((f) => f.card.id === id)!;
-	const detail = (id: string) => cardDetail(byId(id), CARDS, groupReviews(REVIEWS).get(id) ?? [], resolve);
+	const detail = (id: string) => cardDetail(byId(id), CARDS, groupReviews(REVIEWS, []).get(id) ?? [], resolve);
 
 	it("raw fields for the editor, both faces for the preview, the schedule", () => {
 		const d = detail("c1");

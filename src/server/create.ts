@@ -50,6 +50,7 @@ import {
 	questionId,
 	validateMcqQuestion,
 } from "../core/create.ts";
+import { courseFromJobs } from "../core/library-course.ts";
 import { startCardsJob, withCardSeams } from "./create-cards.ts";
 import { startLessonJob } from "./create-lesson.ts";
 import { type AdoptResult, type CreateDeps, RunBlocked, askJson, defaultCreateDeps, errorText, pad, requireJob, reconciled, running, summarize } from "./create-shared.ts";
@@ -72,9 +73,25 @@ function cardsPerJob(deps: CreateDeps): Map<string, number> {
 	return counts;
 }
 
-export function listCreateJobs(deps: CreateDeps = defaultCreateDeps()): CreateJobSummary[] {
+/**
+ * Every Create job, newest first. `hideArchivedCourses` (the Library's list, 2026-12) leaves out the jobs made for a course in the
+ * archive: a job that names that course itself (cards and lesson jobs), or one on a PDF that belongs to it (a PDF whose course was
+ * never decided counts as in the course of its cards jobs, as the Library's own list settles it). Only a filter: nothing is touched, so
+ * Restore course brings them back. Everyone else (Today, the course page, the archive counts) asks without it and gets every job.
+ */
+export function listCreateJobs(deps: CreateDeps = defaultCreateDeps(), opts: { hideArchivedCourses?: boolean } = {}): CreateJobSummary[] {
 	const cards = cardsPerJob(deps);
-	return deps.create.list().map((job) => ({ ...summarize(reconciled(job, deps)), cards: cards.get(job.id) ?? 0 }));
+	const all = deps.create.list();
+	const gone = opts.hideArchivedCourses ? new Set(deps.study.readCourses().filter((c) => c.archivedAt).map((c) => c.id)) : new Set<string>();
+	const hidden = (job: CreateJob): boolean => {
+		if (gone.size === 0) return false;
+		if ((job.kind === "cards" || job.kind === "lesson") && job.courseId && gone.has(job.courseId)) return true;
+		if (job.kind === "lesson") return false;
+		const lecture = deps.library.get(job.lectureId);
+		const course = lecture?.courseId === undefined ? courseFromJobs(job.lectureId, all) : lecture.courseId;
+		return course !== undefined && course !== null && gone.has(course);
+	};
+	return all.filter((job) => !hidden(job)).map((job) => ({ ...summarize(reconciled(job, deps)), cards: cards.get(job.id) ?? 0 }));
 }
 
 /** The job as an MC-test job; a job of another kind is refused with a clean 409. */

@@ -11,6 +11,8 @@ import type { QuizRunSummary } from "../core/contracts/create-quiz.ts";
 import type { LectureSource } from "../core/contracts/library.ts";
 import type { ChatSummary } from "../core/contracts/chat.ts";
 import type { StudyCourse } from "../core/contracts/study.ts";
+import { isArchived } from "../core/card-archive.ts";
+import { cardStartedAsNew } from "../core/card-progress.ts";
 import { courseColor } from "../core/course-color.ts";
 import type { StudyStore } from "../core/ports.ts";
 import { listCreateJobs } from "./create.ts";
@@ -84,6 +86,17 @@ export function restoreCourse(courseId: string, deps: CourseArchiveDeps = defaul
 	const { archivedAt: _at, ...rest } = course;
 	deps.study.upsertCourse(rest);
 	return rest;
+}
+
+/**
+ * "Start as new" for a course that was just brought back (2026-12): every card of it that is out of the archive begins again (core/card-progress.ts).
+ * The cards the learner archived one by one stay as they are. Returns the ids, which the Undo (`unreset`) needs.
+ */
+export function startCourseAsNew(courseId: string, now: Date = new Date(), deps: CourseArchiveDeps = defaultCourseArchiveDeps()): string[] {
+	requireCourse(courseId, deps);
+	const cards = deps.study.readCards().filter((c) => c.courseId === courseId && !isArchived(c));
+	if (cards.length > 0) deps.study.upsertCards(cards.map((c) => cardStartedAsNew(c, now)));
+	return cards.map((c) => c.id);
 }
 
 /** The courses in the archive, the one put away last first, with what each holds (the colour is by its place in the full list). */

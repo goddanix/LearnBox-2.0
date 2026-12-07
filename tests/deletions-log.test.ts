@@ -16,7 +16,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "deletions-log-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 const fresh = () => path.join(fs.mkdtempSync(path.join(root, "case-")), "deletions.jsonl");
 
-const del = (id: string, at: string, over: Partial<Extract<DeletionLine, { kind: "deleted" }>> = {}): DeletionLine => ({ v: 1, kind: "deleted", id, at, cause: "cards-screen", cards: [], lessons: [], pdfs: [], ...over });
+const del = (id: string, at: string, over: Partial<Extract<DeletionLine, { kind: "deleted" }>> = {}): DeletionLine => ({ v: 1, kind: "deleted", id, at, cause: "cards-screen", cards: [], lessons: [], pdfs: [], quizzes: [], ...over });
 
 describe("the fold", () => {
 	it("lists what was deleted, the newest deletion first", () => {
@@ -63,10 +63,22 @@ describe("the fold", () => {
 		assert.deepEqual(readDeletionLine({ v: 1, kind: "purged", at: "t", cards: ["c1"] }), { v: 1, kind: "purged", at: "t", cards: ["c1"] });
 	});
 
+	it("reads an old line without quizzes, and folds quizzes like the other items", () => {
+		const old = readDeletionLine({ v: 1, kind: "deleted", id: "a", at: "t", cause: "lesson", cards: [], lessons: [{ id: "l1" }], pdfs: [] });
+		assert.deepEqual(old, { v: 1, kind: "deleted", id: "a", at: "t", cause: "lesson", cards: [], lessons: [{ id: "l1" }], pdfs: [], quizzes: [] });
+		assert.deepEqual(foldDeletions([old!])[0]!.quizzes, []);
+		const lines = [del("q", "t1", { cause: "quiz", quizzes: [{ id: "qz1", courseId: "x" }, { id: "qz2" }] })];
+		assert.deepEqual(foldDeletions(lines)[0]!.quizzes, [{ id: "qz1", courseId: "x" }, { id: "qz2" }]);
+		const back = foldDeletions([...lines, { v: 1, kind: "restored", at: "t2", quizzes: ["qz1"] }]);
+		assert.deepEqual(back[0]!.quizzes, [{ id: "qz2" }]);
+		assert.deepEqual(foldDeletions([...lines, { v: 1, kind: "purged", at: "t2", quizzes: ["qz1", "qz2"] }]), []);
+		assert.equal(readDeletionLine({ v: 1, kind: "purged", at: "t", quizzes: "qz1" }), null);
+	});
+
 	it("every cause has its label", () => {
 		assert.deepEqual(
 			DELETION_CAUSES.map((c) => DELETION_CAUSE_LABELS[c]),
-			["Deleted on the Cards screen", "Duplicates removed", "Deleted with their drafts (Library)", "Duplicate gaps removed", "Lesson deleted", "PDF deleted"],
+			["Deleted on the Cards screen", "Duplicates removed", "Deleted with their drafts (Library)", "Duplicate gaps removed", "Lesson deleted", "PDF deleted", "Practice quiz deleted", "Deleted in the Archive"],
 		);
 	});
 });

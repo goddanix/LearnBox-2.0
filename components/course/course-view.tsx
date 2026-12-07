@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArchiveIcon, BookOpenIcon, CheckIcon, DumbbellIcon, FileUpIcon, GraduationCapIcon, LayersIcon, PencilIcon, SparklesIcon } from "lucide-react";
+import { StartedAsNewNotice, useRestoreProgress } from "@/components/archive/restore-progress";
 import { CourseAudio } from "@/components/create/course-audio";
 import { CourseExams } from "@/components/course/course-exams";
 import { CourseNotes } from "@/components/create/course-notes";
@@ -34,6 +35,8 @@ export function CourseView({ courseId }: { courseId: string }) {
 	const [page, setPage] = useState<CoursePageData | null>(null);
 	const [createCourse, setCreateCourse] = useState<CreateCourse | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	/** The cards a restore just started as new (their ids): the line with the Undo, kept here because the bar is gone once the course is back. */
+	const [startedAsNew, setStartedAsNew] = useState<string[] | null>(null);
 
 	const load = useCallback(async () => {
 		try {
@@ -75,7 +78,8 @@ export function CourseView({ courseId }: { courseId: string }) {
 					{!page && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
 					{page && (
 						<>
-							{archived && <ArchivedBar courseId={page.course.id} onRestored={() => void load()} />}
+							{startedAsNew && <StartedAsNewNotice ids={startedAsNew} testid="course-notice" onUndone={() => void load()} onClose={() => setStartedAsNew(null)} />}
+							{archived && <ArchivedBar courseId={page.course.id} name={page.course.name} onRestored={(reset) => { setStartedAsNew(reset.length > 0 ? reset : null); void load(); }} />}
 							<Head page={page} onChanged={() => void load()} />
 							<Actions page={page} onChanged={() => void load()} />
 							<CourseExams page={page} onChanged={() => void load()} />
@@ -272,16 +276,20 @@ function Head({ page, onChanged }: { page: CoursePageData; onChanged: () => void
 }
 
 /** The top of an archived course's page (2026-12): it says where the course is, and Restore course brings it back. */
-function ArchivedBar({ courseId, onRestored }: { courseId: string; onRestored: () => void }) {
+function ArchivedBar({ courseId, name, onRestored }: { courseId: string; name: string; onRestored: (reset: string[]) => void }) {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const { choose, dialog } = useRestoreProgress();
 	async function restore() {
 		setBusy(true);
 		setError(null);
 		try {
-			await api(`/api/study/courses/${encodeURIComponent(courseId)}/archive`, { ...postJson({ archived: false }), method: "PUT" });
+			// the cards may keep their progress or begin again (2026-12); nothing to ask when none of them was ever studied
+			const progress = await choose({ courseId }, { kind: "course", name });
+			if (progress === null) return;
+			const out = await api<{ reset?: string[] }>(`/api/study/courses/${encodeURIComponent(courseId)}/archive`, { ...postJson({ archived: false, progress }), method: "PUT" });
 			window.dispatchEvent(new Event(STUDY_CHANGED));
-			onRestored();
+			onRestored(out.reset ?? []);
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
 		} finally {
@@ -300,6 +308,7 @@ function ArchivedBar({ courseId, onRestored }: { courseId: string; onRestored: (
 			<button type="button" disabled={busy} onClick={() => void restore()} data-testid="course-restore" className="rounded-md border bg-card px-3 py-1 text-xs transition-colors hover:bg-accent disabled:opacity-50">
 				{busy ? "Restoring…" : "Restore course"}
 			</button>
+			{dialog}
 		</div>
 	);
 }

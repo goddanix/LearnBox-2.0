@@ -18,6 +18,7 @@ import { courseColor } from "./course-color.ts";
 import { overExams } from "./exam-archive.ts";
 import { examChoices } from "./exams.ts";
 import { effectiveReviews } from "./fsrs.ts";
+import { reviewCounts } from "./card-progress.ts";
 import {
 	addDays,
 	buildQueue,
@@ -133,7 +134,7 @@ function nextResult(
 	const course = deps.store.readCourses().find((c) => c.id === courseId);
 	if (!course) throw new StudyInputError("Unknown course", 404);
 	const cards = deps.store.readCards();
-	const reviews = groupReviews(deps.store.readReviews());
+	const reviews = groupReviews(deps.store.readReviews(), cards);
 	const queue = buildQueue(course, cards, reviews, clockAt(now));
 	let item: QueueItem | null;
 	if (showCardId === undefined) {
@@ -208,7 +209,8 @@ export function studyUndo(
 	const { courseId, cardId } = input;
 	const card = deps.store.readCards().find((c) => c.id === cardId && c.courseId === courseId);
 	if (!card) throw new StudyInputError("Unknown card", 404);
-	const own = deps.store.readReviews().filter((r) => r.cardId === cardId);
+	// a card that began again ("Start as new") cannot take back a review from before that
+	const own = deps.store.readReviews().filter((r) => r.cardId === cardId && reviewCounts(card, r));
 	const last = effectiveReviews(own).at(-1);
 	if (!last) throw new StudyInputError("Nothing to undo", 400);
 	// never earlier than the review it cancels (clock skew would reorder the pair)

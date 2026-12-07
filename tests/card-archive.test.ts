@@ -68,8 +68,8 @@ describe("the rule: one card in the archive and out again", () => {
 		const archived = bulkEdit(c, { action: "archive" }, NOW)!;
 		assert.equal(isArchived(archived), true);
 		assert.equal(bulkEdit(archived, { action: "archive" }, LATER), null);
-		assert.equal(isArchived(bulkEdit(archived, { action: "unarchive" }, LATER)!), false);
-		assert.equal(bulkEdit(c, { action: "unarchive" }, NOW), null);
+		assert.equal(isArchived(bulkEdit(archived, { action: "unarchive", reset: false }, LATER)!), false);
+		assert.equal(bulkEdit(c, { action: "unarchive", reset: false }, NOW), null);
 	});
 });
 
@@ -80,15 +80,15 @@ describe("what an archived card is left out of", () => {
 	const clock = clockAt(NOW);
 
 	it("the study queue: not new, not due, not counted", () => {
-		const queue = buildQueue(anatomy, [live, away], groupReviews([]), clock);
+		const queue = buildQueue(anatomy, [live, away], groupReviews([], []), clock);
 		assert.equal(queue.counts.new, 1);
 		assert.equal(queue.counts.learning + queue.counts.review, 0);
-		const allowed = buildQueue(anatomy, [live], groupReviews([]), clock);
+		const allowed = buildQueue(anatomy, [live], groupReviews([], []), clock);
 		assert.deepEqual(queue.counts, allowed.counts);
 	});
 
 	it("the subdeck counts", () => {
-		const rows = courseSubdecks(anatomy, [live, away], groupReviews([]));
+		const rows = courseSubdecks(anatomy, [live, away], groupReviews([], []));
 		assert.deepEqual(rows.map((r) => [r.name, r.total]), [["Heart", 1]]);
 	});
 
@@ -97,7 +97,7 @@ describe("what an archived card is left out of", () => {
 		// learned a hundred days ago, a lapse a day later (the pattern of card c1 of the fixtures)
 		const lapsed = (id: string) => [review(id, 100 * DAY, 3), review(id, 100 * DAY - 15, 3), review(id, 99 * DAY, 1), review(id, 99 * DAY - 15, 3)];
 		const lapses = [...lapsed("live"), ...lapsed("away")];
-		const spots = weakSpots(anatomy, [live, away], groupReviews(lapses), clock.today, { minLapses: 1 });
+		const spots = weakSpots(anatomy, [live, away], groupReviews(lapses, []), clock.today, { minLapses: 1 });
 		assert.deepEqual(spots.map((s) => s.id), ["live"]);
 	});
 

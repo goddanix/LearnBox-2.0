@@ -177,6 +177,18 @@ describe("adding, changing and deleting an exam", () => {
 		assert.match(code(() => addExam("nope", { name: "Other", date: "2026-12-11" }, NOW, d)), /^404 /);
 	});
 
+	it("an exam in the archive does not hold its name: a new exam may take it, and a live exam may be renamed to it", () => {
+		const d = deps();
+		const old = addExam("anat", { name: "Anatomy exam", date: "2026-12-11" }, NOW, d);
+		const other = addExam("anat", { name: "Midterm", date: "2027-01-20" }, NOW, d);
+		const course = d.study.readCourses()[0]!;
+		d.study.upsertCourse({ ...course, exams: course.exams!.map((e) => (e.id === old.id ? { ...e, archivedAt: NOW.toISOString() } : e)) });
+		const again = addExam("anat", { name: "anatomy exam", date: "2027-02-01" }, NOW, d);
+		assert.notEqual(again.id, old.id);
+		assert.equal(updateExam("anat", other.id, { name: "Anatomy exam retake" }, d).name, "Anatomy exam retake");
+		assert.match(code(() => addExam("anat", { name: "ANATOMY EXAM", date: "2027-03-01" }, NOW, d)), /^400 .*already exists/, "the live one still holds it");
+	});
+
 	it("changes the name, the day and the buffer of one exam, nothing else", () => {
 		const d = deps();
 		const a = addExam("anat", { name: "Anatomy exam", date: "2026-12-11" }, NOW, d);

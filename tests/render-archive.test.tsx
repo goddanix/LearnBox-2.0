@@ -15,8 +15,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { ArchiveView } from "../components/archive/archive-view.tsx";
 import { createMemoryStudyStore } from "../src/core/memory-study-store.ts";
 import { studyCourses } from "../src/core/study-engine.ts";
-import type { ArchivedCourseRow, ArchivedExamRow, ChatListItem, LectureSource } from "../src/core/index.ts";
-import { archivedCards } from "../src/server/archive.ts";
+import { quizTitle, type ArchivedCourseRow, type ArchivedExamRow, type ArchivedQuizRow, type ChatListItem, type LectureSource, type RestorePreview } from "../src/core/index.ts";
+import { archivedCards, restorePreview } from "../src/server/archive.ts";
 import { bulkCards, type BrowseDeps } from "../src/server/cards.ts";
 import { CARDS, COURSES, JOB_NAMES, NOW, REVIEWS } from "./helpers/card-fixtures.ts";
 
@@ -28,7 +28,14 @@ let lessons: ChatListItem[];
 let examRows: ArchivedExamRow[];
 let pdfRows: LectureSource[];
 let courseRows: ArchivedCourseRow[];
+let quizRows: ArchivedQuizRow[];
 let calls: string[];
+/** The bodies the screen sent, with the call they went with. */
+let sent: Array<{ call: string; body: Record<string, unknown> }>;
+/** What the preview says for a course or an exam (cards are answered by the real server function). None studied = no question. */
+let wholePreview: RestorePreview;
+/** The card ids a course/exam restore reports as started over, when asked for `progress: "reset"`. */
+let resetIds: string[];
 let studyEvents = 0;
 let failNext: string | null = null;
 
@@ -62,10 +69,28 @@ const pdf = (id: string, title: string, over: Partial<LectureSource> = {}): Lect
 	...over,
 });
 
+const quizRow = (id: string, over: Partial<ArchivedQuizRow> = {}): ArchivedQuizRow => ({
+	id,
+	courseId: "anatomy",
+	createdAt: "2026-11-08T10:00:00.000Z",
+	archivedAt: "2026-11-09T10:00:00.000Z",
+	scope: { kind: "weak" },
+	state: "ready",
+	asked: 10,
+	answered: 10,
+	points: 32,
+	maxPoints: 40,
+	finished: true,
+	...over,
+});
+
 const onStudyChanged = () => void studyEvents++;
 
 beforeEach(() => {
 	calls = [];
+	sent = [];
+	wholePreview = { cards: 12, withProgress: 0, dueToday: 0 };
+	resetIds = ["g1", "g2", "g3"];
 	studyEvents = 0;
 	failNext = null;
 	deps = { store: createMemoryStudyStore({ courses: COURSES, cards: CARDS, reviews: REVIEWS }), mediaDir: "/nonexistent-media", jobNames: () => JOB_NAMES };
@@ -83,11 +108,13 @@ beforeEach(() => {
 		{ id: "new", name: "Genetics", color: "violet", archivedAt: "2026-12-05T10:00:00.000Z", cards: 12, lessons: 3, pdfs: 2 },
 		{ id: "old", name: "Chemistry", color: "aqua", archivedAt: "2026-11-20T10:00:00.000Z", cards: 1, lessons: 0, pdfs: 0 },
 	];
+	quizRows = [];
 	pdfRows = [pdf("p1", "Heart notes", { courseId: "anatomy" }), pdf("p2", "Loose PDF", { archivedAt: "2026-11-12T10:00:00.000Z" })];
 	window.addEventListener("lh:study-changed", onStudyChanged);
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input), "http://test");
 		calls.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
+		if (init?.body) sent.push({ call: calls.at(-1)!, body: JSON.parse(String(init.body)) as Record<string, unknown> });
 		const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 		if (failNext && url.pathname.startsWith(failNext)) {
 			failNext = null;
@@ -107,15 +134,25 @@ beforeEach(() => {
 		const putCourse = /^\/api\/study\/courses\/([^/]+)\/archive$/.exec(url.pathname);
 		if (putCourse && init?.method === "PUT") {
 			courseRows = courseRows.filter((c) => c.id !== putCourse[1]);
-			return json({ ok: true });
+			return json((JSON.parse(String(init.body)) as { progress?: string }).progress === "reset" ? { ok: true, reset: resetIds } : { ok: true });
+		}
+		if (url.pathname === "/api/archive/restore-preview" && init?.method === "POST") {
+			const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+			return json(body.cardIds ? restorePreview(body, NOW, deps) : wholePreview);
 		}
 		if (url.pathname === "/api/deleted") return json({ groups: [] }); // Deleted has its own tests (render-deleted.test.tsx)
 		if (url.pathname === "/api/archive/exams") return json({ exams: examRows });
+		if (url.pathname === "/api/archive/quizzes") return json({ quizzes: quizRows });
+		const putQuiz = /^\/api\/study\/quiz\/([^/]+)\/archive$/.exec(url.pathname);
+		if (putQuiz && init?.method === "PUT") {
+			quizRows = quizRows.filter((q) => q.id !== putQuiz[1]);
+			return json({ archived: false });
+		}
 		if (url.pathname === "/api/archive/pdfs") return json({ sources: pdfRows });
 		const putExam = /^\/api\/study\/courses\/([^/]+)\/exams\/([^/]+)\/archive$/.exec(url.pathname);
 		if (putExam && init?.method === "PUT") {
 			examRows = examRows.filter((e) => e.id !== putExam[2]);
-			return json({ cards: 0, lessons: 0, pdfs: 0 });
+			return json({ cards: 0, lessons: 0, pdfs: 0, ...((JSON.parse(String(init.body)) as { progress?: string }).progress === "reset" ? { reset: resetIds } : {}) });
 		}
 		const putPdf = /^\/api\/library\/([^/]+)\/archive$/.exec(url.pathname);
 		if (putPdf && init?.method === "PUT") {
@@ -253,6 +290,174 @@ describe("the Archive screen: lessons, exams and PDFs", () => {
 	});
 });
 
+describe("the Archive screen: Keep progress / Start as new", () => {
+	const sentTo = (call: string) => sent.filter((x) => x.call === call).map((x) => x.body);
+	const studied = (cards: number, withProgress: number, dueToday: number): RestorePreview => ({ cards, withProgress, dueToday });
+	const live = (id: string) => deps.store.readCards().find((c) => c.id === id)!;
+	/** The dialog's paragraphs, one entry each. */
+	const lines = () => [...$("restore-progress-text")!.querySelectorAll("p")].map((p) => p.textContent);
+
+	it("Restore course asks when cards were studied: the title names the course, the text says how many are due with the progress", async () => {
+		wholePreview = studied(12, 9, 4);
+		await mount();
+		await click(within(block("Genetics"), "archive-course-restore")[0]);
+		assert.equal($("restore-progress-title")!.textContent, "Restore Genetics?");
+		assert.deepEqual(lines().slice(0, 2), ["12 cards come back. With their progress, 4 of them are due today.", "Only 9 of them have been studied before."]);
+		assert.match(lines()[2]!, /^Start as new lets them begin again/);
+		assert.deepEqual(sentTo("POST /api/archive/restore-preview"), [{ courseId: "new" }]);
+		assert.equal(calls.includes("PUT /api/study/courses/new/archive"), false, "nothing is restored before the answer");
+		assert.ok(block("Genetics"), "the course is still in the archive");
+		await click($("restore-progress-keep"));
+		assert.deepEqual(sentTo("PUT /api/study/courses/new/archive"), [{ archived: false, progress: "keep" }]);
+		assert.equal(block("Genetics"), null);
+		assert.equal($("archive-notice"), null, "kept: no notice");
+		assert.equal(studyEvents, 1);
+	});
+
+	it("says 'none of them is due today' and the singular, and leaves out the 'studied before' line when all were studied", async () => {
+		wholePreview = studied(1, 1, 0);
+		await mount();
+		await click(within(block("Genetics"), "archive-course-restore")[0]);
+		assert.equal($("restore-progress-title")!.textContent, "Restore Genetics?");
+		assert.equal(lines()[0], "1 card comes back. With their progress, none of them is due today.");
+		assert.doesNotMatch(lines().join(" "), /studied before/, "all of them were studied: nothing to add");
+	});
+
+	it("Start as new sends progress:reset, shows 'Brought back 3 cards as new.' and its Undo gives the progress back (unreset)", async () => {
+		wholePreview = studied(3, 3, 2);
+		await mount();
+		await click(within(block("Genetics"), "archive-course-restore")[0]);
+		await click($("restore-progress-new"));
+		assert.deepEqual(sentTo("PUT /api/study/courses/new/archive"), [{ archived: false, progress: "reset" }]);
+		assert.equal($("archive-notice-text")!.textContent, "Brought back 3 cards as new.");
+		assert.equal(block("Genetics"), null);
+		await click($("archive-notice-undo"));
+		assert.deepEqual(sentTo("POST /api/cards/bulk"), [{ action: "unreset", ids: ["g1", "g2", "g3"] }]);
+		assert.equal($("archive-notice-text")!.textContent, "Gave 0 cards their progress back.", "the fake store has none of these ids: nothing changed");
+		assert.equal($("archive-notice-undo"), null);
+		await click($("archive-notice-dismiss"));
+		assert.equal($("archive-notice"), null);
+	});
+
+	it("Cancel (and Esc, and a click beside the dialog) restores nothing and leaves the screen as it was", async () => {
+		wholePreview = studied(3, 3, 2);
+		await mount();
+		await click(within(block("Genetics"), "archive-course-restore")[0]);
+		await click($("restore-progress-cancel"));
+		assert.equal($("restore-progress-dialog"), null);
+		assert.equal(calls.some((c) => c.startsWith("PUT ")), false);
+		assert.ok(block("Genetics"));
+		assert.equal(studyEvents, 0);
+		await click(within(block("Genetics"), "archive-course-restore")[0]);
+		await act(async () => {
+			document.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" }));
+		});
+		await settle();
+		assert.equal($("restore-progress-dialog"), null);
+		assert.equal(calls.some((c) => c.startsWith("PUT ")), false);
+		assert.equal((within(block("Genetics"), "archive-course-restore")[0] as HTMLButtonElement).disabled, false, "the button is free again");
+	});
+
+	it("an exam asks the same way, named after the exam, and Start as new reports the cards that began again", async () => {
+		wholePreview = studied(1, 1, 1);
+		resetIds = ["c3"];
+		await mount();
+		await click(within(block("Anatomy"), "archive-exam-restore")[0]);
+		assert.equal($("restore-progress-title")!.textContent, "Restore Anatomy exam?");
+		assert.deepEqual(sentTo("POST /api/archive/restore-preview"), [{ courseId: "anatomy", examId: "e1" }]);
+		await click($("restore-progress-new"));
+		assert.deepEqual(sentTo("PUT /api/study/courses/anatomy/exams/e1/archive"), [{ archived: false, progress: "reset" }]);
+		assert.equal($("archive-notice-text")!.textContent, "Brought back 1 card as new.");
+	});
+
+	it("cards: the preview is about the cards of the subdeck; Start as new makes them new on the server and the Undo gives the history back", async () => {
+		archiveCards("c1", "c2", "c4");
+		await mount();
+		await click(within(block("Anatomy"), "archive-subdeck-restore")[0]); // Heart: c1 (studied) and c2 (learning)
+		assert.deepEqual(sentTo("POST /api/archive/restore-preview"), [{ cardIds: ["c1", "c2"] }]);
+		assert.match($("restore-progress-title")!.textContent!, /^Bring back 2 cards\?$/);
+		assert.match(lines()[0]!, /^With their progress, (none of them is|1 of them is|\d+ of them are) due today\.$/);
+		await click($("restore-progress-new"));
+		assert.deepEqual(sentTo("POST /api/cards/bulk"), [{ action: "unarchive", ids: ["c1", "c2"], progress: "reset" }]);
+		assert.equal(live("c1").archivedAt, undefined);
+		assert.ok(live("c1").resetAt && live("c2").resetAt, "both begin again");
+		assert.equal($("archive-notice-text")!.textContent, "Brought back 2 cards as new.");
+		await click($("archive-notice-undo"));
+		assert.equal(sentTo("POST /api/cards/bulk").at(-1)!.action, "unreset");
+		assert.equal(live("c1").resetAt, undefined);
+		assert.equal(live("c2").resetAt, undefined);
+		assert.equal($("archive-notice-text")!.textContent, "Gave 2 cards their progress back.");
+		assert.ok(live("c4").archivedAt, "Lungs stays in the archive");
+	});
+
+	it("a subdeck whose cards were never studied is restored without a question", async () => {
+		archiveCards("c4");
+		await mount();
+		await click(within(block("Anatomy"), "archive-subdeck-restore")[0]);
+		assert.equal($("restore-progress-dialog"), null);
+		assert.deepEqual(sentTo("POST /api/cards/bulk"), [{ action: "unarchive", ids: ["c4"], progress: "keep" }]);
+		assert.equal(live("c4").archivedAt, undefined);
+	});
+
+	it("a failing preview shows the error and restores nothing", async () => {
+		await mount();
+		failNext = "/api/archive/restore-preview";
+		await click(within(block("Genetics"), "archive-course-restore")[0]);
+		assert.equal($("archive-error")!.textContent, "Something broke");
+		assert.equal(calls.some((c) => c.startsWith("PUT ")), false);
+		assert.ok(block("Genetics"));
+	});
+});
+
+describe("the Archive screen: practice quizzes", () => {
+	beforeEach(() => {
+		quizRows = [
+			quizRow("r1", { scope: { kind: "subdeck", subdeck: "Bones" }, archivedAt: "2026-11-12T10:00:00.000Z" }),
+			quizRow("r2", { courseId: "physio", scope: { kind: "course" }, finished: false, answered: 4, points: 12, maxPoints: 16 }),
+		];
+	});
+
+	it("has a Quizzes section right after Lessons, with one row per archived run: its scope and day, its points, when it went in; Open links to the quiz", async () => {
+		await mount();
+		const anatomy = block("Anatomy");
+		const kinds = within(anatomy, "archive-section").map((x) => x.getAttribute("data-kind"));
+		assert.ok(kinds.indexOf("quizzes") === kinds.indexOf("lessons") + 1, `quizzes follow lessons: ${kinds.join(",")}`);
+		assert.deepEqual(within(anatomy, "archive-quiz-title").map((t) => t.textContent), [quizTitle({ kind: "subdeck", subdeck: "Bones" }, "2026-11-08T10:00:00.000Z")]);
+		assert.match(within(anatomy, "archive-quiz-detail")[0]!.textContent!, /^32 of 40 points · Archived /);
+		assert.equal(within(anatomy, "archive-quiz-open")[0]!.getAttribute("href"), "/quiz/r1");
+		assert.match(within(block("Physiology"), "archive-quiz-detail")[0]!.textContent!, /^4 of 10 answered · Archived /);
+	});
+
+	it("Restore sends PUT archived:false, the row leaves, the other screens hear of it", async () => {
+		await mount();
+		await click(within(block("Anatomy"), "archive-quiz-restore")[0]);
+		assert.ok(calls.includes("PUT /api/study/quiz/r1/archive"));
+		assert.deepEqual($$("archive-quiz-title").length, 1);
+		assert.equal(studyEvents, 1);
+	});
+
+	it("the search matches a quiz by its title text, and the summary counts quizzes", async () => {
+		await mount();
+		await typeSearch("subdeck: bones");
+		assert.deepEqual(blocks(), [["Anatomy", ["quizzes"]]]);
+		assert.equal($("archive-summary")!.textContent, "1 course · 1 quiz");
+		await typeSearch("weak");
+		assert.deepEqual(blocks(), []);
+		await typeSearch("whole course");
+		assert.deepEqual(blocks(), [["Physiology", ["quizzes"]]]);
+		await typeSearch("anatomy");
+		assert.ok(within(block("Anatomy"), "archive-quiz").length === 1, "a course-name match keeps the whole block");
+		assert.match($("archive-summary")!.textContent!, / 1 quiz /);
+	});
+
+	it("says quizzes for more than one", async () => {
+		quizRows.push(quizRow("r3"));
+		await mount();
+		await typeSearch("anatomy");
+		assert.match($("archive-summary")!.textContent!, /2 quizzes/);
+	});
+});
+
 describe("the Archive screen: cards by subdeck", () => {
 	it("groups the archived cards by subdeck (No subdeck last) with the count, Open in Cards and Restore", async () => {
 		archiveCards("c1", "c2", "c4", "c5");
@@ -270,6 +475,7 @@ describe("the Archive screen: cards by subdeck", () => {
 		archiveCards("c1", "c2", "c4");
 		await mount();
 		await click(within(block("Anatomy"), "archive-subdeck-restore")[0]);
+		await click($("restore-progress-keep")); // c1 was studied: the screen asks first
 		const posted = deps.store.readCards().filter((c) => c.archivedAt).map((c) => c.id);
 		assert.deepEqual(posted, ["c4"], "Heart's two are back, Lungs' card still in the archive");
 		assert.deepEqual(within(block("Anatomy"), "archive-subdeck-name").map((n) => n.textContent), ["Lungs"]);
@@ -292,6 +498,8 @@ describe("the Archive screen: a course in the archive", () => {
 		await mount();
 		await click(within(block("Genetics"), "archive-course-restore")[0]);
 		assert.ok(calls.includes("PUT /api/study/courses/new/archive"));
+		assert.deepEqual(sent.find((x) => x.call === "PUT /api/study/courses/new/archive")!.body, { archived: false, progress: "keep" }, "nothing studied: no question");
+		assert.equal($("restore-progress-dialog"), null);
 		assert.equal(block("Genetics"), null);
 		assert.ok(block("Chemistry"));
 		assert.equal(studyEvents, 1);
@@ -330,6 +538,7 @@ describe("the Archive screen: the search", () => {
 		assert.equal(within(anatomy, "archive-subdeck-restore")[0]!.textContent!.trim(), "Restore 1");
 		assert.ok(calls.some((c) => c === "GET /api/archive/cards?match=pumps"));
 		await click(within(anatomy, "archive-subdeck-restore")[0]);
+		await click($("restore-progress-keep")); // c1 was studied: the screen asks first
 		assert.deepEqual(deps.store.readCards().filter((c) => c.archivedAt).map((c) => c.id).sort(), ["c2", "c4"], "only c1 came back");
 	});
 

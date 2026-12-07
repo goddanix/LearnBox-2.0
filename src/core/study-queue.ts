@@ -34,6 +34,7 @@ import type {
 import { cardFsrsOptions, examView, governingExam, upcomingExams } from "./exams.ts";
 import { daysUntil, effectiveQuota, newCardsPerDay } from "./deadline.ts";
 import { isArchived } from "./card-archive.ts";
+import { resetTimes } from "./card-progress.ts";
 import { effectiveReviews, previewGrades, replay, type FsrsOptions } from "./fsrs.ts";
 import { addDays, DAY_ROLLOVER_HOUR, endOfStudyDay, localDay } from "./study-day.ts";
 import { courseSubdecks, isDeactivated } from "./subdecks.ts";
@@ -110,10 +111,17 @@ export interface CourseQueue {
 	fsrsFor(card: StudyCard): FsrsOptions;
 }
 
-/** Reviews by card, undo pairs already cancelled (see effectiveReviews). */
-export function groupReviews(reviews: readonly StudyReview[]): Map<string, StudyReview[]> {
+/**
+ * Reviews by card, undo pairs already cancelled (see effectiveReviews). A card that began again ("Start as new", core/card-progress.ts)
+ * keeps only the reviews from its `resetAt` on: the ones before it are still in the ledger but are not what its schedule is made of. `cards`
+ * is required so that no reader can forget it.
+ */
+export function groupReviews(reviews: readonly StudyReview[], cards: readonly Pick<StudyCard, "id" | "resetAt">[]): Map<string, StudyReview[]> {
+	const since = resetTimes(cards);
 	const raw = new Map<string, StudyReview[]>();
 	for (const r of reviews) {
+		const from = since.get(r.cardId);
+		if (from !== undefined && !(Date.parse(r.at) >= from)) continue;
 		const list = raw.get(r.cardId);
 		if (list) list.push(r);
 		else raw.set(r.cardId, [r]);
@@ -303,7 +311,7 @@ export function courseOverviews(
 	reviews: readonly StudyReview[],
 	clock: QueueClock,
 ): CourseOverview[] {
-	const byCard = groupReviews(reviews);
+	const byCard = groupReviews(reviews, cards);
 	return courses.map((course) => {
 		const q = buildQueue(course, cards, byCard, clock);
 		return {

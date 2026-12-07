@@ -94,7 +94,7 @@ describe("Delete selected — the Create page's draft list", () => {
 	function world(state: { jobs: CreateJobSummary[] }, onDelete: (s: Sent) => unknown = (s) => ({ jobs: (s.body!.ids as string[]).length, cards: 5 })) {
 		return fakeServer([
 			[/^\/api\/library$/, () => ({ sources: [] })],
-			[/^\/api\/create\/courses$/, () => ({ courses: COURSES })],
+			[/^\/api\/create\/courses(\?archived=include)?$/, () => ({ courses: COURSES })],
 			[
 				/^\/api\/create\/jobs\/delete$/,
 				(s) => {
@@ -103,7 +103,7 @@ describe("Delete selected — the Create page's draft list", () => {
 					return out;
 				},
 			],
-			[/^\/api\/create\/jobs$/, () => ({ jobs: state.jobs })],
+			[/^\/api\/create\/jobs(\?archived=exclude)?$/, () => ({ jobs: state.jobs })],
 		]);
 	}
 	const jobs = () => [job("j1", { name: "Skull try 1", cards: 3, drafts: 8 }), job("j2", { name: "Skull try 2", cards: 2 }), job("j3", { name: "Skull try 3", state: "running", running: true, cards: 0 })];
@@ -227,8 +227,8 @@ describe("Archive — a PDF in the Create page's library", () => {
 				},
 			],
 			[/^\/api\/library$/, () => ({ sources: state.sources })],
-			[/^\/api\/create\/courses$/, () => ({ courses: COURSES })],
-			[/^\/api\/create\/jobs$/, () => ({ jobs: [] })],
+			[/^\/api\/create\/courses(\?archived=include)?$/, () => ({ courses: COURSES })],
+			[/^\/api\/create\/jobs(\?archived=exclude)?$/, () => ({ jobs: [] })],
 		]);
 	}
 

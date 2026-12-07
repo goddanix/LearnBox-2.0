@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import { QuizStart } from "../components/quiz/quiz-start.tsx";
+import { QuizStart, Runs } from "../components/quiz/quiz-start.tsx";
 import { QuizView } from "../components/quiz/quiz-view.tsx";
 import { quizPoints } from "../src/core/index.ts";
 import type { McqLetter, QuizProgress, QuizQuestion, QuizRun, QuizStartInfo, QuizView as QuizViewData } from "../src/core/index.ts";
@@ -137,6 +137,85 @@ describe("QuizStart", () => {
 		await mount(<QuizStart courseId="anat" />);
 		assert.deepEqual($$("quiz-run").map((a) => a.getAttribute("href")), ["/quiz/r1", "/quiz/r2"]);
 		assert.deepEqual($$("quiz-run-score").map((s) => s.textContent), ["32 of 40 points", "4 of 10 answered"]);
+	});
+
+	it("every earlier run has Archive and Delete; a run still being written has neither (title says why)", async () => {
+		fakeStart(
+			info({
+				runs: [
+					{ id: "r1", createdAt: "2026-11-08T10:00:00.000Z", scope: { kind: "weak" }, state: "ready", asked: 10, answered: 10, points: 32, maxPoints: 40, finished: true },
+					{ id: "r2", createdAt: "2026-11-09T10:00:00.000Z", scope: { kind: "course" }, state: "writing", asked: 2, answered: 0, points: 0, maxPoints: 0, finished: false },
+				],
+			}),
+		);
+		await mount(<QuizStart courseId="anat" />);
+		const [archive1, archive2] = $$("quiz-run-archive") as HTMLButtonElement[];
+		const [delete1, delete2] = $$("quiz-run-delete") as HTMLButtonElement[];
+		assert.deepEqual([archive1!.disabled, delete1!.disabled], [false, false]);
+		assert.deepEqual([archive2!.disabled, delete2!.disabled], [true, true]);
+		assert.equal(archive2!.getAttribute("title"), "The quiz is still being written.");
+		assert.equal(delete2!.getAttribute("title"), "The quiz is still being written.");
+	});
+
+	it("Archive acts at once (PUT archived:true), the list is read again without the run, the other screens hear of it", async () => {
+		const run = (id: string, over: Partial<QuizStartInfo["runs"][number]> = {}): QuizStartInfo["runs"][number] => ({ id, createdAt: "2026-11-08T10:00:00.000Z", scope: { kind: "weak" }, state: "ready", asked: 10, answered: 10, points: 32, maxPoints: 40, finished: true, ...over });
+		let runs = [run("r1"), run("r2", { scope: { kind: "course" } })];
+		const puts: Array<{ url: string; body: unknown }> = [];
+		let heard = 0;
+		const hear = () => void heard++;
+		window.addEventListener("lh:study-changed", hear);
+		globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "/api/study/quiz?course=anat") return json(info({ runs }));
+			if (init?.method === "PUT") {
+				puts.push({ url, body: JSON.parse(String(init.body)) });
+				runs = runs.filter((r) => !url.includes(`/${r.id}/`));
+				return json({ archived: true });
+			}
+			return json({ error: `unexpected ${url}` }, 404);
+		}) as typeof fetch;
+		await mount(<QuizStart courseId="anat" />);
+		await act(async () => {
+			$$("quiz-run-archive")[0]!.click();
+		});
+		await settle();
+		window.removeEventListener("lh:study-changed", hear);
+		assert.deepEqual(puts, [{ url: "/api/study/quiz/r1/archive", body: { archived: true } }]);
+		assert.deepEqual($$("quiz-run").map((a) => a.getAttribute("href")), ["/quiz/r2"]);
+		assert.equal(heard, 1);
+	});
+
+	it("Delete asks first with the short question; Cancel changes nothing, Delete sends PUT deleted:true", async () => {
+		const puts: Array<{ url: string; body: unknown }> = [];
+		let runs: QuizStartInfo["runs"] = [{ id: "r1", createdAt: "2026-11-08T10:00:00.000Z", scope: { kind: "weak" }, state: "ready", asked: 10, answered: 10, points: 32, maxPoints: 40, finished: true }];
+		globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "/api/study/quiz?course=anat") return json(info({ runs }));
+			if (init?.method === "PUT") {
+				puts.push({ url, body: JSON.parse(String(init.body)) });
+				runs = [];
+				return json({ deleted: true });
+			}
+			return json({ error: `unexpected ${url}` }, 404);
+		}) as typeof fetch;
+		await mount(<QuizStart courseId="anat" />);
+		await click("quiz-run-delete");
+		assert.equal($("quiz-delete-text")!.textContent, "Delete this practice quiz? It moves to Deleted in the Archive; you can restore it or delete it for good there.");
+		await click("quiz-delete-confirm-cancel");
+		assert.equal($("quiz-delete-confirm-dialog"), null);
+		assert.deepEqual(puts, []);
+		await click("quiz-run-delete");
+		await click("quiz-delete-confirm-confirm");
+		assert.deepEqual(puts, [{ url: "/api/study/quiz/r1/deleted", body: { deleted: true } }]);
+		assert.equal($("quiz-run"), null);
+	});
+
+	it("the course page's list (title Practice quizzes) has the same buttons, and shows the server's refusal", async () => {
+		globalThis.fetch = (async () => json({ error: "The quiz is still being written." }, 409)) as typeof fetch;
+		await mount(<Runs title="Practice quizzes" runs={[{ id: "r1", createdAt: "2026-11-08T10:00:00.000Z", scope: { kind: "weak" }, state: "ready", asked: 10, answered: 10, points: 32, maxPoints: 40, finished: true }]} />);
+		assert.equal($("quiz-runs")!.getAttribute("aria-label"), "Practice quizzes");
+		await click("quiz-run-archive");
+		assert.equal($("quiz-runs-error")!.textContent, "The quiz is still being written.");
 	});
 
 	it("shows the server's message when the run cannot be started, and stays on the panel", async () => {

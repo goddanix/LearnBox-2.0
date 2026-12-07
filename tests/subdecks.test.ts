@@ -79,7 +79,7 @@ describe("the queue with a subdeck switched off", () => {
 
 	it("drops a due review of a switched-off subdeck, and brings it back when the subdeck is on again", () => {
 		const due = upper[0]!;
-		const reviews = groupReviews([review(due.id, 3)]);
+		const reviews = groupReviews([review(due.id, 3)], []);
 		const c = course();
 		const before = buildQueue(c, all, reviews, clock);
 		const countedBefore = before.counts.review + before.counts.learning;
@@ -113,7 +113,7 @@ describe("weak spots", () => {
 			push(3, 11 * 60_000);
 			push(3, 11 * 60_000);
 		}
-		const reviews = groupReviews(lines);
+		const reviews = groupReviews(lines, []);
 		const on = weakSpots(course(), all, reviews, clock.today);
 		const off = weakSpots(course({ inactiveTopics: ["1 Upper limb"] }), all, reviews, clock.today);
 		assert.ok(on.some((w) => w.id === weak.id), "sanity: the card is a weak spot while its subdeck is on");
@@ -123,7 +123,7 @@ describe("weak spots", () => {
 
 describe("courseSubdecks", () => {
 	it("lists the subdecks in the order of their first card, with counts, and flags the switched-off ones", () => {
-		const reviews = groupReviews([review(bones[0]!.id, 3)]);
+		const reviews = groupReviews([review(bones[0]!.id, 3)], []);
 		const list = courseSubdecks(course({ inactiveTopics: ["1 Upper limb"] }), all, reviews);
 		assert.deepEqual(list, [
 			{ name: "Bones", total: 3, unseen: 2, active: true },

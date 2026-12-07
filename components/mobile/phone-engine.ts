@@ -112,7 +112,8 @@ export async function startPhoneEngine(db: PhoneDb, now: () => Date = () => new 
 		courses: async () => studyCourses(now(), deps),
 		weakSpots: async (courseId) => {
 			const course = store.readCourses().find((c) => c.id === courseId);
-			return course ? weakSpots(course, store.readCards(), groupReviews(store.readReviews()), clockAt(now()).today) : [];
+			const cards = store.readCards();
+			return course ? weakSpots(course, cards, groupReviews(store.readReviews(), cards), clockAt(now()).today) : [];
 		},
 		next: (courseId, step, openCardId) => run(courseId, () => studyNext(courseId, step, now(), deps, openCardId)),
 		answer: (input) => run(input.courseId, () => studyAnswer(input, now(), deps)),
@@ -121,8 +122,9 @@ export async function startPhoneEngine(db: PhoneDb, now: () => Date = () => new 
 			const course = store.readCourses().find((c) => c.id === courseId);
 			if (!course) return [];
 			const today = clockAt(now()).today;
-			const reviews = groupReviews(store.readReviews());
-			const byId = new Map(store.readCards().filter((c) => c.courseId === courseId).map((c) => [c.id, c]));
+			const all = store.readCards();
+			const reviews = groupReviews(store.readReviews(), all);
+			const byId = new Map(all.filter((c) => c.courseId === courseId).map((c) => [c.id, c]));
 			return cardIds.flatMap((id) => {
 				const card = byId.get(id);
 				return card ? [linkCard(card, lapsesOf(course, card, reviews.get(id), today))] : [];

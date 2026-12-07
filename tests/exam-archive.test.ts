@@ -221,6 +221,31 @@ describe("archiving an exam (the server)", () => {
 		);
 	});
 
+	it("restoring while a live exam has the same name adds the exam day to the name; otherwise the name stays", () => {
+		const { deps, study } = setup();
+		archiveExam("anat", "e1", NOW, deps);
+		const course = study.readCourses().find((c) => c.id === "anat")!;
+		// a new exam took the name while Exam e1 was away (the archive does not hold names)
+		study.upsertCourse({ ...course, exams: [...course.exams!, exam("e9", "2027-03-01", { name: "exam E1" })] });
+		restoreExam("anat", "e1", NOW, deps);
+		const names = study.readCourses().find((c) => c.id === "anat")!.exams!.map((e) => [e.id, e.name, Boolean(e.archivedAt)]);
+		assert.deepEqual(names.find((n) => n[0] === "e1"), ["e1", "Exam e1 (Dec 11)", false]);
+		assert.deepEqual(names.find((n) => n[0] === "e9"), ["e9", "exam E1", false], "the other exam keeps its name");
+		const { deps: deps2, study: study2 } = setup();
+		archiveExam("anat", "e1", NOW, deps2);
+		restoreExam("anat", "e1", NOW, deps2);
+		assert.equal(study2.readCourses().find((c) => c.id === "anat")!.exams!.find((e) => e.id === "e1")!.name, "Exam e1", "nobody has the name: unchanged");
+	});
+
+	it("an archived exam with the same name does not make the restored one change its name", () => {
+		const { deps, study } = setup();
+		archiveExam("anat", "e1", NOW, deps);
+		const course = study.readCourses().find((c) => c.id === "anat")!;
+		study.upsertCourse({ ...course, exams: [...course.exams!, exam("e8", "2026-06-01", { name: "Exam e1", archivedAt: "2026-06-02T00:00:00.000Z" })] });
+		restoreExam("anat", "e1", NOW, deps);
+		assert.equal(study.readCourses().find((c) => c.id === "anat")!.exams!.find((e) => e.id === "e1")!.name, "Exam e1");
+	});
+
 	it("restoring brings back exactly what went with the exam; what was put away by hand stays", () => {
 		const { deps, study, pdfs, lessons } = setup();
 		archiveExam("anat", "e1", NOW, deps);

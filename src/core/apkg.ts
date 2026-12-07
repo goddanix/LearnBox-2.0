@@ -316,7 +316,7 @@ export function planApkg(input: ApkgInput): ApkgPlan {
 		.map(({ c }) => c);
 
 	// what the learner has done, per card (undo pairs cancelled)
-	const reviewsByCard = options.progress ? groupReviews(input.reviews) : new Map<string, StudyReview[]>();
+	const reviewsByCard = options.progress ? groupReviews(input.reviews, input.cards) : new Map<string, StudyReview[]>();
 
 	// 1. notes and cards, ids first (Anki-imported cards keep theirs)
 	const groups = groupNotes(chosen);

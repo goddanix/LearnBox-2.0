@@ -21,7 +21,8 @@ export function bulkNotice(result: CardBulkResult): string {
 			unbury: `Unburied ${cards(changed)}.`,
 			importance: `Changed the importance of ${cards(changed)}.`,
 			archive: `Archived ${cards(changed)}.`,
-			unarchive: `Brought back ${cards(changed)} from the archive.`,
+			unarchive: result.reset ? `Brought back ${cards(changed)} as new.` : `Brought back ${cards(changed)} from the archive.`,
+			unreset: `Gave ${cards(changed)} their progress back.`,
 			delete: `Deleted ${cards(changed)}.`,
 			restore: `Brought back ${cards(changed)}.`,
 		};

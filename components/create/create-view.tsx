@@ -45,6 +45,7 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 	const [lectures, setLectures] = useState<LectureSource[] | null>(null);
 	const [jobs, setJobs] = useState<CreateJobSummary[] | null>(null);
 	const [courses, setCourses] = useState<CreateCourse[] | null>(null);
+	const [allCourses, setAllCourses] = useState<CreateCourse[] | null>(null);
 	const [openJob, setOpenJob] = useState<{ id: string; kind: CreateJobSummary["kind"] } | null>(null);
 	const [newFor, setNewFor] = useState<{ lecture: LectureSource; kind: CreateJobSummary["kind"]; courseId?: string } | null>(null);
 	const [uploading, setUploading] = useState(false);
@@ -62,7 +63,7 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 
 	const loadJobs = useCallback(async () => {
 		try {
-			const loaded = (await api<{ jobs: CreateJobSummary[] }>("/api/create/jobs")).jobs;
+			const loaded = (await api<{ jobs: CreateJobSummary[] }>("/api/create/jobs?archived=exclude")).jobs;
 			setJobs(loaded);
 			// a ticked job that is gone (deleted, or by another window) or now running is not ticked any more
 			setSelected((was) => {
@@ -97,6 +98,8 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 	const loadCourses = useCallback(async () => {
 		try {
 			setCourses((await api<{ courses: CreateCourse[] }>("/api/create/courses")).courses);
+			// with the courses in the archive too: a PDF's course is shown by its name even then (the pickers stay without them)
+			setAllCourses((await api<{ courses: CreateCourse[] }>("/api/create/courses?archived=include")).courses);
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
 		}
@@ -295,7 +298,7 @@ export function CreateView({ lesson, nodes, job, lecture, course }: { lesson?: s
 									<span className="flex min-w-0 flex-1 flex-col">
 										<span className="truncate text-base">{l.title}</span>
 										<span className="text-xs text-muted-foreground">{l.pages ?? "?"} pages</span>
-										<LectureCourse lecture={l} courses={courses ?? []} onChanged={() => void loadLectures()} />
+										<LectureCourse lecture={l} courses={courses ?? []} allCourses={allCourses ?? undefined} onChanged={() => void loadLectures()} />
 									</span>
 									<Button variant="outline" size="sm" onClick={() => setNewFor({ lecture: l, kind: "cards", courseId: l.courseId ?? undefined })} data-testid="create-cards">
 										Flashcards

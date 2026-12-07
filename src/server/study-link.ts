@@ -25,7 +25,7 @@ export function studyWeakSpots(courseId: string, now: Date = new Date(), deps: S
 	const course = requireCourse(courseId, deps);
 	const today = clockAt(now).today;
 	const cards = deps.store.readCards();
-	const reviews = groupReviews(deps.store.readReviews());
+	const reviews = groupReviews(deps.store.readReviews(), cards);
 	return { courseId, cards: weakSpots(course, cards, reviews, today) };
 }
 
@@ -49,7 +49,7 @@ export function studyLinkCards(
 	if (ids.length > LESSON_CARDS_MAX) throw new StudyInputError(`A lesson can start from at most ${LESSON_CARDS_MAX} cards`, 400);
 	const today = clockAt(now).today;
 	const cards = deps.store.readCards();
-	const reviews = groupReviews(deps.store.readReviews());
+	const reviews = groupReviews(deps.store.readReviews(), cards);
 	return ids.map((id) => {
 		const card = cards.find((c) => c.id === id && c.courseId === course.id);
 		if (!card) throw new StudyInputError("Unknown card", 404);
@@ -74,7 +74,7 @@ export function studyContextFor(
 	const subdecks = cleanSubdecks(input.topics);
 	const held = new Set(subdecks);
 	const cards = deps.store.readCards().filter((c) => subdecks.length === 0 || c.courseId !== course.id || held.has(topicNameOf(c)));
-	const reviews = groupReviews(deps.store.readReviews());
+	const reviews = groupReviews(deps.store.readReviews(), cards);
 	const queue = buildQueue(course, cards, reviews, clock);
 	return buildStudyContext({
 		course,
